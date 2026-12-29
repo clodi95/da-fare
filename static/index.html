@@ -15,6 +15,7 @@
 <body>
 <svg hidden>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path class="fill" d="M6 10a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 15 6 10z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M10 19.5a2.2 2.2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -49,13 +50,23 @@
       </div>
       <p class="hintrow"><span id="hint" aria-live="polite"></span><button id="clear-due" class="text" type="button">Togli scadenza</button></p>
     </fieldset>
+    <div class="images">
+      <div id="shots"></div>
+      <button id="add-shot" class="chip" type="button">Aggiungi screenshot o foto</button>
+      <input id="f-file" type="file" accept="image/*" multiple hidden>
+    </div>
     <label class="switch"><span>Tieni tra le notifiche</span><input id="f-pin" type="checkbox" role="switch"></label>
+    <p id="error" role="alert" hidden></p>
     <div class="actions">
       <button id="delete" class="text danger" type="button">Elimina</button>
       <button id="cancel" class="text" type="button">Annulla</button>
       <button class="primary" type="submit">Salva</button>
     </div>
   </form>
+</dialog>
+<dialog id="viewer" aria-label="Immagine">
+  <div id="slides"></div>
+  <button id="close-viewer" type="button" aria-label="Chiudi"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
 </dialog>
 <script src="app.js" type="module"></script>
 </body>

@@ -1,6 +1,6 @@
 # Da fare
 
-Todo con scadenza (data e ora) e notifiche. Tutto resta sul dispositivo, nessun account, nessuna rete.
+Todo con scadenza (data e ora), screenshot o foto allegati e notifiche. Tutto resta sul dispositivo, nessun account, nessuna rete.
 Stesso codice per la PWA (`www/`) e per l'app Android (`android/`, Capacitor).
 
 | | App Android | PWA |

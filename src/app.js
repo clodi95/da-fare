@@ -4,6 +4,7 @@ import * as M from './model.js';
 import * as db from './db.js';
 import * as web from './notify-web.js';
 import * as native from './notify-native.js';
+import * as img from './images.js';
 
 const isNative = Capacitor.isNativePlatform();
 const $ = (id) => document.getElementById(id);
@@ -21,12 +22,18 @@ const allowed = async () => isNative
   ? (await native.state()) === 'granted'
   : 'Notification' in window && Notification.permission === 'granted';
 
-const save = (t, { quiet = false } = {}) => serial(async () => {
-  await db.put(t);
-  todos = [...todos.filter((x) => x.id !== t.id), t];
-  render();
-  if (!quiet) await syncOne(t);
-});
+// Risponde true se il todo è salvato, anche se poi la notifica non riesce.
+const save = async (t, images = []) => {
+  let saved = false;
+  await serial(async () => {
+    await db.put(t, images);
+    saved = true;
+    todos = [...todos.filter((x) => x.id !== t.id), t];
+    render();
+    await syncOne(t);
+  });
+  return saved;
+};
 const remove = (t) => serial(async () => {
   await db.del(t.id);
   todos = todos.filter((x) => x.id !== t.id);
@@ -89,6 +96,17 @@ const icon = (name) => {
   return s;
 };
 
+function shot(id, label) {
+  const b = el('button', 'shot');
+  b.type = 'button';
+  b.setAttribute('aria-label', label);
+  const i = el('img');
+  i.alt = '';
+  img.thumbUrl(id).then((u) => { if (u) i.src = u; else b.hidden = true; }, () => { b.hidden = true; });
+  b.append(i);
+  return b;
+}
+
 function row(t) {
   const li = el('li', `row${t.done ? ' is-done' : ''}`);
   li.dataset.id = t.id;
@@ -111,7 +129,18 @@ function row(t) {
   }
   if (t.snooze > Date.now()) main.append(el('span', 'due', `Rimandato alle ${M.fmtTime(t.snooze)}`));
   main.onclick = () => openSheet(t);
-  li.append(check, main);
+  const body = el('div', 'body');
+  body.append(main);
+  if (t.images?.length && !t.done) {
+    const strip = el('div', 'shots');
+    t.images.forEach((id, i) => {
+      const b = shot(id, `Apri immagine ${i + 1} di ${t.images.length}: ${t.title}`);
+      b.onclick = () => openViewer(t.images, i);
+      strip.append(b);
+    });
+    body.append(strip);
+  }
+  li.append(check, body);
 
   if (!t.done) {
     const pin = el('button', 'pin');
@@ -200,6 +229,7 @@ function toast(text, undo) {
 
 /* ---------- scheda nuovo / modifica ---------- */
 const sheet = $('sheet');
+let shots = [], fresh = [], adding = Promise.resolve(), busy = false; // immagini della scheda aperta
 function openSheet(t = null) {
   editing = t;
   $('sheet-title').textContent = t ? 'Modifica todo' : 'Nuovo todo';
@@ -207,6 +237,10 @@ function openSheet(t = null) {
   $('f-pin').checked = t?.pinned ?? false;
   $('delete').hidden = !t;
   setDue(t?.due ?? null);
+  shots = [...(t?.images ?? [])];
+  fresh = [];
+  sheetError('');
+  renderShots();
   $('presets').replaceChildren(...M.presets().map((p) => {
     const b = el('button', 'chip', p.label);
     b.type = 'button';
@@ -216,6 +250,74 @@ function openSheet(t = null) {
   sheet.showModal();
   if (t) $('sheet-title').focus(); else $('f-title').focus();
 }
+function sheetError(text) {
+  $('error').textContent = text;
+  $('error').hidden = !text;
+}
+function renderShots() {
+  $('shots').replaceChildren(...shots.map((id, i) => {
+    const w = el('div', 'edit-shot');
+    const open = shot(id, `Apri immagine ${i + 1}`);
+    open.onclick = () => openViewer(shots, i);
+    const x = el('button', 'remove');
+    x.type = 'button';
+    x.setAttribute('aria-label', `Togli immagine ${i + 1}`);
+    x.append(icon('close'));
+    x.onclick = () => { shots = shots.filter((s) => s !== id); renderShots(); };
+    w.append(open, x);
+    return w;
+  }));
+}
+function addFiles(files) {
+  const list = [...files].filter((f) => !f.type || f.type.startsWith('image/'));
+  if (!list.length) return;
+  const forSheet = fresh;
+  sheetError('');
+  adding = adding.then(async () => {
+    for (const f of list) {
+      try {
+        const i = await img.fromFile(f);
+        if (forSheet !== fresh) return; // scheda chiusa nel frattempo
+        img.remember(i);
+        fresh.push(i);
+        shots.push(i.id);
+        renderShots();
+      } catch (e) {
+        console.warn(e);
+        sheetError('Non riesco ad aprire questa immagine. Prova con un’altra.');
+      }
+    }
+  });
+}
+$('add-shot').onclick = () => $('f-file').click();
+$('f-file').onchange = () => { addFiles($('f-file').files); $('f-file').value = ''; };
+sheet.addEventListener('paste', (e) => {
+  if ([...e.clipboardData.files].some((f) => f.type.startsWith('image/'))) {
+    e.preventDefault();
+    addFiles(e.clipboardData.files);
+  }
+});
+
+/* ---------- immagine a tutto schermo ---------- */
+const viewer = $('viewer');
+let urls = [];
+async function openViewer(ids, index) {
+  const all = await Promise.all(ids.map((id) => fresh.find((f) => f.id === id) ?? db.image(id)));
+  const found = all.filter(Boolean);
+  if (!found.length || viewer.open) return;
+  urls = found.map((i) => URL.createObjectURL(i.full));
+  $('slides').replaceChildren(...urls.map((u, n) => {
+    const i = el('img');
+    i.src = u;
+    i.alt = `Immagine ${n + 1} di ${urls.length}`;
+    return i;
+  }));
+  viewer.showModal();
+  $('slides').children[Math.max(0, found.indexOf(all[index]))].scrollIntoView();
+}
+viewer.onclose = () => { $('slides').replaceChildren(); urls.forEach((u) => URL.revokeObjectURL(u)); urls = []; };
+$('close-viewer').onclick = () => viewer.close();
+
 function setDue(ms) {
   $('f-date').value = ms ? M.toDateInput(ms) : '';
   $('f-time').value = ms ? M.toTimeInput(ms) : '';
@@ -242,15 +344,24 @@ $('form').onsubmit = async (e) => {
   e.preventDefault();
   const title = $('f-title').value.trim();
   if (!title) { $('f-title').focus(); return; }
-  const due = readDue(), pinned = $('f-pin').checked;
-  // Rileggo lo stato attuale: nel frattempo una notifica può averlo cambiato.
-  const cur = editing && (byId(editing.id) ?? editing);
-  sheet.close();
-  if (pinned || due > Date.now()) await ensurePermission();
-  if (!cur) return save(M.newTodo({ title, due, pinned }));
-  const moved = cur.due !== due;
-  save({ ...cur, title, due, pinned, ...(moved && { snooze: null, notified: null }) });
+  if (busy) return;
+  busy = true;
+  try {
+    await adding;
+    const due = readDue(), pinned = $('f-pin').checked;
+    const extra = fresh.filter((i) => shots.includes(i.id)), images = [...shots];
+    if (pinned || due > Date.now()) await ensurePermission();
+    // Rileggo lo stato attuale: nel frattempo una notifica può averlo cambiato.
+    const cur = editing && (byId(editing.id) ?? editing);
+    const moved = cur && cur.due !== due;
+    const t = cur
+      ? { ...cur, title, due, pinned, images, ...(moved && { snooze: null, notified: null }) }
+      : { ...M.newTodo({ title, due, pinned }), images };
+    if (await save(t, extra)) sheet.close();
+    else sheetError('Non salvato: forse lo spazio sul telefono è finito. Togli un’immagine e riprova.');
+  } finally { busy = false; }
 };
+sheet.onclose = () => { fresh = []; };
 $('delete').onclick = () => {
   const t = byId(editing.id) ?? editing;
   sheet.close();
@@ -282,17 +393,23 @@ const onAction = (id, action) => serial(async () => {
 });
 
 async function start() {
+  await db.cleanImages().catch(console.warn);
   todos = await db.all();
   render();
   navigator.storage?.persist?.();
   if (isNative) {
     await native.init(onAction);
     App.addListener('resume', reload);
-    App.addListener('backButton', () => (sheet.open ? sheet.close() : App.minimizeApp()));
+    App.addListener('backButton', () =>
+      (viewer.open ? viewer.close() : sheet.open ? sheet.close() : App.minimizeApp()));
   } else {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', reload);
+      // Nuova versione scaricata: la mostro subito, se non si sta scrivendo.
+      if (navigator.serviceWorker.controller) {
+        navigator.serviceWorker.addEventListener('controllerchange', () => { if (!sheet.open) location.reload(); });
+      }
       await navigator.serviceWorker.register('sw.js');
       reg = await navigator.serviceWorker.ready;
     }
