@@ -47,7 +47,8 @@ ul { list-style: none; padding: 0; background: var(--panel); border-radius: 16px
 .check svg { width: 26px; height: 26px; border: 2px solid var(--soft); border-radius: 50%; color: transparent; padding: 1px; }
 .check:active svg { background: var(--line); }
 .is-done .check svg { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.main { flex: 1; min-width: 0; text-align: left; padding: 1rem 0; min-height: 56px; }
+.body { flex: 1; min-width: 0; }
+.main { display: block; width: 100%; text-align: left; padding: 1rem 0; min-height: 56px; }
 .title { display: block; white-space: pre-line; }
 .is-done .title { color: var(--soft); text-decoration: line-through; }
 .is-done .main { padding-right: 1rem; }
@@ -57,6 +58,10 @@ ul { list-style: none; padding: 0; background: var(--panel); border-radius: 16px
 .pin svg { width: 36px; height: 36px; padding: 6px; border-radius: 50%; color: var(--soft); }
 .pin .fill, .fill { fill: none; }
 .pin[aria-pressed=true] svg { color: var(--pin); background: var(--pin-bg); fill: currentColor; }
+
+.shots { display: flex; flex-wrap: wrap; gap: .5rem; padding: 0 0 1rem; margin-top: -.375rem; }
+.shot { padding: 0; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); display: block; }
+.shot img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
 
 .empty { padding: 3rem .25rem; color: var(--soft); max-width: 26rem; }
 .big { font-size: 1.375rem; font-weight: 700; color: var(--ink); margin-bottom: .25rem; }
@@ -94,5 +99,17 @@ textarea { resize: none; field-sizing: content; max-height: 30vh; display: block
 .actions { display: flex; justify-content: flex-end; gap: .25rem; }
 #delete { margin-right: auto; padding-left: 0; }
 .primary { min-width: 7rem; }
-@media (min-width: 42rem) { dialog { margin: auto; border-radius: 24px; } }
+#shots { display: flex; flex-wrap: wrap; gap: .75rem; }
+#shots:not(:empty) { margin-bottom: .75rem; }
+.edit-shot { position: relative; }
+.edit-shot .shot { width: 80px; height: 80px; }
+.remove { position: absolute; top: -10px; right: -10px; width: 44px; height: 44px; padding: 0; display: grid; place-items: center; }
+.remove svg { width: 26px; height: 26px; padding: 3px; border-radius: 50%; background: var(--ink); color: var(--panel); }
+#error { color: var(--late); font-weight: 600; }
+#viewer { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; background: #000; overflow: hidden; }
+#slides { display: flex; height: 100%; overflow-x: auto; scroll-snap-type: x mandatory; }
+#slides img { flex: none; width: 100%; height: 100%; object-fit: contain; scroll-snap-align: center; padding: var(--top) 0 var(--bot); }
+#close-viewer { position: absolute; top: calc(var(--top) + .75rem); right: .75rem; width: 48px; height: 48px; padding: 0; border-radius: 50%; background: rgb(0 0 0 / .65); color: #fff; display: grid; place-items: center; }
+#close-viewer svg { width: 28px; height: 28px; }
+@media (min-width: 42rem) { dialog:not(#viewer) { margin: auto; border-radius: 24px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
