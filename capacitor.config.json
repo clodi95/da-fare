@@ -1,0 +1,8 @@
+{
+  "appId": "app.dafare.todo",
+  "appName": "Da fare",
+  "webDir": "www",
+  "plugins": {
+    "LocalNotifications": { "smallIcon": "ic_stat_todo", "iconColor": "#2B4BD6" }
+  }
+}

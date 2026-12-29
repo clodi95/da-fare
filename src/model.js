@@ -1,0 +1,99 @@
+// Logica pura, senza DOM: usata da app, service worker e test.
+export const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
+
+export function newTodo({ title, due = null, pinned = false }, now = Date.now()) {
+  return {
+    id: crypto.randomUUID(),
+    // Android vuole id interi a 32 bit: 2*nid = notifica fissa, 2*nid+1 = promemoria.
+    nid: 1 + Math.floor(Math.random() * 1e9),
+    title, due, pinned,
+    done: false, doneAt: null, createdAt: now,
+    snooze: null,     // promemoria rimandato a questa ora
+    notified: null,   // (solo browser) ora dell'ultimo promemoria mostrato
+  };
+}
+
+export const pinId = (t) => t.nid * 2;
+export const remId = (t) => t.nid * 2 + 1;
+export const remindAt = (t) => (t.done ? null : t.snooze ?? t.due);
+
+export function applyAction(t, action, now = Date.now()) {
+  if (action === 'done') return { ...t, done: true, doneAt: now, snooze: null };
+  if (action === 'snooze') return { ...t, snooze: now + 10 * MIN };
+  if (action === 'unpin') return { ...t, pinned: false };
+  return t;
+}
+
+const dayStart = (ms, plus = 0) => {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + plus).getTime();
+};
+
+export function groupTodos(todos, now = Date.now()) {
+  const g = { late: [], today: [], tomorrow: [], later: [], none: [], done: [] };
+  const t1 = dayStart(now, 1), t2 = dayStart(now, 2);
+  for (const t of todos) {
+    if (t.done) g.done.push(t);
+    else if (t.due == null) g.none.push(t);
+    else if (t.due <= now) g.late.push(t);
+    else if (t.due < t1) g.today.push(t);
+    else if (t.due < t2) g.tomorrow.push(t);
+    else g.later.push(t);
+  }
+  for (const k of ['late', 'today', 'tomorrow', 'later']) g[k].sort((a, b) => a.due - b.due);
+  g.none.sort((a, b) => b.createdAt - a.createdAt);
+  g.done.sort((a, b) => b.doneAt - a.doneAt);
+  return g;
+}
+
+export const fmtTime = (ms) =>
+  new Date(ms).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+
+export function fmtDue(ms, now = Date.now()) {
+  const time = fmtTime(ms), s = dayStart(ms);
+  if (s === dayStart(now)) return `oggi alle ${time}`;
+  if (s === dayStart(now, 1)) return `domani alle ${time}`;
+  if (s === dayStart(now, -1)) return `ieri alle ${time}`;
+  const o = { weekday: 'short', day: 'numeric', month: 'short' };
+  if (new Date(ms).getFullYear() !== new Date(now).getFullYear()) o.year = 'numeric';
+  return `${new Date(ms).toLocaleDateString('it-IT', o)}, ${time}`;
+}
+
+export function fmtDistance(ms, now = Date.now()) {
+  const a = Math.abs(ms - now);
+  const n = (v, one, many) => `${v} ${v === 1 ? one : many}`;
+  const s = a < MIN ? 'meno di un minuto'
+    : a < HOUR ? n(Math.floor(a / MIN), 'minuto', 'minuti')
+    : a < DAY ? n(Math.floor(a / HOUR), 'ora', 'ore')
+    : n(Math.floor(a / DAY), 'giorno', 'giorni');
+  return ms > now ? `tra ${s}` : `${s} fa`;
+}
+
+const p2 = (n) => String(n).padStart(2, '0');
+export const toDateInput = (ms) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+};
+export const toTimeInput = (ms) => {
+  const d = new Date(ms);
+  return `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+};
+
+// Data senza ora: 09:00. Ora senza data: la prossima volta che è quell'ora.
+export function parseDue(date, time, now = Date.now()) {
+  if (!date && !time) return null;
+  if (date) return new Date(`${date}T${time || '09:00'}`).getTime();
+  const today = new Date(`${toDateInput(now)}T${time}`).getTime();
+  return today > now ? today : new Date(`${toDateInput(dayStart(now, 1))}T${time}`).getTime();
+}
+
+export function presets(now = Date.now()) {
+  const at = (plus, h) => new Date(new Date(dayStart(now, plus)).setHours(h)).getTime();
+  const out = [{ label: 'Tra 1 ora', due: Math.ceil((now + HOUR) / MIN) * MIN }];
+  if (now < at(0, 17)) out.push({ label: 'Oggi 18:00', due: at(0, 18) });
+  out.push({ label: 'Domani 9:00', due: at(1, 9) });
+  const wd = new Date(now).getDay();
+  const toMon = ((8 - wd) % 7) || 7;
+  if (toMon > 1) out.push({ label: 'Lunedì 9:00', due: at(toMon, 9) });
+  return out;
+}

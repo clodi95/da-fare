@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Da fare</string>
+    <string name="title_activity_main">Da fare</string>
+    <string name="package_name">app.dafare.todo</string>
+    <string name="custom_url_scheme">app.dafare.todo</string>
+</resources>

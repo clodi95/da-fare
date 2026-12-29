@@ -1,0 +1,304 @@
+import { Capacitor } from '@capacitor/core';
+import { App } from '@capacitor/app';
+import * as M from './model.js';
+import * as db from './db.js';
+import * as web from './notify-web.js';
+import * as native from './notify-native.js';
+
+const isNative = Capacitor.isNativePlatform();
+const $ = (id) => document.getElementById(id);
+let todos = [], editing = null, reg = null, showDone = false;
+
+/* ---------- dati ---------- */
+// Una operazione alla volta, così due tocchi veloci non si sovrascrivono.
+let queue = Promise.resolve();
+const serial = (fn) => (queue = queue.then(fn).catch((e) => {
+  console.error(e);
+  toast('Qualcosa non ha funzionato. Riprova.');
+}));
+
+const allowed = async () => isNative
+  ? (await native.state()) === 'granted'
+  : 'Notification' in window && Notification.permission === 'granted';
+
+const save = (t, { quiet = false } = {}) => serial(async () => {
+  await db.put(t);
+  todos = [...todos.filter((x) => x.id !== t.id), t];
+  render();
+  if (!quiet) await syncOne(t);
+});
+const remove = (t) => serial(async () => {
+  await db.del(t.id);
+  todos = todos.filter((x) => x.id !== t.id);
+  render();
+  await syncOne({ ...t, done: true });
+});
+async function syncOne(t) {
+  if (!(await allowed())) return;
+  if (isNative) await native.sync(t, todos);
+  else if (reg) { await web.syncWeb(reg, t); await checkDue(); }
+}
+async function syncAll() {
+  if (!(await allowed())) return;
+  if (isNative) return native.reconcile(todos);
+  if (!reg) return;
+  const shown = new Set((await reg.getNotifications()).map((n) => n.tag));
+  for (const t of todos) if (t.pinned && !t.done && !shown.has(`pin-${t.id}`)) await web.showPin(reg, t);
+  await checkDue();
+}
+// Solo browser: mostra i promemoria scattati, compresi quelli persi ad app chiusa.
+async function checkDue() {
+  if (isNative || !reg || !(await allowed())) return;
+  for (const t of todos) {
+    const at = M.remindAt(t);
+    if (at == null || at > Date.now() || t.notified === at) continue;
+    const next = { ...t, notified: at };
+    await db.put(next);
+    todos = todos.map((x) => (x.id === t.id ? next : x));
+    await web.showReminder(reg, next);
+  }
+}
+const reload = () => serial(async () => { todos = await db.all(); render(); await syncAll(); });
+
+async function ensurePermission() {
+  if (await allowed()) return true;
+  let res = 'denied';
+  if (isNative) res = await native.ask();
+  else if ('Notification' in window) res = await Notification.requestPermission();
+  renderNotice();
+  return res === 'granted';
+}
+
+/* ---------- elenco ---------- */
+const SECTIONS = [
+  ['late', 'Scadute'], ['today', 'Oggi'], ['tomorrow', 'Domani'],
+  ['later', 'Più avanti'], ['none', 'Senza scadenza'],
+];
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+const icon = (name) => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('aria-hidden', 'true');
+  const u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  u.setAttribute('href', `#i-${name}`);
+  s.append(u);
+  return s;
+};
+
+function row(t) {
+  const li = el('li', `row${t.done ? ' is-done' : ''}`);
+  li.dataset.id = t.id;
+  const check = el('button', 'check');
+  check.type = 'button';
+  check.setAttribute('role', 'checkbox');
+  check.setAttribute('aria-checked', t.done);
+  check.setAttribute('aria-label', `Completa: ${t.title}`);
+  check.append(icon('check'));
+  check.onclick = () => toggleDone(t.id);
+
+  const main = el('button', 'main');
+  main.type = 'button';
+  main.append(el('span', 'title', t.title));
+  if (t.due != null && !t.done) {
+    const now = Date.now();
+    const meta = el('span', `due${t.due <= now ? ' late' : ''}`);
+    meta.append(el('b', '', M.fmtDue(t.due, now)), ` · ${M.fmtDistance(t.due, now)}`);
+    main.append(meta);
+  }
+  if (t.snooze > Date.now()) main.append(el('span', 'due', `Rimandato alle ${M.fmtTime(t.snooze)}`));
+  main.onclick = () => openSheet(t);
+  li.append(check, main);
+
+  if (!t.done) {
+    const pin = el('button', 'pin');
+    pin.type = 'button';
+    pin.setAttribute('aria-pressed', t.pinned);
+    pin.setAttribute('aria-label', `Mostra nelle notifiche: ${t.title}`);
+    pin.append(icon('bell'));
+    pin.onclick = () => togglePin(t.id);
+    li.append(pin);
+  }
+  return li;
+}
+
+function render() {
+  const g = M.groupTodos(todos);
+  const open = todos.length - g.done.length;
+  $('summary').textContent = new Date().toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
+  $('count').textContent = open === 1 ? '1 da fare' : `${open} da fare`;
+  $('count').hidden = !open;
+  const list = $('list');
+  list.replaceChildren();
+  for (const [key, label] of SECTIONS) {
+    if (!g[key].length) continue;
+    const s = el('section', key);
+    const ul = el('ul');
+    ul.append(...g[key].map(row));
+    s.append(el('h2', '', label), ul);
+    list.append(s);
+  }
+  if (!open) {
+    const e = el('div', 'empty');
+    e.append(el('p', 'big', g.done.length ? 'Tutto fatto.' : 'Ancora nessun todo.'),
+      el('p', '', 'Scrivi il prossimo qui sotto. Puoi dargli una scadenza e tenerlo tra le notifiche.'));
+    list.append(e);
+  }
+  if (g.done.length) {
+    const d = el('details', 'done');
+    d.open = showDone;
+    d.ontoggle = () => { showDone = d.open; };
+    const ul = el('ul');
+    ul.append(...g.done.map(row));
+    const clear = el('button', 'text', 'Elimina i completati');
+    clear.type = 'button';
+    clear.onclick = () => clearDone(g.done);
+    d.append(el('summary', '', `Completate (${g.done.length})`), ul, clear);
+    list.append(d);
+  }
+  renderNotice();
+}
+
+async function renderNotice() {
+  const wants = todos.some((t) => !t.done && (t.pinned || t.due > Date.now()));
+  $('notice').hidden = !wants || (await allowed());
+}
+
+const byId = (id) => todos.find((t) => t.id === id);
+function toggleDone(id) {
+  const t = byId(id);
+  if (!t) return;
+  if (t.done) return save({ ...t, done: false, doneAt: null });
+  save(M.applyAction(t, 'done'));
+  toast('Completato', () => save(t));
+}
+async function togglePin(id) {
+  const t = byId(id);
+  if (!t) return;
+  const on = !t.pinned;
+  const ok = !on || (await ensurePermission());
+  save({ ...t, pinned: on });
+  toast(!on ? 'Tolto dalle notifiche' : ok ? 'Ora è tra le notifiche' : 'Attiva le notifiche per vederlo lì');
+}
+function clearDone(list) {
+  list.forEach(remove);
+  toast('Completati eliminati', () => list.forEach((t) => save(t)));
+}
+
+let toastTimer;
+function toast(text, undo) {
+  $('toast-text').textContent = text;
+  $('undo').hidden = !undo;
+  $('undo').onclick = () => { $('toast').hidden = true; undo(); };
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, undo ? 6000 : 3000);
+}
+
+/* ---------- scheda nuovo / modifica ---------- */
+const sheet = $('sheet');
+function openSheet(t = null) {
+  editing = t;
+  $('sheet-title').textContent = t ? 'Modifica todo' : 'Nuovo todo';
+  $('f-title').value = t?.title ?? '';
+  $('f-pin').checked = t?.pinned ?? false;
+  $('delete').hidden = !t;
+  setDue(t?.due ?? null);
+  $('presets').replaceChildren(...M.presets().map((p) => {
+    const b = el('button', 'chip', p.label);
+    b.type = 'button';
+    b.onclick = () => setDue(p.due);
+    return b;
+  }));
+  sheet.showModal();
+  if (t) $('sheet-title').focus(); else $('f-title').focus();
+}
+function setDue(ms) {
+  $('f-date').value = ms ? M.toDateInput(ms) : '';
+  $('f-time').value = ms ? M.toTimeInput(ms) : '';
+  dueHint();
+}
+const readDue = () => M.parseDue($('f-date').value, $('f-time').value);
+function dueHint() {
+  const due = readDue();
+  $('clear-due').hidden = due == null;
+  $('hint').textContent = due == null ? ''
+    : due <= Date.now() ? 'Quest’ora è già passata: non arriverà nessun avviso.'
+    : isNative ? `Avviso ${M.fmtDue(due)}.`
+    : `Avviso ${M.fmtDue(due)}, solo se l’app è aperta. Con l’app Android arriva sempre.`;
+}
+$('f-date').oninput = $('f-time').oninput = dueHint;
+$('clear-due').onclick = () => setDue(null);
+$('add').onclick = () => openSheet();
+$('cancel').onclick = () => sheet.close();
+sheet.onclick = (e) => { if (e.target === sheet) sheet.close(); };
+$('f-title').onkeydown = (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); }
+};
+$('form').onsubmit = async (e) => {
+  e.preventDefault();
+  const title = $('f-title').value.trim();
+  if (!title) { $('f-title').focus(); return; }
+  const due = readDue(), pinned = $('f-pin').checked;
+  // Rileggo lo stato attuale: nel frattempo una notifica può averlo cambiato.
+  const cur = editing && (byId(editing.id) ?? editing);
+  sheet.close();
+  if (pinned || due > Date.now()) await ensurePermission();
+  if (!cur) return save(M.newTodo({ title, due, pinned }));
+  const moved = cur.due !== due;
+  save({ ...cur, title, due, pinned, ...(moved && { snooze: null, notified: null }) });
+};
+$('delete').onclick = () => {
+  const t = byId(editing.id) ?? editing;
+  sheet.close();
+  remove(t);
+  toast('Eliminato', () => save(t));
+};
+$('enable').onclick = async () => {
+  if (await ensurePermission()) serial(syncAll);
+  else toast('Attivale nelle impostazioni del telefono, alla voce Notifiche.');
+};
+
+/* ---------- avvio ---------- */
+const onAction = (id, action) => serial(async () => {
+  const t = id && (await db.get(id));
+  if (!t) return;
+  const next = M.applyAction(t, action);
+  if (next !== t) {
+    await db.put(next);
+    todos = [...todos.filter((x) => x.id !== id), next];
+    render();
+    await native.sync(next, todos);
+    if (action === 'done') toast('Completato', () => save(t));
+    if (action === 'snooze') toast('Te lo ricordo tra 10 minuti');
+  } else {
+    // Android toglie la notifica quando la tocchi: se è fissata va rimessa.
+    await native.reconcile(todos);
+    document.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: 'center' });
+  }
+});
+
+async function start() {
+  todos = await db.all();
+  render();
+  navigator.storage?.persist?.();
+  if (isNative) {
+    await native.init(onAction);
+    App.addListener('resume', reload);
+    App.addListener('backButton', () => (sheet.open ? sheet.close() : App.minimizeApp()));
+  } else {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', reload);
+      await navigator.serviceWorker.register('sw.js');
+      reg = await navigator.serviceWorker.ready;
+    }
+    setInterval(() => serial(checkDue), 5000);
+  }
+  serial(syncAll);
+  setInterval(render, 30000);
+}
+start().catch((e) => { console.error(e); toast('Non riesco ad aprire i dati salvati.'); });

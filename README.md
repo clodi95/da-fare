@@ -1,0 +1,37 @@
+# Da fare
+
+Todo con scadenza (data e ora) e notifiche. Tutto resta sul dispositivo, nessun account, nessuna rete.
+Stesso codice per la PWA (`www/`) e per l'app Android (`android/`, Capacitor).
+
+| | App Android | PWA |
+|---|---|---|
+| Funziona offline | sì | sì, dopo la prima apertura |
+| Todo fissati tra le notifiche | sì, anche dopo un riavvio | sì, finché non li chiudi |
+| Avviso alla scadenza ad app chiusa | sì | **no** |
+
+Il browser non può programmare un avviso senza un server: Chrome ha
+[abbandonato](https://developer.chrome.com/docs/web-platform/notification-triggers) l'API che serviva.
+La PWA mostra l'avviso se è aperta, altrimenti alla riapertura. Le due versioni non si scambiano i dati.
+
+## Comandi
+
+Servono Node 24, JDK 21 e Android SDK 37.
+
+    npm install
+    npm run build      # genera www/
+    npm test           # logica e metà JavaScript delle notifiche Android
+    npm run e2e        # PWA in Chrome: offline, notifiche, azioni
+    npm run test:android  # notifiche, sveglie e riavvio sul plugin vero (Robolectric)
+    npm run apk        # android/app/build/outputs/apk/release/app-release.apk
+
+La PWA va servita in HTTPS (o da localhost): basta pubblicare `www/` su un hosting statico.
+
+## Firma
+
+`android/dafare.jks` e `android/keystore.properties` firmano l'app. Conservali e non pubblicarli:
+senza quella chiave un aggiornamento non si installa sopra la versione esistente.
+
+## Play Store
+
+L'app usa `USE_EXACT_ALARM` per avvisare all'ora esatta. Google lo ammette solo per app di sveglie,
+timer e calendario: prima di pubblicarla va verificato se una app di todo rientra.

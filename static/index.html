@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Da fare</title>
+<meta name="description" content="Todo con scadenza e notifiche, funziona senza rete.">
+<meta name="theme-color" content="#e8edf3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#10161d" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path class="fill" d="M6 10a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 15 6 10z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M10 19.5a2.2 2.2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+</svg>
+
+<header>
+  <h1>Da fare</h1>
+  <p><span id="summary"></span><span id="count" hidden></span></p>
+</header>
+
+<div id="notice" hidden>
+  <p>Le notifiche sono disattivate: non vedrai né scadenze né todo fissati.</p>
+  <button id="enable" type="button">Attiva</button>
+</div>
+
+<main id="list"></main>
+
+<div id="bottom">
+  <div id="toast" role="status" hidden><span id="toast-text"></span><button id="undo" type="button">Annulla</button></div>
+  <button id="add" type="button">Aggiungi un todo</button>
+</div>
+
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <form id="form" novalidate>
+    <h2 id="sheet-title" tabindex="-1"></h2>
+    <label class="field"><span>Cosa devi fare?</span>
+      <textarea id="f-title" rows="2" maxlength="300" enterkeyhint="done"></textarea></label>
+    <fieldset>
+      <legend>Scadenza</legend>
+      <div id="presets"></div>
+      <div class="when">
+        <label class="field"><span>Data</span><input id="f-date" type="date"></label>
+        <label class="field"><span>Ora</span><input id="f-time" type="time"></label>
+      </div>
+      <p class="hintrow"><span id="hint" aria-live="polite"></span><button id="clear-due" class="text" type="button">Togli scadenza</button></p>
+    </fieldset>
+    <label class="switch"><span>Tieni tra le notifiche</span><input id="f-pin" type="checkbox" role="switch"></label>
+    <div class="actions">
+      <button id="delete" class="text danger" type="button">Elimina</button>
+      <button id="cancel" class="text" type="button">Annulla</button>
+      <button class="primary" type="submit">Salva</button>
+    </div>
+  </form>
+</dialog>
+<script src="app.js" type="module"></script>
+</body>
+</html>

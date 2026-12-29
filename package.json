@@ -1,0 +1,26 @@
+{
+  "name": "da-fare",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node --test test/model.test.mjs && node test/native.mjs",
+    "build": "node build.mjs",
+    "e2e": "node test/e2e.mjs",
+    "apk": "node build.mjs && cap sync android && cd android && ./gradlew assembleRelease",
+    "test:android": "cd android && ./gradlew :app:testDebugUnitTest"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/local-notifications": "^9.0.1",
+    "@capacitor/preferences": "^9.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
+    "@fontsource-variable/atkinson-hyperlegible-next": "^6.0.0",
+    "esbuild": "^0.28.2",
+    "playwright": "^1.66.1"
+  },
+  "type": "module",
+  "private": true
+}
