@@ -47,3 +47,10 @@ export const delFolders = (ids, to) => run('readwrite', ['folders', 'todos'], (s
     for (const t of e.target.result) if (ids.has(t.folder)) td.put({ ...t, folder: to });
   };
 });
+export const images = () => run('readonly', ['images'], (s) => s.getAll());
+// Aggiunge una copia ai dati presenti. A parità di id vince la copia.
+export const restore = (todos, folders, images) => run('readwrite', ['todos', 'folders', 'images'], (td, fo, im) => {
+  todos.forEach((t) => td.put(t));
+  folders.forEach((f) => fo.put(f));
+  images.forEach((i) => im.put(i));
+});

@@ -14,7 +14,7 @@ const browser = await chromium.launch({ executablePath: process.env.PW_EXE });
 const p = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'it-IT' });
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
 await p.addInitScript(() => {
-  const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'] };
+  const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['writeFile'], Share: ['share'], SystemBars: ['setStyle'] };
   window.androidBridge = {}; window.shown = new Map(); window.pending = new Map(); window.calls = []; window.prefs = {}; window.cb = {}; window.perm = 'prompt';
   window.Capacitor = {
     PluginHeaders: Object.entries(P).map(([name, ms]) => ({ name, methods: [...ms.map((n) => ({ name: n, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }, { name: 'removeListener' }] })),
@@ -30,6 +30,8 @@ await p.addInitScript(() => {
       if (m === 'cancel') o.notifications.forEach((n) => pending.delete(n.id));
       if (m === 'removeDeliveredNotificationsById') o.ids.forEach((i) => shown.delete(i));
       if (m === 'getDeliveredNotifications') return { notifications: [...shown.values()] };
+      if (m === 'writeFile') return { uri: 'file:///cache/' + o.path };
+      if (m === 'share') throw new Error('Share canceled');
       return {};
     },
   };
@@ -67,5 +69,18 @@ if (process.argv[2]) await p.screenshot({ path: process.argv[2] + '/conferma.png
 await spin(1, 2); await p.click('#save'); await p.waitForSelector('.proposal', { state: 'detached' });
 await p.waitForSelector('.tomorrow .title:text-is("Preventivo caldaia")');
 await until((s) => s.pending.some((n) => n.title === 'Preventivo caldaia'), 'avviso dopo la conferma ');
-await share('c', { subject: 'Altra', text: 'x' }); await p.click('.yes'); await p.waitForSelector('.none .title:text-is("Altra")');
+await p.click('#tabs [data-view=impostazioni]'); await share('c', { subject: 'Altra', text: 'x' }); await p.click('.yes'); await p.waitForSelector('.none .title:text-is("Altra")');
+// sezioni: Indietro torna a Todo, poi esce; tema delle barre; copia dei dati con il pannello di condivisione
+const last = (m) => p.evaluate((m) => calls.findLast((c) => c.m === m)?.o, m);
+await p.click('#tabs [data-view=impostazioni]'); await p.check('[name=tema][value=dark]'); assert.equal((await last('setStyle')).style, 'DARK');
+const said = await p.textContent('#toast-text'); await p.click('#export'); await p.waitForFunction(() => calls.some((c) => c.m === 'share'));
+const file = await last('writeFile'); assert.equal(file.directory, 'CACHE'); assert.deepEqual((await last('share')).files, ['file:///cache/' + file.path]);
+await p.waitForTimeout(300); assert.equal(await p.textContent('#toast-text'), said, 'chiudere la condivisione non è un errore');
+await p.evaluate(() => cb.backButton({})); assert.equal(await p.isVisible('#v-todo'), true); assert.equal(await last('minimizeApp'), undefined);
+await p.evaluate(() => cb.backButton({})); await p.waitForFunction(() => calls.some((c) => c.m === 'minimizeApp'));
+// riprendere la copia rimette avvisi e todo fissati
+await p.evaluate(() => { shown.clear(); pending.clear(); }); await p.click('#tabs [data-view=impostazioni]');
+await p.setInputFiles('#f-import', { name: 'c.json', mimeType: 'application/json', buffer: Buffer.from(file.data) });
+await until((s) => s.pending.some((n) => n.title === 'Preventivo caldaia'), 'avvisi dopo la copia ');
+await p.click('#tabs [data-view=calendario]'); const tap = await p.evaluate(() => [...pending.values()][0]); await fire(tap, 'tap'); await p.waitForSelector('#v-todo:not([hidden])');
 assert.deepEqual(errs, []); console.log('ponte nativo ok'); await browser.close(); srv.close();

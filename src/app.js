@@ -1,10 +1,14 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, SystemBars } from '@capacitor/core';
+import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import { App } from '@capacitor/app';
 import * as M from './model.js';
 import * as db from './db.js';
 import * as web from './notify-web.js';
 import * as native from './notify-native.js';
 import * as img from './images.js';
+import { renderCalendar, selectedDay, goToday } from './calendar.js';
+import * as B from './backup.js';
 import * as F from './folders.js';
 import { wheel } from './wheel.js';
 import { fromShare, senderName } from './mail.js';
@@ -76,6 +80,8 @@ async function takeInbox() {
     const t = fromShare(s.data, s.id);
     const again = t.mail.link && (await db.all()).some((x) => x.proposed && x.mail?.link === t.mail.link);
     if (!again) await db.put(t);
+    view = 'todo'; // la proposta si vede lì
+    filter = null;
     await s.done();
   }
 }
@@ -200,7 +206,129 @@ function row(t) {
   return li;
 }
 
+const VIEWS = { todo: 'Da fare', dossier: 'Dossier', calendario: 'Calendario', impostazioni: 'Impostazioni' };
+let view = 'todo';
+function setView(v) {
+  if (v === view) { scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (v === 'calendario') goToday();
+  view = v;
+  render();
+  scrollTo(0, 0);
+}
+for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => setView(b.dataset.view);
+
 function render() {
+  for (const v in VIEWS) $(`v-${v}`).hidden = v !== view;
+  for (const b of document.querySelectorAll('#tabs button')) {
+    if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+  $('heading').textContent = VIEWS[view];
+  $('subtitle').hidden = view !== 'todo';
+  $('add').hidden = view === 'impostazioni' || view === 'dossier';
+  $('list').replaceChildren();
+  $('calendar').replaceChildren();
+  if (view === 'todo') renderList();
+  if (view === 'dossier') renderDossiers();
+  if (view === 'calendario') renderCalendar($('calendar'), todos, { el, icon, row, refresh: render });
+  if (view === 'impostazioni') renderSettings();
+}
+
+/* ---------- sezione Dossier ---------- */
+function renderDossiers() {
+  const n = (id) => {
+    const c = F.inFolder(todos, folders, id).filter((t) => !t.done && !t.proposed).length;
+    return c === 0 ? 'Niente da fare' : `${c} da fare`;
+  };
+  const item = (f) => {
+    const li = el('li', f.parent ? 'sub' : ''), b = el('button', 'open-folder');
+    b.type = 'button';
+    b.append(el('span', 'title', f.name), el('span', 'due', n(f.id)));
+    b.append(icon('right'));
+    b.onclick = () => { filter = f.id; setView('todo'); };
+    li.append(b);
+    return li;
+  };
+  const tree = F.tree(folders);
+  $('dossier-tree').replaceChildren(...tree.filter((f) => !f.parent).map((f) => {
+    const ul = el('ul');
+    ul.append(item(f), ...tree.filter((s) => s.parent === f.id).map(item));
+    return ul;
+  }));
+  $('no-dossier').hidden = folders.length > 0;
+  $('manage-folders').textContent = folders.length ? 'Crea o modifica dossier' : 'Crea dossier';
+}
+$('manage-folders').onclick = () => openFolders();
+
+/* ---------- sezione Impostazioni ---------- */
+const dark = matchMedia('(prefers-color-scheme: dark)');
+const theme = () => localStorage.getItem('tema') ?? 'auto';
+function applyTheme() {
+  const t = theme();
+  if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  const isDark = t === 'dark' || (t === 'auto' && dark.matches);
+  $('theme-color').content = isDark ? '#10161d' : '#e8edf3';
+  if (isNative) SystemBars.setStyle({ style: isDark ? 'DARK' : 'LIGHT' }).catch(console.warn);
+}
+dark.addEventListener('change', applyTheme);
+for (const r of document.querySelectorAll('[name=tema]')) {
+  r.checked = r.value === theme();
+  r.onchange = () => { localStorage.setItem('tema', r.value); applyTheme(); };
+}
+applyTheme();
+
+async function renderSettings() {
+  $('version').textContent = `Versione ${__APP_VERSION__}`;
+  $('web-note').hidden = isNative;
+  const ok = await allowed();
+  $('notify-state').textContent = ok ? 'Attive' : 'Disattivate: non vedrai né scadenze né todo fissati.';
+  $('notify-on').hidden = ok;
+}
+$('notify-on').onclick = async () => {
+  if (await ensurePermission()) serial(syncAll);
+  else toast('Attivale nelle impostazioni del telefono, alla voce Notifiche.');
+  render();
+};
+
+$('export').onclick = () => serial(async () => {
+  const images = await Promise.all((await db.images()).map(async (i) =>
+    ({ id: i.id, full: await B.toDataUrl(i.full), thumb: await B.toDataUrl(i.thumb) })));
+  const data = B.pack(await db.all(), await db.folders(), images);
+  const name = `da-fare-${M.toDateInput(Date.now())}.json`;
+  if (isNative) {
+    const { uri } = await Filesystem.writeFile({ path: name, data, directory: Directory.Cache, encoding: Encoding.UTF8 });
+    // Chiudere il pannello di condivisione non è un errore.
+    await Share.share({ title: name, files: [uri], dialogTitle: 'Salva la copia' }).catch((e) => {
+      if (!/cancel/i.test(e?.message ?? '')) throw e;
+    });
+    return;
+  }
+  const a = el('a');
+  a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  toast('Copia salvata tra i download');
+});
+$('import').onclick = () => $('f-import').click();
+$('f-import').onchange = async () => {
+  const file = $('f-import').files[0];
+  if (!file) return;
+  let d;
+  try { d = B.unpack(await file.text()); } catch (e) { $('f-import').value = ''; return toast(e.message); }
+  $('f-import').value = '';
+  serial(async () => {
+    const images = await Promise.all(d.images.map(async (i) => ({ id: i.id, full: await B.toBlob(i.full), thumb: await B.toBlob(i.thumb) })));
+    await db.restore(d.todos, d.folders, images);
+    await load();
+    render();
+    toast(d.todos.length === 1 ? 'Ripreso 1 todo' : `Ripresi ${d.todos.length} todo`);
+    if (d.todos.some((t) => !t.done && (t.pinned || t.due > Date.now()))) await ensurePermission();
+    if (await allowed()) for (const t of d.todos) await syncOne(byId(t.id));
+  });
+};
+
+/* ---------- sezione Todo ---------- */
+function renderList() {
   const visible = F.inFolder(todos, folders, filter);
   const g = M.groupTodos(visible);
   const open = visible.length - g.done.length - g.proposed.length;
@@ -220,7 +348,7 @@ function render() {
   if (!open && !g.proposed.length) {
     const e = el('div', 'empty');
     e.append(el('p', 'big', filter ? `Niente da fare in ${F.pathOf(folders, filter)}.` : g.done.length ? 'Tutto fatto.' : 'Ancora nessun todo.'),
-      el('p', '', 'Scrivi il prossimo qui sotto. Puoi dargli una scadenza e tenerlo tra le notifiche.'));
+      el('p', '', 'Tocca Aggiungi per scrivere il prossimo. Puoi dargli una scadenza e tenerlo tra le notifiche.'));
     list.append(e);
   }
   if (g.done.length) {
@@ -253,13 +381,9 @@ function renderFilter() {
     b.onclick = () => { filter = id; render(); };
     return b;
   };
-  const manage = el('button', 'chip manage', folders.length ? 'Gestisci' : 'Crea dossier');
-  manage.type = 'button';
-  manage.onclick = () => openFolders();
   const tree = F.tree(folders), subs = top ? tree.filter((f) => f.parent === top) : [];
-  fill($('dossiers'), [
-    ...(folders.length ? [chip('Tutti', null, !filter)] : []),
-    ...tree.filter((f) => !f.parent).map((f) => chip(f.name, f.id, f.id === top)), manage]);
+  fill($('dossiers'), folders.length
+    ? [chip('Tutti', null, !filter), ...tree.filter((f) => !f.parent).map((f) => chip(f.name, f.id, f.id === top))] : []);
   fill($('subs'), subs.length ? [chip('Tutto il dossier', top, filter === top), ...subs.map((f) => chip(f.name, f.id, f.id === filter))] : []);
 }
 // Conserva lo scorrimento laterale quando l'elenco si ridisegna.
@@ -579,7 +703,14 @@ function dueHint() {
 }
 $('f-date').oninput = $('f-time').oninput = () => { resetWheels(); dueHint(); };
 $('clear-due').onclick = () => setDue(null);
-$('add').onclick = () => openSheet();
+$('add').onclick = () => {
+  openSheet();
+  if (view !== 'calendario') return;
+  // Dal calendario la scadenza è il giorno scelto: alle 9, o alla prossima ora se le 9 sono passate.
+  const now = Date.now(), nine = M.parseDue(M.toDateInput(selectedDay()), '09:00');
+  if (nine > now) fillDue(nine);
+  else if (selectedDay() === M.dayStart(now)) fillDue(Math.ceil((now + M.MIN) / M.HOUR) * M.HOUR);
+};
 $('cancel').onclick = () => sheet.close();
 sheet.onclick = (e) => { if (e.target === sheet) sheet.close(); };
 $('f-title').onkeydown = (e) => {
@@ -634,6 +765,9 @@ const onAction = (id, action) => serial(async () => {
   } else {
     // Android toglie la notifica quando la tocchi: se è fissata va rimessa.
     await native.reconcile(todos);
+    filter = null;
+    setView('todo');
+    render();
     document.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: 'center' });
   }
 });
@@ -648,7 +782,7 @@ async function start() {
     await native.init(onAction);
     App.addListener('resume', reload);
     App.addListener('backButton', () =>
-      (viewer.open ? viewer.close() : dossierDialog.open ? dossierDialog.close() : sheet.open ? sheet.close() : App.minimizeApp()));
+      (viewer.open ? viewer.close() : dossierDialog.open ? dossierDialog.close() : sheet.open ? sheet.close() : view !== 'todo' ? setView('todo') : App.minimizeApp()));
   } else {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
     if ('serviceWorker' in navigator) {

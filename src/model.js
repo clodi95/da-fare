@@ -39,10 +39,17 @@ export function lastStep(t) {
   return `Intermedio: ${s.kind === 'goal' ? 'scopo cambiato' : s.text}${more}`;
 }
 
-const dayStart = (ms, plus = 0) => {
+export const dayStart = (ms, plus = 0) => {
   const d = new Date(ms);
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + plus).getTime();
 };
+
+// Le settimane intere, da lunedì, che contengono il mese.
+export function monthGrid(year, month) {
+  const lead = (new Date(year, month, 1).getDay() + 6) % 7;
+  const days = new Date(year, month + 1, 0).getDate();
+  return Array.from({ length: Math.ceil((lead + days) / 7) * 7 }, (_, i) => new Date(year, month, 1 - lead + i).getTime());
+}
 
 export function groupTodos(todos, now = Date.now()) {
   const g = { proposed: [], late: [], today: [], tomorrow: [], later: [], none: [], done: [] };

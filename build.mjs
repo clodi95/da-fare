@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 await rm('www', { recursive: true, force: true });
 await cp('static', 'www', { recursive: true });
 await cp('node_modules/@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2', 'www/atkinson.woff2');
-const opts = { bundle: true, minify: true, target: 'chrome100', legalComments: 'none' };
+const opts = { bundle: true, minify: true, target: 'chrome100', legalComments: 'none', define: { __APP_VERSION__: JSON.stringify(JSON.parse(await readFile('package.json', 'utf8')).version) } };
 await build({ ...opts, entryPoints: ['src/app.js'], outfile: 'www/app.js', format: 'esm' });
 
 const files = (await readdir('www', { recursive: true, withFileTypes: true }))

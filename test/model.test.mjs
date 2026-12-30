@@ -77,3 +77,27 @@ test('dossier e subdossier', () => {
   assert.ok(F.same(fs, 'CASA', null));
   assert.ok(!F.same(fs, 'Caldaia', null));
 });
+
+import { pack, unpack } from '../src/backup.js';
+test('mese a settimane intere, da lunedì', () => {
+  const g = M.monthGrid(2027, 2); // marzo 2027, con il cambio dell'ora
+  assert.equal(g.length % 7, 0);
+  assert.equal(new Date(g[0]).getDay(), 1);
+  assert.equal(g.filter((d) => new Date(d).getMonth() === 2).length, 31);
+  assert.ok(g.every((d) => new Date(d).getHours() === 0));
+  assert.equal(M.monthGrid(2027, 1).length, 28);
+});
+test('copia dei dati: andata e ritorno, e file non fidati', () => {
+  const img = { id: 'i', full: 'data:image/webp;base64,AA', thumb: 'data:image/webp;base64,AA' };
+  const t = T({ due: now, images: ['i'], folder: 's', steps: M.addStep([], 'goal', 'b', 'a', now) });
+  const fs = [{ id: 'f', name: 'Casa', parent: null }, { id: 's', name: 'Tetto', parent: 'f' }];
+  assert.deepEqual(unpack(pack([t], fs, [img])), { todos: [t], folders: fs, images: [img] });
+  assert.throws(() => unpack('{}'), /non è una copia/);
+  assert.throws(() => unpack('non json'), /non è una copia/);
+  const bad = unpack(JSON.stringify({ app: 'da-fare', format: 1, folders: [{ id: 'x', name: 'X', parent: 'boh' }], images: [{ id: 'j', full: 'javascript:1', thumb: '' }],
+    todos: [null, { id: 'a' }, { id: 'b', title: 'ok', nid: 'x', folder: 'boh', images: ['j'], mail: { link: 'javascript:alert(1)', text: 3 } }] }));
+  assert.equal(bad.todos.length, 1);
+  assert.equal(bad.todos[0].mail.link, null);
+  assert.deepEqual([bad.todos[0].images, bad.todos[0].folder, bad.folders[0].parent, bad.images], [[], null, null, []]);
+  assert.ok(Number.isInteger(bad.todos[0].nid));
+});

@@ -13,9 +13,14 @@ Il browser non può programmare un avviso senza un server: Chrome ha
 [abbandonato](https://developer.chrome.com/docs/web-platform/notification-triggers) l'API che serviva.
 La PWA mostra l'avviso se è aperta, altrimenti alla riapertura. Le due versioni non si scambiano i dati.
 
+## Sezioni
+
+Todo, Dossier, Calendario (todo per giorno di scadenza) e Impostazioni: tema, notifiche, copia dei dati.
+La copia è un file JSON con todo, dossier e immagini, e passa i dati tra PWA e app Android.
+
 ## Dossier
 
-Un todo può stare in un dossier o in un suo subdossier. In alto si filtra l'elenco. Eliminare un dossier non elimina i todo.
+Un todo può stare in un dossier o in un suo subdossier. In Todo si filtra l'elenco. Eliminare un dossier non elimina i todo.
 
 ## Percorso
 
