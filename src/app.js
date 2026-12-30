@@ -5,6 +5,7 @@ import * as db from './db.js';
 import * as web from './notify-web.js';
 import * as native from './notify-native.js';
 import * as img from './images.js';
+import { fromShare, senderName } from './mail.js';
 
 const isNative = Capacitor.isNativePlatform();
 const $ = (id) => document.getElementById(id);
@@ -65,7 +66,17 @@ async function checkDue() {
     await web.showReminder(reg, next);
   }
 }
-const reload = () => serial(async () => { todos = await db.all(); render(); await syncAll(); });
+// Email arrivate da ShareActivity. L'id è quello della condivisione: rileggerla non crea doppioni.
+async function takeInbox() {
+  if (!isNative) return;
+  for (const s of await native.inbox()) {
+    const t = fromShare(s.data, s.id);
+    const again = t.mail.link && (await db.all()).some((x) => x.proposed && x.mail?.link === t.mail.link);
+    if (!again) await db.put(t);
+    await s.done();
+  }
+}
+const reload = () => serial(async () => { await takeInbox(); todos = await db.all(); render(); await syncAll(); });
 
 async function ensurePermission() {
   if (await allowed()) return true;
@@ -78,6 +89,7 @@ async function ensurePermission() {
 
 /* ---------- elenco ---------- */
 const SECTIONS = [
+  ['proposed', 'Da confermare'],
   ['late', 'Scadute'], ['today', 'Oggi'], ['tomorrow', 'Domani'],
   ['later', 'Più avanti'], ['none', 'Senza scadenza'],
 ];
@@ -107,7 +119,30 @@ function shot(id, label) {
   return b;
 }
 
+function proposal(t) {
+  const li = el('li', 'row proposal');
+  li.dataset.id = t.id;
+  const main = el('button', 'main');
+  main.type = 'button';
+  main.append(el('span', 'title', t.title));
+  if (t.mail.from) main.append(el('span', 'due', `Email da ${senderName(t.mail.from)}`));
+  if (t.mail.text) main.append(el('span', 'preview', t.mail.text.slice(0, 300)));
+  main.onclick = () => openSheet(t);
+  const yes = el('button', 'chip yes', 'Conferma'), no = el('button', 'text', 'Scarta');
+  yes.type = no.type = 'button';
+  yes.setAttribute('aria-label', `Conferma: ${t.title}`);
+  no.setAttribute('aria-label', `Scarta: ${t.title}`);
+  yes.onclick = () => { save(confirmed(t)); toast('Aggiunto ai todo', () => save(t)); };
+  no.onclick = () => { remove(t); toast('Scartato', () => save(t)); };
+  const acts = el('div', 'choices');
+  acts.append(yes, no);
+  li.append(main, acts);
+  return li;
+}
+const confirmed = (t) => ({ ...t, proposed: false, createdAt: Date.now() });
+
 function row(t) {
+  if (t.proposed) return proposal(t);
   const li = el('li', `row${t.done ? ' is-done' : ''}`);
   li.dataset.id = t.id;
   const check = el('button', 'check');
@@ -128,6 +163,7 @@ function row(t) {
     main.append(meta);
   }
   if (t.snooze > Date.now()) main.append(el('span', 'due', `Rimandato alle ${M.fmtTime(t.snooze)}`));
+  if (t.mail?.from && !t.done) main.append(el('span', 'due', `Email da ${senderName(t.mail.from)}`));
   main.onclick = () => openSheet(t);
   const body = el('div', 'body');
   body.append(main);
@@ -156,7 +192,7 @@ function row(t) {
 
 function render() {
   const g = M.groupTodos(todos);
-  const open = todos.length - g.done.length;
+  const open = todos.length - g.done.length - g.proposed.length;
   $('summary').textContent = new Date().toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
   $('count').textContent = open === 1 ? '1 da fare' : `${open} da fare`;
   $('count').hidden = !open;
@@ -170,7 +206,7 @@ function render() {
     s.append(el('h2', '', label), ul);
     list.append(s);
   }
-  if (!open) {
+  if (!open && !g.proposed.length) {
     const e = el('div', 'empty');
     e.append(el('p', 'big', g.done.length ? 'Tutto fatto.' : 'Ancora nessun todo.'),
       el('p', '', 'Scrivi il prossimo qui sotto. Puoi dargli una scadenza e tenerlo tra le notifiche.'));
@@ -232,7 +268,17 @@ const sheet = $('sheet');
 let shots = [], fresh = [], adding = Promise.resolve(), busy = false; // immagini della scheda aperta
 function openSheet(t = null) {
   editing = t;
-  $('sheet-title').textContent = t ? 'Modifica todo' : 'Nuovo todo';
+  $('sheet-title').textContent = t?.proposed ? 'Conferma todo' : t ? 'Modifica todo' : 'Nuovo todo';
+  $('save').textContent = t?.proposed ? 'Conferma' : 'Salva';
+  $('delete').textContent = t?.proposed ? 'Scarta' : 'Elimina';
+  $('mail').hidden = !t?.mail;
+  $('mail').open = !!t?.proposed;
+  if (t?.mail) {
+    $('mail-from').textContent = t.mail.from ? `Email da ${t.mail.from}` : 'Testo condiviso';
+    $('mail-text').textContent = t.mail.text || 'Nessun testo.';
+    $('mail-link').hidden = !t.mail.link;
+    if (t.mail.link) $('mail-link').href = t.mail.link;
+  }
   $('f-title').value = t?.title ?? '';
   $('f-pin').checked = t?.pinned ?? false;
   $('delete').hidden = !t;
@@ -355,7 +401,7 @@ $('form').onsubmit = async (e) => {
     const cur = editing && (byId(editing.id) ?? editing);
     const moved = cur && cur.due !== due;
     const t = cur
-      ? { ...cur, title, due, pinned, images, ...(moved && { snooze: null, notified: null }) }
+      ? { ...(cur.proposed ? confirmed(cur) : cur), title, due, pinned, images, ...(moved && { snooze: null, notified: null }) }
       : { ...M.newTodo({ title, due, pinned }), images };
     if (await save(t, extra)) sheet.close();
     else sheetError('Non salvato: forse lo spazio sul telefono è finito. Togli un’immagine e riprova.');
@@ -366,7 +412,7 @@ $('delete').onclick = () => {
   const t = byId(editing.id) ?? editing;
   sheet.close();
   remove(t);
-  toast('Eliminato', () => save(t));
+  toast(t.proposed ? 'Scartato' : 'Eliminato', () => save(t));
 };
 $('enable').onclick = async () => {
   if (await ensurePermission()) serial(syncAll);
@@ -394,6 +440,7 @@ const onAction = (id, action) => serial(async () => {
 
 async function start() {
   await db.cleanImages().catch(console.warn);
+  await takeInbox().catch(console.warn);
   todos = await db.all();
   render();
   navigator.storage?.persist?.();

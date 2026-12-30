@@ -14,13 +14,16 @@ const browser = await chromium.launch({ executablePath: process.env.PW_EXE });
 const p = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'it-IT' });
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
 await p.addInitScript(() => {
-  const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set'], App: ['minimizeApp'] };
-  window.androidBridge = {}; window.shown = new Map(); window.pending = new Map(); window.calls = []; window.cb = {}; window.perm = 'prompt';
+  const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'] };
+  window.androidBridge = {}; window.shown = new Map(); window.pending = new Map(); window.calls = []; window.prefs = {}; window.cb = {}; window.perm = 'prompt';
   window.Capacitor = {
     PluginHeaders: Object.entries(P).map(([name, ms]) => ({ name, methods: [...ms.map((n) => ({ name: n, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }, { name: 'removeListener' }] })),
     nativeCallback: (pl, m, o, cb) => { window.cb[o.eventName] = cb; return 'x'; },
     nativePromise: async (pl, m, o) => {
       o = JSON.parse(JSON.stringify(o ?? {})); calls.push({ m, o });
+      if (m === 'keys') return { keys: Object.keys(prefs) };
+      if (m === 'get') return { value: prefs[o.key] ?? null };
+      if (m === 'remove') delete prefs[o.key];
       if (m === 'checkPermissions') return { display: perm };
       if (m === 'requestPermissions') return { display: (perm = 'granted') };
       if (m === 'schedule') for (const n of o.notifications) (n.schedule ? pending : shown).set(n.id, n);
@@ -50,4 +53,18 @@ await fire(rem, 'done'); await until((s) => !s.shown.length && !s.pending.length
 await p.click('#undo'); await until((s) => s.shown.length === 1 && s.pending.length === 1, 'annulla ');
 await p.click('.pin'); await until((s) => !s.shown.length && s.pending.length === 1, 'togli ');
 await p.click('.title'); await p.evaluate(() => cb.backButton({})); assert.equal(await p.isVisible('#sheet'), false);
+// email condivisa da FairEmail: prima proposta, poi todo
+const mailShare = { subject: 'Preventivo caldaia', from: 'anna@example.com', text: 'Da: Anna Bianchi <anna@example.com>\nA: io@example.com\nOggetto: Preventivo caldaia\n\nMi confermi entro venerdì?\n\nhttps://link.fairemail.net/#12' };
+const share = (id, v = mailShare) => p.evaluate(([id, v]) => { prefs['inbox-' + id] = JSON.stringify(v); cb.resume({}); }, [id, v]);
+const before = await p.evaluate(() => calls.filter((c) => c.m === 'schedule').length);
+await share('a'); await p.waitForSelector('.proposal'); await share('b'); await until(async () => 1, ''); await p.waitForTimeout(300);
+assert.equal(await p.locator('.proposal').count(), 1); assert.deepEqual(await p.evaluate(() => Object.keys(prefs)), []);
+if (process.argv[2]) await p.screenshot({ path: process.argv[2] + '/proposta.png' });
+await p.click('.choices .text'); await p.waitForSelector('.proposal', { state: 'detached' }); await p.click('#undo'); await p.click('.proposal .main');
+assert.equal(await p.getAttribute('#mail-link', 'href'), 'https://link.fairemail.net/#12');
+if (process.argv[2]) await p.screenshot({ path: process.argv[2] + '/conferma.png' });
+await p.click('.chip:has-text("Domani")'); await p.click('#save'); await p.waitForSelector('.proposal', { state: 'detached' });
+await p.waitForSelector('.tomorrow .title:text-is("Preventivo caldaia")');
+await until((s) => s.pending.some((n) => n.title === 'Preventivo caldaia'), 'avviso dopo la conferma ');
+await share('c', { subject: 'Altra', text: 'x' }); await p.click('.yes'); await p.waitForSelector('.none .title:text-is("Altra")');
 assert.deepEqual(errs, []); console.log('ponte nativo ok'); await browser.close(); srv.close();

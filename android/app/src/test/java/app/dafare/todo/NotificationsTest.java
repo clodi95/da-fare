@@ -101,4 +101,20 @@ public class NotificationsTest {
         assertPinShown();
         assertEquals(1, alarms().getScheduledAlarms().size());
     }
+
+    @Test
+    public void emailCondivisa() throws Exception {
+        Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Preventivo")
+            .putExtra(Intent.EXTRA_TEXT, "Mi confermi?").putExtra(Intent.EXTRA_EMAIL, new String[] { "anna@example.com" });
+        assertTrue(org.robolectric.Robolectric.buildActivity(ShareActivity.class, i).create().get().isFinishing());
+        var all = app.getSharedPreferences("CapacitorStorage", Context.MODE_PRIVATE).getAll();
+        assertEquals(1, all.size());
+        String key = all.keySet().iterator().next();
+        assertTrue(key.startsWith("inbox-"));
+        JSONObject o = new JSONObject((String) all.get(key));
+        assertEquals("Preventivo", o.getString("subject"));
+        assertEquals("Mi confermi?", o.getString("text"));
+        assertEquals("anna@example.com", o.getString("from"));
+        assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("Da confermare"));
+    }
 }

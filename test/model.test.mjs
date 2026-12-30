@@ -6,8 +6,8 @@ const T = (o) => ({ ...M.newTodo({ title: 'x' }, now), ...o });
 
 test('raggruppa per scadenza', () => {
   const at = (d, h) => new Date(2026, 11, d, h).getTime();
-  const g = M.groupTodos([T({ due: at(29, 14) }), T({ due: at(29, 23) }), T({ due: at(30, 1) }), T({ due: at(31, 0) }), T({}), T({ done: true, due: at(29, 1) })], now);
-  assert.deepEqual(Object.values(g).map((x) => x.length), [1, 1, 1, 1, 1, 1]);
+  const g = M.groupTodos([T({ due: at(29, 14) }), T({ due: at(29, 23) }), T({ due: at(30, 1) }), T({ due: at(31, 0) }), T({}), T({ proposed: true }), T({ done: true, due: at(29, 1) })], now);
+  assert.deepEqual(Object.values(g).map((x) => x.length), [1, 1, 1, 1, 1, 1, 1]);
 });
 test('data senza ora, ora senza data', () => {
   assert.equal(M.parseDue('', '', now), null);
@@ -27,4 +27,22 @@ test('id Android entro 32 bit', () => {
 });
 test('le scelte rapide sono sempre future', () => {
   for (let h = 0; h < 24 * 8; h++) for (const p of M.presets(now + h * 36e5)) assert.ok(p.due > now + h * 36e5);
+});
+
+import { fromShare, senderName } from '../src/mail.js';
+test('email condivisa da FairEmail', () => {
+  const t = fromShare({
+    subject: 'Re: Fwd: Preventivo caldaia', from: 'anna@example.com',
+    text: 'Da: Anna Bianchi <anna@example.com>\nA: io@example.com\nData: 29 dic 2026 18:00\nOggetto: Re: Fwd: Preventivo caldaia\n\nCiao,\nnota: serve risposta entro venerdì.\n\nhttps://link.fairemail.net/#123\n',
+  });
+  assert.equal(t.title, 'Preventivo caldaia');
+  assert.equal(t.proposed, true);
+  assert.deepEqual(t.mail, { from: 'Anna Bianchi <anna@example.com>', text: 'Ciao,\nnota: serve risposta entro venerdì.', link: 'https://link.fairemail.net/#123' });
+  assert.equal(senderName(t.mail.from), 'Anna Bianchi');
+});
+test('testo condiviso da altre app', () => {
+  const t = fromShare({ text: 'Nota: comprare viti\n\nseconda riga' });
+  assert.equal(t.title, 'Nota: comprare viti');
+  assert.equal(t.mail.link, null);
+  assert.equal(fromShare({}).title, 'Email senza oggetto');
 });

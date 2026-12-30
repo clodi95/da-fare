@@ -29,7 +29,7 @@ await p.route('**/app.js', (r) => r.abort()); await p.goto(url);
 await p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('dafare', 1); r.onupgradeneeded = () => r.result.createObjectStore('todos', { keyPath: 'id' }).put({ id: 'v1', nid: 7, title: 'Dalla versione 1', due: null, pinned: false, done: false, doneAt: null, createdAt: 1, snooze: null, notified: null }); r.onsuccess = () => { r.result.close(); ok(); }; }));
 await p.unroute('**/app.js'); errs.length = 0; await p.goto(url);
 await p.waitForSelector('.title:text-is("Dalla versione 1")'); console.log('ok dati della versione 1');
-await p.click('[aria-label^="Completa: Dalla"]'); await p.click('summary'); await p.click('.done .text');
+await p.click('[aria-label^="Completa: Dalla"]'); await p.click('.done summary'); await p.click('.done .text');
 await p.waitForSelector('.empty'); await shot('vuoto');
 await add('Comprare il latte', { pin: true });
 await add('Portare la bici dal meccanico', { chip: 'Domani', pin: true });
@@ -82,6 +82,9 @@ await pay.locator('.main').click(); await p.click('#delete'); await p.click('#un
 await pay.locator('.main').click(); await p.click('.remove >> nth=0'); await p.click('.primary'); await p.waitForSelector('#sheet', { state: 'hidden' });
 assert.equal(await pay.locator('.shot').count(), 1); assert.equal(await count(), 2);
 await p.reload(); await pay.locator('.shot img[src]').waitFor(); await until(async () => (await count()) === 1, 'immagini non più usate'); console.log('ok immagini');
+// condivisione verso la PWA installata
+await p.evaluate(() => { const f = document.createElement('form'); f.method = 'post'; f.enctype = 'multipart/form-data'; f.action = 'share'; for (const [k, v] of [['title', 'Email condivisa'], ['text', 'Testo\n\nhttps://link.fairemail.net/#5']]) { const i = document.createElement('input'); i.name = k; i.type = 'hidden'; i.value = v; f.append(i); } document.body.append(f); f.submit(); });
+await p.waitForSelector('.proposal .title:text-is("Email condivisa")'); await p.click('.choices .text'); console.log('ok condivisione');
 // offline vero: server spento
 await new Promise((r) => { srv.closeAllConnections(); srv.close(r); }); await ctx.setOffline(true);
 await p.reload(); await p.waitForSelector('.title:text-is("Chiamare il dentista")');

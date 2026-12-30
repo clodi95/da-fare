@@ -13,6 +13,12 @@ Il browser non può programmare un avviso senza un server: Chrome ha
 [abbandonato](https://developer.chrome.com/docs/web-platform/notification-triggers) l'API che serviva.
 La PWA mostra l'avviso se è aperta, altrimenti alla riapertura. Le due versioni non si scambiano i dati.
 
+## Da un'email a un todo
+
+In FairEmail apri il messaggio, poi Altro (tre puntini) > Condividi > Da fare. L'email arriva in "Da confermare":
+diventa un todo solo quando la confermi. L'app non si collega alla casella e non chiede password.
+Vale per qualunque app che condivida testo.
+
 ## Comandi
 
 Servono Node 24, JDK 21 e Android SDK 37.

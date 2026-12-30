@@ -1,5 +1,6 @@
 import { applyAction } from './model.js';
 import { get, put } from './db.js';
+import { fromShare } from './mail.js';
 import { syncWeb } from './notify-web.js';
 
 const CACHE = 'dafare-__VERSION__';
@@ -17,6 +18,15 @@ self.addEventListener('activate', (e) => {
 });
 self.addEventListener('fetch', (e) => {
   const { request: r } = e;
+  if (r.method === 'POST' && new URL(r.url).pathname.endsWith('/share')) {
+    e.respondWith((async () => {
+      const f = await r.formData();
+      const text = [f.get('text'), f.get('url')].filter(Boolean).join('\n');
+      await put(fromShare({ subject: f.get('title'), text }));
+      return Response.redirect('./', 303);
+    })());
+    return;
+  }
   if (r.method !== 'GET' || new URL(r.url).origin !== location.origin) return;
   e.respondWith((async () => {
     const c = await caches.open(CACHE);

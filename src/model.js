@@ -30,10 +30,11 @@ const dayStart = (ms, plus = 0) => {
 };
 
 export function groupTodos(todos, now = Date.now()) {
-  const g = { late: [], today: [], tomorrow: [], later: [], none: [], done: [] };
+  const g = { proposed: [], late: [], today: [], tomorrow: [], later: [], none: [], done: [] };
   const t1 = dayStart(now, 1), t2 = dayStart(now, 2);
   for (const t of todos) {
-    if (t.done) g.done.push(t);
+    if (t.proposed) g.proposed.push(t);
+    else if (t.done) g.done.push(t);
     else if (t.due == null) g.none.push(t);
     else if (t.due <= now) g.late.push(t);
     else if (t.due < t1) g.today.push(t);
@@ -41,6 +42,7 @@ export function groupTodos(todos, now = Date.now()) {
     else g.later.push(t);
   }
   for (const k of ['late', 'today', 'tomorrow', 'later']) g[k].sort((a, b) => a.due - b.due);
+  g.proposed.sort((a, b) => b.createdAt - a.createdAt);
   g.none.sort((a, b) => b.createdAt - a.createdAt);
   g.done.sort((a, b) => b.doneAt - a.doneAt);
   return g;

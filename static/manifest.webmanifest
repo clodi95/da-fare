@@ -2,6 +2,10 @@
   "name": "Da fare", "short_name": "Da fare", "lang": "it", "id": "./", "start_url": "./", "scope": "./",
   "description": "Todo con scadenza e notifiche, funziona senza rete.",
   "display": "standalone", "background_color": "#e8edf3", "theme_color": "#e8edf3",
+  "share_target": {
+    "action": "./share", "method": "POST", "enctype": "multipart/form-data",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  },
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },

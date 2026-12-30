@@ -45,6 +45,14 @@ export async function sync(t, todos) {
   }
 }
 
+// Email condivise con l'app: ShareActivity.java le lascia qui, una per chiave.
+export async function inbox() {
+  const { keys } = await Preferences.keys();
+  return Promise.all(keys.filter((k) => k.startsWith('inbox-')).map(async (key) => ({
+    id: key.slice(6), data: JSON.parse((await Preferences.get({ key })).value), done: () => Preferences.remove({ key }),
+  })));
+}
+
 // All'avvio e al ritorno in primo piano: riallinea il sistema ai dati.
 export async function reconcile(todos) {
   await savePins(todos);
