@@ -46,3 +46,14 @@ test('testo condiviso da altre app', () => {
   assert.equal(t.mail.link, null);
   assert.equal(fromShare({}).title, 'Email senza oggetto');
 });
+
+test('percorso: tappe e scopo cambiato', () => {
+  let s = M.addStep([], 'step', ' Preventivo ricevuto ', null, now);
+  assert.equal(M.lastStep({ steps: s }), 'Intermedio: Preventivo ricevuto');
+  s = M.addStep(s, 'step', 'Scelta la ditta', null, now);
+  s = M.addStep(s, 'goal', 'Cambiare caldaia', 'Riparare caldaia', now);
+  assert.equal(M.lastStep({ steps: s }), 'Intermedio: scopo cambiato · 2 tappe');
+  assert.equal(M.addStep(s, 'goal', 'Uguale', 'Uguale'), s);
+  assert.equal(M.addStep(s, 'step', '  '), s);
+  assert.equal(M.lastStep({}), null);
+});

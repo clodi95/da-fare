@@ -156,6 +156,8 @@ function row(t) {
   const main = el('button', 'main');
   main.type = 'button';
   main.append(el('span', 'title', t.title));
+  const last = M.lastStep(t);
+  if (last && !t.done) main.append(el('span', 'due step', last));
   if (t.due != null && !t.done) {
     const now = Date.now();
     const meta = el('span', `due${t.due <= now ? ' late' : ''}`);
@@ -265,6 +267,7 @@ function toast(text, undo) {
 
 /* ---------- scheda nuovo / modifica ---------- */
 const sheet = $('sheet');
+let steps = [], stepKind = null; // percorso della scheda aperta
 let shots = [], fresh = [], adding = Promise.resolve(), busy = false; // immagini della scheda aperta
 function openSheet(t = null) {
   editing = t;
@@ -283,6 +286,10 @@ function openSheet(t = null) {
   $('f-pin').checked = t?.pinned ?? false;
   $('delete').hidden = !t;
   setDue(t?.due ?? null);
+  steps = [...(t?.steps ?? [])];
+  $('path').hidden = !t || !!t.proposed;
+  askStep(null);
+  renderSteps();
   shots = [...(t?.images ?? [])];
   fresh = [];
   sheetError('');
@@ -296,6 +303,57 @@ function openSheet(t = null) {
   sheet.showModal();
   if (t) $('sheet-title').focus(); else $('f-title').focus();
 }
+function renderSteps() {
+  const end = (cls, name, at, text) => {
+    const li = el('li', cls), body = el('div');
+    body.append(el('b', '', name));
+    if (text) body.append(el('span', '', text));
+    if (at) body.append(el('time', '', M.fmtDue(at)));
+    li.append(body);
+    return li;
+  };
+  const start = end('start', 'Inizio', editing?.createdAt, steps.find((s) => s.kind === 'goal')?.from);
+  const finish = editing?.done ? end('finish', 'Concluso', editing.doneAt) : end('finish todo', 'Da concludere');
+  $('steps').replaceChildren(start, ...steps.map((s) => {
+    const li = el('li', s.kind);
+    const body = el('div');
+    body.append(el('b', '', s.kind === 'goal' ? 'Scopo cambiato' : 'Tappa raggiunta'), el('span', '', s.text));
+    if (s.from) body.append(el('span', 'was', `Prima: ${s.from}`));
+    body.append(el('time', '', M.fmtDue(s.at)));
+    const x = el('button', 'drop');
+    x.type = 'button';
+    x.setAttribute('aria-label', `Togli dal percorso: ${s.text}`);
+    x.append(icon('close'));
+    x.onclick = () => { steps = steps.filter((o) => o.id !== s.id); renderSteps(); };
+    li.append(body, x);
+    return li;
+  }), finish);
+}
+function askStep(kind) {
+  stepKind = kind;
+  $('step-form').hidden = !kind;
+  $('step-choices').hidden = !!kind;
+  $('f-step').value = '';
+  if (!kind) return;
+  $('step-label').textContent = kind === 'goal' ? 'Qual è il nuovo scopo?' : 'Cosa hai raggiunto?';
+  $('f-step').focus();
+}
+// Lo scopo nuovo diventa il titolo; quello vecchio resta nel percorso.
+function commitStep() {
+  const text = $('f-step').value.trim();
+  if (stepKind && text) {
+    steps = M.addStep(steps, stepKind, text, stepKind === 'goal' ? $('f-title').value.trim() : null);
+    if (stepKind === 'goal') $('f-title').value = text;
+    renderSteps();
+  }
+  askStep(null);
+}
+$('new-step').onclick = () => askStep('step');
+$('new-goal').onclick = () => askStep('goal');
+$('add-step').onclick = commitStep;
+$('cancel-step').onclick = () => askStep(null);
+$('f-step').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); commitStep(); } };
+
 function sheetError(text) {
   $('error').textContent = text;
   $('error').hidden = !text;
@@ -388,6 +446,7 @@ $('f-title').onkeydown = (e) => {
 };
 $('form').onsubmit = async (e) => {
   e.preventDefault();
+  commitStep(); // anche se si preme Salva senza "Aggiungi"
   const title = $('f-title').value.trim();
   if (!title) { $('f-title').focus(); return; }
   if (busy) return;
@@ -401,7 +460,7 @@ $('form').onsubmit = async (e) => {
     const cur = editing && (byId(editing.id) ?? editing);
     const moved = cur && cur.due !== due;
     const t = cur
-      ? { ...(cur.proposed ? confirmed(cur) : cur), title, due, pinned, images, ...(moved && { snooze: null, notified: null }) }
+      ? { ...(cur.proposed ? confirmed(cur) : cur), title, due, pinned, images, steps, ...(moved && { snooze: null, notified: null }) }
       : { ...M.newTodo({ title, due, pinned }), images };
     if (await save(t, extra)) sheet.close();
     else sheetError('Non salvato: forse lo spazio sul telefono è finito. Togli un’immagine e riprova.');

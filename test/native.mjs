@@ -37,7 +37,7 @@ await p.addInitScript(() => {
 const st = () => p.evaluate(() => ({ shown: [...shown.values()], pending: [...pending.values()], pins: JSON.parse(calls.filter((c) => c.m === 'set').at(-1)?.o.value ?? '[]') }));
 const until = async (f, m) => { for (let i = 0; i < 40; i++) { const s = await st(); if (f(s)) return s; await p.waitForTimeout(100); } assert.fail(m + JSON.stringify(await st())); };
 await p.goto(`http://localhost:${srv.address().port}/`); await p.waitForSelector('.empty');
-await p.click('#add'); await p.fill('#f-title', 'Comprare il latte'); await p.click('.chip'); await p.check('#f-pin');
+await p.click('#add'); await p.fill('#f-title', 'Comprare il latte'); await p.click('#presets .chip'); await p.check('#f-pin');
 assert.match(await p.textContent('#hint'), /^Avviso [^,]*\.$/);
 await p.click('.primary');
 let s = await until((s) => s.shown.length === 1 && s.pending.length === 1 && s.pins.length === 1, 'fissa + scadenza ');

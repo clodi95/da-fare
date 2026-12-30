@@ -41,6 +41,21 @@
     <h2 id="sheet-title" tabindex="-1"></h2>
     <label class="field"><span>Cosa devi fare?</span>
       <textarea id="f-title" rows="2" maxlength="300" enterkeyhint="done"></textarea></label>
+    <section id="path" aria-labelledby="path-title" hidden>
+      <h3 id="path-title">Percorso</h3>
+      <ol id="steps"></ol>
+      <div id="step-choices">
+        <button id="new-step" class="chip" type="button">Tappa raggiunta</button>
+        <button id="new-goal" class="chip" type="button">Cambia scopo</button>
+      </div>
+      <div id="step-form" hidden>
+        <label class="field"><span id="step-label"></span><input id="f-step" type="text" maxlength="300" enterkeyhint="done"></label>
+        <div class="actions">
+          <button id="cancel-step" class="text" type="button">Annulla</button>
+          <button id="add-step" class="chip" type="button">Aggiungi</button>
+        </div>
+      </div>
+    </section>
     <details id="mail" hidden>
       <summary id="mail-from"></summary>
       <p id="mail-text"></p>

@@ -29,7 +29,19 @@ await p.route('**/app.js', (r) => r.abort()); await p.goto(url);
 await p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('dafare', 1); r.onupgradeneeded = () => r.result.createObjectStore('todos', { keyPath: 'id' }).put({ id: 'v1', nid: 7, title: 'Dalla versione 1', due: null, pinned: false, done: false, doneAt: null, createdAt: 1, snooze: null, notified: null }); r.onsuccess = () => { r.result.close(); ok(); }; }));
 await p.unroute('**/app.js'); errs.length = 0; await p.goto(url);
 await p.waitForSelector('.title:text-is("Dalla versione 1")'); console.log('ok dati della versione 1');
-await p.click('[aria-label^="Completa: Dalla"]'); await p.click('.done summary'); await p.click('.done .text');
+// percorso, su un todo nato prima che esistesse
+await p.click('#add'); assert.equal(await p.isVisible('#path'), false); await p.click('#cancel');
+await p.click('.title:text-is("Dalla versione 1")'); await p.click('#new-step'); await p.fill('#f-step', 'Preventivo ricevuto'); await p.click('#add-step');
+await p.click('#new-goal'); await p.fill('#f-step', 'Cambiare la caldaia'); await p.press('#f-step', 'Enter');
+assert.equal(await p.inputValue('#f-title'), 'Cambiare la caldaia');
+await p.click('#new-step'); await shot('percorso-nuova'); await p.fill('#f-step', 'Scelta la ditta'); await p.click('.primary'); // senza "Aggiungi"
+await p.waitForSelector('.step:text-is("Intermedio: Scelta la ditta · 2 tappe")'); await shot('percorso-elenco');
+await p.reload(); await p.click('.title:text-is("Cambiare la caldaia")'); assert.equal(await p.locator('#steps li').count(), 5); await shot('percorso');
+assert.match(await p.textContent('#steps .goal'), /Prima: Dalla versione 1/);
+await p.click('.drop >> nth=0'); await p.click('#cancel'); // annullare non perde nulla
+await p.click('.title:text-is("Cambiare la caldaia")'); assert.equal(await p.locator('#steps li').count(), 5); await p.click('#cancel'); console.log('ok percorso');
+await p.click('[aria-label^="Completa: Cambiare"]'); await p.click('.done summary');
+await p.click('.title:text-is("Cambiare la caldaia")'); assert.match(await p.textContent('#steps .finish'), /^Concluso/); await shot('percorso-concluso'); await p.click('#cancel'); await p.click('.done .text');
 await p.waitForSelector('.empty'); await shot('vuoto');
 await add('Comprare il latte', { pin: true });
 await add('Portare la bici dal meccanico', { chip: 'Domani', pin: true });
@@ -93,5 +105,5 @@ await add('Aggiunto offline'); console.log('ok offline');
 await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(3200); await shot('scuro');
 await p.setViewportSize({ width: 320, height: 640 });
 assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'scorrimento orizzontale');
-await p.click('#add'); await p.click('.chip'); await p.waitForTimeout(200); await shot('stretto');
+await p.click('#add'); await p.click('#presets .chip'); await p.waitForTimeout(200); await shot('stretto');
 assert.deepEqual(errs, []); console.log('tutto ok'); await browser.close();
