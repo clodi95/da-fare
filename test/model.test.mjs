@@ -65,3 +65,15 @@ test('percorso: tappe e scopo cambiato', () => {
   assert.equal(M.addStep(s, 'step', '  '), s);
   assert.equal(M.lastStep({}), null);
 });
+
+import * as F from '../src/folders.js';
+test('dossier e subdossier', () => {
+  const fs = [{ id: 'l', name: 'Lavoro', parent: null }, { id: 'k', name: 'Caldaia', parent: 'c' }, { id: 'c', name: 'casa', parent: null }];
+  assert.deepEqual(F.tree(fs).map((f) => f.id), ['c', 'k', 'l']);
+  assert.equal(F.pathOf(fs, 'k'), 'casa › Caldaia');
+  assert.equal(F.pathOf(fs, 'sparito'), '');
+  const ts = [{ folder: 'c' }, { folder: 'k' }, { folder: 'l' }, {}];
+  assert.deepEqual([null, 'c', 'k', 'l'].map((id) => F.inFolder(ts, fs, id).length), [4, 2, 1, 1]);
+  assert.ok(F.same(fs, 'CASA', null));
+  assert.ok(!F.same(fs, 'Caldaia', null));
+});

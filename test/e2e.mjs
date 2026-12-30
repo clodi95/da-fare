@@ -73,6 +73,25 @@ await p.click('[aria-label^="Completa: Chiamare"]'); await p.click('#undo');
 await p.waitForSelector('.row:not(.is-done) .title:text-is("Chiamare il dentista")');
 await p.click('.title:text-is("Chiamare il dentista")'); await p.click('#delete'); await p.click('#undo');
 await p.waitForSelector('.row:not(.is-done) .title:text-is("Chiamare il dentista")'); console.log('ok annulla');
+// dossier
+await p.click('.manage'); await p.fill('#folder-name', 'Casa'); await p.click('#folder-form .primary'); await p.waitForSelector('#folder-list li');
+await p.fill('#folder-name', 'casa'); await p.click('#folder-form .primary'); await p.waitForSelector('#folder-error:not([hidden])');
+await p.fill('#folder-name', 'Lavoro'); await p.click('#folder-form .primary'); await p.waitForFunction(() => document.querySelectorAll('#folder-list li').length === 2); await p.click('#close-folders');
+await p.click('.title:text-is("Pagare la bolletta")'); await p.selectOption('#f-folder', { label: 'Casa' }); await p.click('#new-folder');
+await p.fill('#folder-name', 'Bollette'); await p.click('#folder-form .primary'); await p.waitForSelector('#folders', { state: 'hidden' });
+assert.equal(await p.evaluate(() => document.getElementById('f-folder').selectedOptions[0].text), 'Casa › Bollette'); await p.waitForTimeout(100); await shot('dossier-scheda');
+await p.click('#save'); await p.waitForSelector('.path:text-is("Casa › Bollette")');
+await p.click('#dossiers .chip:has-text("Casa")'); assert.equal(await p.locator('.row').count(), 1); await shot('dossier-filtro');
+await add('Chiamare l’idraulico'); assert.equal(await p.locator('.row:not(.is-done)').count(), 2);
+await p.click('#subs .chip:has-text("Bollette")'); assert.equal(await p.locator('.row').count(), 1);
+await p.reload(); await p.waitForSelector('.path:text-is("Casa › Bollette")'); await p.waitForSelector('.path:text-is("Casa")');
+await p.click('.manage'); await p.fill('#folder-list li:nth-child(1) input', 'Abitazione'); await p.press('#folder-list li:nth-child(1) input', 'Enter');
+await p.waitForSelector('#dossiers .chip:has-text("Abitazione")'); await shot('dossier-gestione');
+await p.click('[aria-label="Elimina Bollette"]'); await p.click('.sure'); await p.waitForFunction(() => document.querySelectorAll('#folder-list li').length === 2);
+assert.equal(await p.locator('.path:text-is("Abitazione")').count(), 2);
+await p.click('[aria-label="Elimina Abitazione"]'); await p.click('.sure'); await p.waitForFunction(() => document.querySelectorAll('#folder-list li').length === 1);
+await p.click('#close-folders'); assert.equal(await p.locator('.path').count(), 0); await p.waitForSelector('.title:text-is("Pagare la bolletta")');
+await p.click('[aria-label^="Completa: Chiamare l’idraulico"]'); console.log('ok dossier');
 // rotelle: gesto vero, tastiera, e niente scadenza se non si toccano
 await p.click('#add'); await p.fill('#f-title', 'Rotelle'); assert.equal(await p.inputValue('#f-date'), '');
 const box = await p.locator('#w-num').boundingBox(); await p.mouse.move(box.x + 20, box.y + 60); await p.mouse.wheel(0, 90);

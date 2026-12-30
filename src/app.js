@@ -5,11 +5,13 @@ import * as db from './db.js';
 import * as web from './notify-web.js';
 import * as native from './notify-native.js';
 import * as img from './images.js';
+import * as F from './folders.js';
 import { wheel } from './wheel.js';
 import { fromShare, senderName } from './mail.js';
 
 const isNative = Capacitor.isNativePlatform();
 const $ = (id) => document.getElementById(id);
+let folders = [], filter = null; // filter: id del dossier mostrato, null = tutti
 let todos = [], editing = null, reg = null, showDone = false;
 
 /* ---------- dati ---------- */
@@ -77,7 +79,11 @@ async function takeInbox() {
     await s.done();
   }
 }
-const reload = () => serial(async () => { await takeInbox(); todos = await db.all(); render(); await syncAll(); });
+async function load() {
+  [todos, folders] = await Promise.all([db.all(), db.folders()]);
+  if (filter && !folders.some((f) => f.id === filter)) filter = null;
+}
+const reload = () => serial(async () => { await takeInbox(); await load(); render(); await syncAll(); });
 
 async function ensurePermission() {
   if (await allowed()) return true;
@@ -157,6 +163,7 @@ function row(t) {
   const main = el('button', 'main');
   main.type = 'button';
   main.append(el('span', 'title', t.title));
+  if (t.folder && t.folder !== filter) main.append(el('span', 'due path', F.pathOf(folders, t.folder)));
   const last = M.lastStep(t);
   if (last && !t.done) main.append(el('span', 'due step', last));
   if (t.due != null && !t.done) {
@@ -194,8 +201,9 @@ function row(t) {
 }
 
 function render() {
-  const g = M.groupTodos(todos);
-  const open = todos.length - g.done.length - g.proposed.length;
+  const visible = F.inFolder(todos, folders, filter);
+  const g = M.groupTodos(visible);
+  const open = visible.length - g.done.length - g.proposed.length;
   $('summary').textContent = new Date().toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
   $('count').textContent = open === 1 ? '1 da fare' : `${open} da fare`;
   $('count').hidden = !open;
@@ -211,7 +219,7 @@ function render() {
   }
   if (!open && !g.proposed.length) {
     const e = el('div', 'empty');
-    e.append(el('p', 'big', g.done.length ? 'Tutto fatto.' : 'Ancora nessun todo.'),
+    e.append(el('p', 'big', filter ? `Niente da fare in ${F.pathOf(folders, filter)}.` : g.done.length ? 'Tutto fatto.' : 'Ancora nessun todo.'),
       el('p', '', 'Scrivi il prossimo qui sotto. Puoi dargli una scadenza e tenerlo tra le notifiche.'));
     list.append(e);
   }
@@ -227,7 +235,39 @@ function render() {
     d.append(el('summary', '', `Completate (${g.done.length})`), ul, clear);
     list.append(d);
   }
+  renderFilter();
   renderNotice();
+}
+
+// Prima riga: i dossier. Seconda, solo dentro un dossier che ne ha: i suoi subdossier.
+function renderFilter() {
+  const cur = folders.find((f) => f.id === filter);
+  const top = cur?.parent ?? cur?.id ?? null;
+  const count = (id) => F.inFolder(todos, folders, id).filter((t) => !t.done && !t.proposed).length;
+  const chip = (label, id, on) => {
+    const b = el('button', 'chip', label);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', on);
+    const n = count(id);
+    if (n) b.append(el('span', 'n', n));
+    b.onclick = () => { filter = id; render(); };
+    return b;
+  };
+  const manage = el('button', 'chip manage', folders.length ? 'Gestisci' : 'Crea dossier');
+  manage.type = 'button';
+  manage.onclick = () => openFolders();
+  const tree = F.tree(folders), subs = top ? tree.filter((f) => f.parent === top) : [];
+  fill($('dossiers'), [
+    ...(folders.length ? [chip('Tutti', null, !filter)] : []),
+    ...tree.filter((f) => !f.parent).map((f) => chip(f.name, f.id, f.id === top)), manage]);
+  fill($('subs'), subs.length ? [chip('Tutto il dossier', top, filter === top), ...subs.map((f) => chip(f.name, f.id, f.id === filter))] : []);
+}
+// Conserva lo scorrimento laterale quando l'elenco si ridisegna.
+function fill(node, children) {
+  const x = node.scrollLeft;
+  node.replaceChildren(...children);
+  node.hidden = !children.length;
+  node.scrollLeft = x;
 }
 
 async function renderNotice() {
@@ -287,6 +327,7 @@ function openSheet(t = null) {
   $('f-pin').checked = t?.pinned ?? false;
   $('delete').hidden = !t;
   setDue(t?.due ?? null);
+  renderFolderSelect(t ? t.folder : filter);
   steps = [...(t?.steps ?? [])];
   $('path').hidden = !t || !!t.proposed;
   askStep(null);
@@ -398,6 +439,89 @@ sheet.addEventListener('paste', (e) => {
   }
 });
 
+/* ---------- dossier ---------- */
+const dossierDialog = $('folders');
+function options(select, first, list, label, value) {
+  select.replaceChildren(new Option(first, ''), ...list.map((f) => new Option(label(f), f.id)));
+  select.value = list.some((f) => f.id === value) ? value : '';
+}
+const renderFolderSelect = (value) =>
+  options($('f-folder'), 'Nessuno', F.tree(folders), (f) => F.pathOf(folders, f.id), value);
+
+function openFolders() {
+  $('folder-name').value = '';
+  folderError('');
+  const cur = folders.find((f) => f.id === (sheet.open ? $('f-folder').value : filter));
+  renderFolders(cur?.parent ?? cur?.id);
+  dossierDialog.showModal();
+  if (!folders.length || sheet.open) $('folder-name').focus(); else $('folders-title').focus();
+}
+function folderError(text) {
+  $('folder-error').textContent = text;
+  $('folder-error').hidden = !text;
+}
+function renderFolders(parent = $('folder-parent').value) {
+  options($('folder-parent'), 'Nessuno, è un dossier principale', F.tree(folders).filter((f) => !f.parent), (f) => f.name, parent);
+  $('folder-list').replaceChildren(...F.tree(folders).map((f) => {
+    const li = el('li', f.parent ? 'sub' : '');
+    const name = el('input');
+    name.type = 'text';
+    name.maxLength = 60;
+    name.value = f.name;
+    name.setAttribute('aria-label', `Nome del ${f.parent ? 'subdossier' : 'dossier'} ${f.name}`);
+    name.onkeydown = (e) => { if (e.key === 'Enter') name.blur(); };
+    name.onchange = () => {
+      const v = name.value.trim();
+      if (!v || F.same(folders, v, f.parent, f.id)) {
+        name.value = f.name;
+        return folderError(v ? `Esiste già "${v}".` : 'Il nome non può essere vuoto.');
+      }
+      folderError('');
+      saveFolder({ ...f, name: v });
+    };
+    const del = el('button', 'text danger', 'Elimina');
+    del.type = 'button';
+    del.setAttribute('aria-label', `Elimina ${f.name}`);
+    del.onclick = () => {
+      if (!del.classList.contains('sure')) {
+        del.classList.add('sure');
+        del.textContent = 'Elimina davvero';
+        del.removeAttribute('aria-label');
+        return folderError(`Eliminando "${f.name}"${f.parent ? '' : ' e i suoi subdossier'} i todo restano, ${f.parent ? 'nel dossier principale' : 'senza dossier'}.`);
+      }
+      folderError('');
+      const ids = F.family(folders, f.id);
+      serial(async () => { await db.delFolders(ids, f.parent); await load(); foldersChanged(); });
+    };
+    li.append(name, del);
+    return li;
+  }));
+}
+function foldersChanged(select) {
+  render();
+  renderFolders();
+  if (sheet.open) renderFolderSelect(select ?? $('f-folder').value);
+}
+const saveFolder = (f, select) => serial(async () => {
+  await db.putFolder(f);
+  folders = [...folders.filter((x) => x.id !== f.id), f];
+  foldersChanged(select);
+});
+$('new-folder').onclick = () => openFolders();
+$('folder-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $('folder-name').value.trim(), parent = $('folder-parent').value || null;
+  if (!name) return $('folder-name').focus();
+  if (F.same(folders, name, parent)) return folderError(`Esiste già "${name}".`);
+  folderError('');
+  $('folder-name').value = '';
+  const f = { id: crypto.randomUUID(), name, parent };
+  await saveFolder(f, f.id);
+  if (sheet.open) dossierDialog.close(); // creato dal todo: è già scelto, si torna lì
+};
+$('close-folders').onclick = () => dossierDialog.close();
+dossierDialog.onclick = (e) => { if (e.target === dossierDialog) dossierDialog.close(); };
+
 /* ---------- immagine a tutto schermo ---------- */
 const viewer = $('viewer');
 let urls = [];
@@ -470,15 +594,15 @@ $('form').onsubmit = async (e) => {
   busy = true;
   try {
     await adding;
-    const due = readDue(), pinned = $('f-pin').checked;
+    const due = readDue(), pinned = $('f-pin').checked, folder = $('f-folder').value || null;
     const extra = fresh.filter((i) => shots.includes(i.id)), images = [...shots];
     if (pinned || due > Date.now()) await ensurePermission();
     // Rileggo lo stato attuale: nel frattempo una notifica può averlo cambiato.
     const cur = editing && (byId(editing.id) ?? editing);
     const moved = cur && cur.due !== due;
     const t = cur
-      ? { ...(cur.proposed ? confirmed(cur) : cur), title, due, pinned, images, steps, ...(moved && { snooze: null, notified: null }) }
-      : { ...M.newTodo({ title, due, pinned }), images };
+      ? { ...(cur.proposed ? confirmed(cur) : cur), title, due, pinned, images, steps, folder, ...(moved && { snooze: null, notified: null }) }
+      : { ...M.newTodo({ title, due, pinned }), images, folder };
     if (await save(t, extra)) sheet.close();
     else sheetError('Non salvato: forse lo spazio sul telefono è finito. Togli un’immagine e riprova.');
   } finally { busy = false; }
@@ -517,21 +641,21 @@ const onAction = (id, action) => serial(async () => {
 async function start() {
   await db.cleanImages().catch(console.warn);
   await takeInbox().catch(console.warn);
-  todos = await db.all();
+  await load();
   render();
   navigator.storage?.persist?.();
   if (isNative) {
     await native.init(onAction);
     App.addListener('resume', reload);
     App.addListener('backButton', () =>
-      (viewer.open ? viewer.close() : sheet.open ? sheet.close() : App.minimizeApp()));
+      (viewer.open ? viewer.close() : dossierDialog.open ? dossierDialog.close() : sheet.open ? sheet.close() : App.minimizeApp()));
   } else {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', reload);
       // Nuova versione scaricata: la mostro subito, se non si sta scrivendo.
       if (navigator.serviceWorker.controller) {
-        navigator.serviceWorker.addEventListener('controllerchange', () => { if (!sheet.open) location.reload(); });
+        navigator.serviceWorker.addEventListener('controllerchange', () => { if (!sheet.open && !dossierDialog.open) location.reload(); });
       }
       await navigator.serviceWorker.register('sw.js');
       reg = await navigator.serviceWorker.ready;

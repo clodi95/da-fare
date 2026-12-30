@@ -29,6 +29,11 @@
   <button id="enable" type="button">Attiva</button>
 </div>
 
+<nav aria-label="Dossier">
+  <div id="dossiers" class="bar"></div>
+  <div id="subs" class="bar" hidden></div>
+</nav>
+
 <main id="list"></main>
 
 <div id="bottom">
@@ -41,6 +46,10 @@
     <h2 id="sheet-title" tabindex="-1"></h2>
     <label class="field"><span>Cosa devi fare?</span>
       <textarea id="f-title" rows="2" maxlength="300" enterkeyhint="done"></textarea></label>
+    <div class="folder">
+      <label class="field"><span>Dossier</span><select id="f-folder"></select></label>
+      <button id="new-folder" class="chip" type="button">Nuovo</button>
+    </div>
     <section id="path" aria-labelledby="path-title" hidden>
       <h3 id="path-title">Percorso</h3>
       <ol id="steps"></ol>
@@ -86,6 +95,17 @@
       <button id="cancel" class="text" type="button">Annulla</button>
       <button id="save" class="primary" type="submit">Salva</button>
     </div>
+  </form>
+</dialog>
+<dialog id="folders" aria-labelledby="folders-title">
+  <form id="folder-form" novalidate>
+    <h2 id="folders-title" tabindex="-1">Dossier</h2>
+    <label class="field"><span>Nome del nuovo dossier</span><input id="folder-name" type="text" maxlength="60" enterkeyhint="done"></label>
+    <label class="field"><span>Dentro a</span><select id="folder-parent"></select></label>
+    <button class="primary" type="submit">Crea</button>
+    <p id="folder-error" class="error" role="alert" hidden></p>
+    <ul id="folder-list"></ul>
+    <div class="actions"><button id="close-folders" class="text" type="button">Fine</button></div>
   </form>
 </dialog>
 <dialog id="viewer" aria-label="Immagine">

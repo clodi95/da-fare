@@ -13,6 +13,10 @@ Il browser non può programmare un avviso senza un server: Chrome ha
 [abbandonato](https://developer.chrome.com/docs/web-platform/notification-triggers) l'API che serviva.
 La PWA mostra l'avviso se è aperta, altrimenti alla riapertura. Le due versioni non si scambiano i dati.
 
+## Dossier
+
+Un todo può stare in un dossier o in un suo subdossier. In alto si filtra l'elenco. Eliminare un dossier non elimina i todo.
+
 ## Percorso
 
 Ogni todo va da inizio a concluso, con in mezzo gli stati intermedi: tappe raggiunte e cambi di scopo, con data e ora. Il nuovo scopo diventa il titolo
