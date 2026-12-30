@@ -26,6 +26,9 @@
   <symbol id="i-dossier" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
   <symbol id="i-calendario" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10.5h16M8.5 3.5v4M15.5 3.5v4"/></g></symbol>
   <symbol id="i-impostazioni" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7.5h9M19 7.5h1M4 16.5h1M11 16.5h9"/><circle cx="16" cy="7.5" r="2.5"/><circle cx="8" cy="16.5" r="2.5"/></g></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M19 11.5l-7.2 7.2a4.4 4.4 0 0 1-6.2-6.2l7.6-7.6a3 3 0 0 1 4.2 4.2l-7.5 7.5a1.5 1.5 0 0 1-2.1-2.1l6.7-6.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4.5v10.5M7.5 10.8L12 15.2l4.5-4.4M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10.2 10.5v5.5M13.8 10.5v5.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path class="fill" d="M6 10a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 15 6 10z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M10 19.5a2.2 2.2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -46,12 +49,22 @@
 </div>
 
 <div id="v-dossier" hidden>
+<div id="dossier-all">
   <div id="dossier-tree"></div>
   <div id="no-dossier" class="empty">
     <p class="big">Ancora nessun dossier.</p>
     <p>Un dossier raccoglie i todo dello stesso argomento, e può avere dei subdossier.</p>
   </div>
   <button id="manage-folders" class="chip wide" type="button"></button>
+</div>
+<div id="dossier-one" hidden>
+  <button id="d-back" class="text" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg>Tutti i dossier</button>
+  <div id="d-parts" class="segments" role="group" aria-label="Parti del dossier">
+    <button id="p-todo" type="button"></button>
+    <button id="p-file" type="button"></button>
+  </div>
+  <div id="d-list"></div>
+</div>
 </div>
 
 <div id="v-calendario" hidden><div id="calendar"></div></div>
@@ -76,13 +89,13 @@
   <section>
     <h2>Copia dei dati</h2>
     <div class="card">
-      <p>Un file con todo, dossier e immagini. Serve per cambiare telefono o passare tra PWA e app Android.</p>
+      <p>Un file con todo, dossier, immagini e file allegati. Serve per cambiare telefono o passare tra PWA e app Android.</p>
       <div class="pair">
         <button id="export" class="chip" type="button">Salva copia</button>
         <button id="import" class="chip" type="button">Riprendi da copia</button>
       </div>
       <p class="small">Riprendere una copia non cancella niente. Se un todo c’è già, viene sostituito da quello della copia.</p>
-      <input id="f-import" type="file" accept=".json,application/json" hidden>
+      <input id="f-import" type="file" hidden>
     </div>
   </section>
   <p class="small about"><span id="version"></span>. I tuoi dati restano su questo dispositivo.</p>
@@ -147,6 +160,12 @@
       <div id="shots"></div>
       <button id="add-shot" class="chip" type="button">Aggiungi screenshot o foto</button>
       <input id="f-file" type="file" accept="image/*" multiple hidden>
+    </div>
+    <div class="files">
+      <ul id="atts"></ul>
+      <button id="add-file" class="chip" type="button">Aggiungi file</button>
+      <input id="f-any" type="file" multiple hidden>
+      <p id="att-note" class="small" hidden></p>
     </div>
     <label class="switch"><span>Tieni tra le notifiche</span><input id="f-pin" type="checkbox" role="switch"></label>
     <p id="error" role="alert" hidden></p>
