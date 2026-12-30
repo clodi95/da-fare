@@ -63,7 +63,11 @@
     </details>
     <fieldset>
       <legend>Scadenza</legend>
-      <div id="presets"></div>
+      <div class="wheels">
+        <span>Tra</span>
+        <div id="w-num" class="wheel" aria-label="Quanto manca"></div>
+        <div id="w-unit" class="wheel unit" aria-label="Unità di tempo"></div>
+      </div>
       <div class="when">
         <label class="field"><span>Data</span><input id="f-date" type="date"></label>
         <label class="field"><span>Ora</span><input id="f-time" type="time"></label>
