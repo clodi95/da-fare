@@ -63,6 +63,17 @@ ul { list-style: none; padding: 0; background: var(--panel); border-radius: 16px
 .shot { padding: 0; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); display: block; }
 .shot img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
 
+.proposal { flex-direction: column; padding: 0 1rem; }
+.proposal .main { padding-bottom: .5rem; }
+.proposed h2 { color: var(--pin); }
+.preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: .9rem; color: var(--soft); margin-top: .25rem; }
+.choices { display: flex; gap: .25rem; padding-bottom: .75rem; }
+.yes { background: var(--accent); border-color: var(--accent); color: var(--on-accent); padding: 0 1.25rem; min-height: 48px; }
+#mail { margin: 0; border: 1.5px solid var(--line); border-radius: 12px; padding: 0 .8rem; }
+#mail summary { font-size: .95rem; padding: .6rem 0; }
+#mail-text { white-space: pre-wrap; font-size: .95rem; max-height: 9rem; overflow-y: auto; padding-bottom: .75rem; }
+#mail-link { display: inline-block; padding: .6rem 0 .8rem; color: var(--accent); font-weight: 650; }
+
 .empty { padding: 3rem .25rem; color: var(--soft); max-width: 26rem; }
 .big { font-size: 1.375rem; font-weight: 700; color: var(--ink); margin-bottom: .25rem; }
 .text { font-weight: 650; color: var(--accent); min-height: 48px; padding: 0 .75rem; }
