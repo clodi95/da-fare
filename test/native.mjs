@@ -14,8 +14,8 @@ const browser = await chromium.launch({ executablePath: process.env.PW_EXE });
 const p = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'it-IT' });
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
 await p.addInitScript(() => {
-  const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['writeFile'], Share: ['share'], SystemBars: ['setStyle'] };
-  window.androidBridge = {}; window.shown = new Map(); window.pending = new Map(); window.calls = []; window.prefs = {}; window.cb = {}; window.perm = 'prompt';
+  const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['writeFile', 'appendFile', 'readdir', 'rmdir'], FileOpen: ['open'], Share: ['share'], SystemBars: ['setStyle'] };
+  window.androidBridge = {}; window.shown = new Map(); window.pending = new Map(); window.calls = []; window.prefs = {}; window.cb = {}; window.perm = 'prompt'; window.noApp = false;
   window.Capacitor = {
     PluginHeaders: Object.entries(P).map(([name, ms]) => ({ name, methods: [...ms.map((n) => ({ name: n, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }, { name: 'removeListener' }] })),
     nativeCallback: (pl, m, o, cb) => { window.cb[o.eventName] = cb; return 'x'; },
@@ -31,6 +31,8 @@ await p.addInitScript(() => {
       if (m === 'removeDeliveredNotificationsById') o.ids.forEach((i) => shown.delete(i));
       if (m === 'getDeliveredNotifications') return { notifications: [...shown.values()] };
       if (m === 'writeFile') return { uri: 'file:///cache/' + o.path };
+      if (m === 'readdir') return { files: [{ name: 'vecchio', mtime: 1 }, { name: 'nuovo', mtime: Date.now() }] };
+      if (m === 'open' && noApp) throw Object.assign(new Error('x'), { code: 'NO_APP' });
       if (m === 'share') throw new Error('Share canceled');
       return {};
     },
@@ -76,11 +78,24 @@ await p.click('#tabs [data-view=impostazioni]'); await p.check('[name=tema][valu
 const said = await p.textContent('#toast-text'); await p.click('#export'); await p.waitForFunction(() => calls.some((c) => c.m === 'share'));
 const file = await last('writeFile'); assert.equal(file.directory, 'CACHE'); assert.deepEqual((await last('share')).files, ['file:///cache/' + file.path]);
 await p.waitForTimeout(300); assert.equal(await p.textContent('#toast-text'), said, 'chiudere la condivisione non è un errore');
+const copy = Buffer.from(file.data, 'base64');
 await p.evaluate(() => cb.backButton({})); assert.equal(await p.isVisible('#v-todo'), true); assert.equal(await last('minimizeApp'), undefined);
 await p.evaluate(() => cb.backButton({})); await p.waitForFunction(() => calls.some((c) => c.m === 'minimizeApp'));
 // riprendere la copia rimette avvisi e todo fissati
 await p.evaluate(() => { shown.clear(); pending.clear(); }); await p.click('#tabs [data-view=impostazioni]');
-await p.setInputFiles('#f-import', { name: 'c.json', mimeType: 'application/json', buffer: Buffer.from(file.data) });
+await p.setInputFiles('#f-import', { name: 'c.dafare', mimeType: '', buffer: copy });
 await until((s) => s.pending.some((n) => n.title === 'Preventivo caldaia'), 'avvisi dopo la copia ');
 await p.click('#tabs [data-view=calendario]'); const tap = await p.evaluate(() => [...pending.values()][0]); await fire(tap, 'tap'); await p.waitForSelector('#v-todo:not([hidden])');
+// allegato grande: passa a pezzi, arriva intero, si apre con un'altra app o si condivide
+assert.deepEqual(await p.evaluate(() => calls.filter((c) => c.m === 'rmdir').map((c) => c.o.path)), ['aperti/vecchio']);
+const big = Buffer.from(Array.from({ length: 7e6 }, (_, i) => (i * 7) % 251));
+await p.click('.title:text-is("Altra")'); await p.setInputFiles('#f-any', { name: 'grande.pdf', mimeType: 'application/pdf', buffer: big }); await p.waitForSelector('#atts .file'); await p.click('#save');
+await p.click('#tabs [data-view=dossier]'); await p.click('.open-folder:has-text("Senza dossier")');
+const from = await p.evaluate(() => calls.length); await p.click('.file-main'); await p.waitForFunction(() => calls.some((c) => c.m === 'open'));
+const parts = await p.evaluate((n) => calls.slice(n).filter((c) => /writeFile|appendFile/.test(c.m)).map((c) => c.o), from);
+assert.equal(parts.length, 3); assert.equal(new Set(parts.map((x) => x.path)).size, 1); assert.ok(Buffer.concat(parts.map((x) => Buffer.from(x.data, 'base64'))).equals(big));
+assert.deepEqual(await last('open'), { uri: 'file:///cache/' + parts[0].path, type: 'application/pdf' });
+const shares = () => p.evaluate(() => calls.filter((c) => c.m === 'share').length); const n0 = await shares();
+await p.evaluate(() => { noApp = true; }); await p.click('.file-main'); await p.waitForFunction((n) => calls.filter((c) => c.m === 'share').length > n, n0);
+await p.evaluate(() => cb.backButton({})); assert.equal(await p.textContent('#heading'), 'Dossier'); await p.evaluate(() => cb.backButton({})); assert.equal(await p.isVisible('#v-todo'), true);
 assert.deepEqual(errs, []); console.log('ponte nativo ok'); await browser.close(); srv.close();

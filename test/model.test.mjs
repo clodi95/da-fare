@@ -87,17 +87,42 @@ test('mese a settimane intere, da lunedì', () => {
   assert.ok(g.every((d) => new Date(d).getHours() === 0));
   assert.equal(M.monthGrid(2027, 1).length, 28);
 });
-test('copia dei dati: andata e ritorno, e file non fidati', () => {
-  const img = { id: 'i', full: 'data:image/webp;base64,AA', thumb: 'data:image/webp;base64,AA' };
+const json = (o) => new Blob([typeof o === 'string' ? o : JSON.stringify(o)]);
+test('copia dei dati: andata e ritorno, e file non fidati', async () => {
+  const img = { id: 'i', full: new Blob(['grande'], { type: 'image/webp' }), thumb: new Blob(['p'], { type: 'image/webp' }) };
   const t = T({ due: now, images: ['i'], folder: 's', steps: M.addStep(M.addStep([], 'step', 'a', null, now), 'goal', 'b', 'a', now, true) });
   const fs = [{ id: 'f', name: 'Casa', parent: null }, { id: 's', name: 'Tetto', parent: 'f' }];
-  assert.deepEqual(unpack(pack([t], fs, [img])), { todos: [t], folders: fs, images: [img] });
-  assert.throws(() => unpack('{}'), /non è una copia/);
-  assert.throws(() => unpack('non json'), /non è una copia/);
-  const bad = unpack(JSON.stringify({ app: 'da-fare', format: 1, folders: [{ id: 'x', name: 'X', parent: 'boh' }], images: [{ id: 'j', full: 'javascript:1', thumb: '' }],
+  const meta = { id: 'x', name: 'Città.pdf', type: 'application/pdf', size: 5, addedAt: now, todo: t.id, title: 'a', folder: 's' };
+  const copy = pack([t], fs, [img], [{ ...meta, blob: new Blob([new Uint8Array([0, 255, 10, 13, 128])], { type: 'application/pdf' }) }]);
+  const back = await unpack(copy);
+  assert.deepEqual([back.todos, back.folders], [[t], fs]);
+  assert.equal(await back.images[0].full.text(), 'grande');
+  const { blob, ...m } = back.files[0];
+  assert.deepEqual(m, meta);
+  assert.deepEqual([...new Uint8Array(await blob.arrayBuffer())], [0, 255, 10, 13, 128]);
+  await assert.rejects(unpack(copy.slice(0, copy.size - 1)), /incompleta/);
+  await assert.rejects(unpack(json({})), /non è una copia/);
+  await assert.rejects(unpack(json('non json')), /non è una copia/);
+  await assert.rejects(unpack(json('da-fare 3 2\n{}')), /più nuova/);
+  // formato 1, di chi ha salvato la copia con la 1.6 o la 1.7
+  const old = await unpack(json({ app: 'da-fare', format: 1, todos: [t], folders: fs, images: [{ id: 'i', full: 'data:image/webp;base64,YWI=', thumb: 'data:image/webp;base64,YQ==' }] }));
+  assert.deepEqual([old.todos, old.files, await old.images[0].full.text()], [[t], [], 'ab']);
+  const bad = await unpack(json({ app: 'da-fare', format: 1, folders: [{ id: 'x', name: 'X', parent: 'boh' }], images: [{ id: 'j', full: 'javascript:1', thumb: '' }],
     todos: [null, { id: 'a' }, { id: 'b', title: 'ok', nid: 'x', folder: 'boh', images: ['j'], mail: { link: 'javascript:alert(1)', text: 3 } }] }));
   assert.equal(bad.todos.length, 1);
   assert.equal(bad.todos[0].mail.link, null);
   assert.deepEqual([bad.todos[0].images, bad.todos[0].folder, bad.folders[0].parent, bad.images], [[], null, null, []]);
   assert.ok(Number.isInteger(bad.todos[0].nid));
+});
+import { cleanName, ext, fmtSize } from '../src/files.js';
+test('file: nomi, dimensioni e dossier', () => {
+  assert.equal(cleanName('../../etc/pass:wd.PDF'), '_.._etc_pass_wd.PDF');
+  assert.equal(cleanName('a\u202efdp.exe'), 'afdp.exe');
+  assert.equal(cleanName(''), 'file');
+  assert.equal(cleanName('è'.repeat(200) + '.pdf').length, 64);
+  assert.deepEqual([ext('a.pdf'), ext('senza'), fmtSize(10), fmtSize(2048), fmtSize(1.5 * 2 ** 20)], ['PDF', 'FILE', '10 byte', '2 KB', '1,5 MB']);
+  const fs = [{ id: 'f', parent: null }, { id: 's', parent: 'f' }], t = T({ folder: 's' });
+  const files = [{ id: 1, todo: t.id, folder: null }, { id: 2, todo: 'eliminato', folder: 'f' }, { id: 3, todo: null }];
+  const ids = (id) => F.filesIn(files.map((x) => ({ ...x, addedAt: 0 })), [t], fs, id).map((x) => x.id);
+  assert.deepEqual([ids('f'), ids('s'), ids(F.NONE)], [[1, 2], [1], [3]]);
 });

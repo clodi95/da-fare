@@ -16,11 +16,14 @@ La PWA mostra l'avviso se è aperta, altrimenti alla riapertura. Le due versioni
 ## Sezioni
 
 Todo, Dossier, Calendario (todo per giorno di scadenza) e Impostazioni: tema, notifiche, copia dei dati.
-La copia è un file JSON con todo, dossier e immagini, e passa i dati tra PWA e app Android.
+La copia è un file `.dafare` con todo, dossier, immagini e file allegati, e passa i dati tra PWA e app Android.
 
 ## Dossier
 
 Un todo può stare in un dossier o in un suo subdossier. In Todo si filtra l'elenco. Eliminare un dossier non elimina i todo.
+
+A un todo si allegano file di ogni tipo, fino a 50 MB l'uno. Ogni dossier li raccoglie nella parte File, dove restano anche
+quando il todo è concluso o eliminato, finché non li elimini da lì. Quelli dei todo senza dossier stanno in "Senza dossier".
 
 ## Percorso
 

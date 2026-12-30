@@ -22,3 +22,14 @@ export const inFolder = (todos, folders, id) => {
 };
 export const same = (folders, name, parent, except) => folders.find((f) =>
   f.id !== except && f.parent === parent && f.name.toLocaleLowerCase('it') === name.toLocaleLowerCase('it'));
+
+// Un file sta dove sta il suo todo; se il todo non c'è più, nel dossier in cui era (file.folder).
+export const placeOf = (f, todos) => {
+  const t = f.todo && todos.find((x) => x.id === f.todo);
+  return t ? t.folder ?? null : f.folder ?? null;
+};
+export const NONE = 'senza'; // la voce "Senza dossier"
+export const filesIn = (files, todos, folders, id) => {
+  const ids = id === NONE ? new Set([null]) : family(folders, id);
+  return files.filter((f) => ids.has(placeOf(f, todos))).sort((a, b) => b.addedAt - a.addedAt);
+};

@@ -1,10 +1,11 @@
 // IndexedDB: leggibile anche dal service worker, quando l'app è chiusa.
-// v1: todos. v2: aggiunge images. v3: aggiunge folders. I todo esistenti non vengono toccati.
+// v1: todos. v2: aggiunge images. v3: aggiunge folders.
+// v4: aggiunge files (dati degli allegati) e blobs (contenuto, letto solo quando serve). I todo esistenti non vengono toccati.
 let dbp;
 const open = () => (dbp ??= new Promise((ok, ko) => {
-  const r = indexedDB.open('dafare', 3);
+  const r = indexedDB.open('dafare', 4);
   r.onupgradeneeded = () => {
-    for (const s of ['todos', 'images', 'folders'])
+    for (const s of ['todos', 'images', 'folders', 'files', 'blobs'])
       if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: 'id' });
   };
   r.onsuccess = () => {
@@ -24,11 +25,24 @@ async function run(mode, stores, fn) {
 }
 export const all = () => run('readonly', ['todos'], (s) => s.getAll());
 export const get = (id) => run('readonly', ['todos'], (s) => s.get(id));
-export const del = (id) => run('readwrite', ['todos'], (s) => s.delete(id));
+// I file di un todo eliminato restano: "files" ha i loro dati aggiornati.
+export const del = (id, files = []) => run('readwrite', ['todos', 'files'], (s, fi) => {
+  files.forEach((f) => fi.put(f));
+  s.delete(id);
+});
+export const files = () => run('readonly', ['files'], (s) => s.getAll());
+export const blob = async (id) => (await run('readonly', ['blobs'], (s) => s.get(id)))?.blob;
+export const putFile = (f) => run('readwrite', ['files'], (s) => s.put(f));
+// I file eliminati (gone) restano fino al prossimo avvio, così "Annulla" li ritrova.
+export const cleanFiles = () => run('readwrite', ['files', 'blobs'], (fi, bl) => {
+  fi.getAll().onsuccess = (e) => e.target.result.filter((f) => f.gone).forEach((f) => { fi.delete(f.id); bl.delete(f.id); });
+});
 export const image = (id) => run('readonly', ['images'], (s) => s.get(id));
-// Todo e immagini nuove insieme: o si salva tutto o niente.
-export const put = (t, images = []) => run('readwrite', ['todos', 'images'], (s, im) => {
+// Todo e allegati insieme: o si salva tutto o niente.
+export const put = (t, images = [], files = [], blobs = []) => run('readwrite', ['todos', 'images', 'files', 'blobs'], (s, im, fi, bl) => {
   images.forEach((i) => im.put(i));
+  files.forEach((f) => fi.put(f));
+  blobs.forEach((b) => bl.put(b));
   return s.put(t);
 });
 // Le immagini di un todo eliminato restano fino al prossimo avvio, così "Annulla" le ritrova.
@@ -40,17 +54,18 @@ export const cleanImages = () => run('readwrite', ['todos', 'images'], (s, im) =
 });
 export const folders = () => run('readonly', ['folders'], (s) => s.getAll());
 export const putFolder = (f) => run('readwrite', ['folders'], (s) => s.put(f));
-// Elimina i dossier indicati; i loro todo passano a "to", mai eliminati.
-export const delFolders = (ids, to) => run('readwrite', ['folders', 'todos'], (s, td) => {
+// Elimina i dossier indicati; todo e file passano a "to", mai eliminati.
+export const delFolders = (ids, to) => run('readwrite', ['folders', 'todos', 'files'], (s, ...in_) => {
   ids.forEach((id) => s.delete(id));
-  td.getAll().onsuccess = (e) => {
-    for (const t of e.target.result) if (ids.has(t.folder)) td.put({ ...t, folder: to });
+  for (const store of in_) store.getAll().onsuccess = (e) => {
+    for (const t of e.target.result) if (ids.has(t.folder)) store.put({ ...t, folder: to });
   };
 });
 export const images = () => run('readonly', ['images'], (s) => s.getAll());
 // Aggiunge una copia ai dati presenti. A parità di id vince la copia.
-export const restore = (todos, folders, images) => run('readwrite', ['todos', 'folders', 'images'], (td, fo, im) => {
+export const restore = (todos, folders, images, files) => run('readwrite', ['todos', 'folders', 'images', 'files', 'blobs'], (td, fo, im, fi, bl) => {
   todos.forEach((t) => td.put(t));
   folders.forEach((f) => fo.put(f));
   images.forEach((i) => im.put(i));
+  files.forEach(({ blob, ...f }) => { fi.put(f); bl.put({ id: f.id, blob }); });
 });

@@ -1,6 +1,4 @@
 import { Capacitor, SystemBars } from '@capacitor/core';
-import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
-import { Share } from '@capacitor/share';
 import { App } from '@capacitor/app';
 import * as M from './model.js';
 import * as db from './db.js';
@@ -8,6 +6,7 @@ import * as web from './notify-web.js';
 import * as native from './notify-native.js';
 import * as img from './images.js';
 import { renderCalendar, selectedDay, goToday } from './calendar.js';
+import * as A from './files.js';
 import * as B from './backup.js';
 import * as F from './folders.js';
 import { wheel } from './wheel.js';
@@ -16,6 +15,7 @@ import { fromShare, senderName } from './mail.js';
 const isNative = Capacitor.isNativePlatform();
 const $ = (id) => document.getElementById(id);
 let folders = [], filter = null; // filter: id del dossier mostrato, null = tutti
+let files = []; // dati degli allegati; il contenuto si legge con db.blob
 let todos = [], editing = null, reg = null, showDone = false;
 
 /* ---------- dati ---------- */
@@ -31,19 +31,26 @@ const allowed = async () => isNative
   : 'Notification' in window && Notification.permission === 'granted';
 
 // Risponde true se il todo è salvato, anche se poi la notifica non riesce.
-const save = async (t, images = []) => {
+const save = async (t, images = [], metas = [], blobs = []) => {
   let saved = false;
   await serial(async () => {
-    await db.put(t, images);
+    await db.put(t, images, metas, blobs);
     saved = true;
+    putFiles(metas);
     todos = [...todos.filter((x) => x.id !== t.id), t];
     render();
     await syncOne(t);
   });
   return saved;
 };
+const putFiles = (list) => { files = [...files.filter((f) => !list.some((n) => n.id === f.id)), ...list]; };
+const filesOf = (t) => files.filter((f) => f.todo === t.id);
+// I file restano nel dossier e ricordano da quale todo vengono.
+const left = (f, t) => ({ ...f, folder: t.folder ?? null, title: t.title });
 const remove = (t) => serial(async () => {
-  await db.del(t.id);
+  const kept = filesOf(t).map((f) => left(f, t));
+  await db.del(t.id, kept);
+  putFiles(kept);
   todos = todos.filter((x) => x.id !== t.id);
   render();
   await syncOne({ ...t, done: true });
@@ -86,8 +93,10 @@ async function takeInbox() {
   }
 }
 async function load() {
-  [todos, folders] = await Promise.all([db.all(), db.folders()]);
+  [todos, folders, files] = await Promise.all([db.all(), db.folders(), db.files()]);
+  files = files.filter((f) => !f.gone);
   if (filter && !folders.some((f) => f.id === filter)) filter = null;
+  if (inside && inside !== F.NONE && !folders.some((f) => f.id === inside)) inside = null;
 }
 const reload = () => serial(async () => { await takeInbox(); await load(); render(); await syncAll(); });
 
@@ -169,7 +178,7 @@ function row(t) {
   const main = el('button', 'main');
   main.type = 'button';
   main.append(el('span', 'title', t.title));
-  if (t.folder && t.folder !== filter) main.append(el('span', 'due path', F.pathOf(folders, t.folder)));
+  if (t.folder && t.folder !== shownFolder()) main.append(el('span', 'due path', F.pathOf(folders, t.folder)));
   const last = M.lastStep(t);
   if (last && !t.done) main.append(el('span', 'due step', last));
   if (t.due != null && !t.done) {
@@ -180,6 +189,12 @@ function row(t) {
   }
   if (t.snooze > Date.now()) main.append(el('span', 'due', `Rimandato alle ${M.fmtTime(t.snooze)}`));
   if (t.mail?.from && !t.done) main.append(el('span', 'due', `Email da ${senderName(t.mail.from)}`));
+  const nFiles = t.done ? 0 : filesOf(t).length;
+  if (nFiles) {
+    const c = el('span', 'due clip');
+    c.append(icon('clip'), nFiles === 1 ? '1 file' : `${nFiles} file`);
+    main.append(c);
+  }
   main.onclick = () => openSheet(t);
   const body = el('div', 'body');
   body.append(main);
@@ -208,7 +223,11 @@ function row(t) {
 
 const VIEWS = { todo: 'Da fare', dossier: 'Dossier', calendario: 'Calendario', impostazioni: 'Impostazioni' };
 let view = 'todo';
+let inside = null, part = 'todo'; // sezione Dossier: il dossier aperto e la parte mostrata, 'todo' o 'file'
+const shownFolder = () => (view === 'todo' ? filter : view === 'dossier' && inside !== F.NONE ? inside : null);
 function setView(v) {
+  if (v === 'dossier') inside = null;
+  if (v === 'dossier' && v === view) render();
   if (v === view) { scrollTo({ top: 0, behavior: 'smooth' }); return; }
   if (v === 'calendario') goToday();
   view = v;
@@ -224,7 +243,7 @@ function render() {
   }
   $('heading').textContent = VIEWS[view];
   $('subtitle').hidden = view !== 'todo';
-  $('add').hidden = view === 'impostazioni' || view === 'dossier';
+  $('add').hidden = view === 'impostazioni' || (view === 'dossier' && (!inside || inside === F.NONE || part === 'file'));
   $('list').replaceChildren();
   $('calendar').replaceChildren();
   if (view === 'todo') renderList();
@@ -235,16 +254,18 @@ function render() {
 
 /* ---------- sezione Dossier ---------- */
 function renderDossiers() {
-  const n = (id) => {
-    const c = F.inFolder(todos, folders, id).filter((t) => !t.done && !t.proposed).length;
-    return c === 0 ? 'Niente da fare' : `${c} da fare`;
-  };
+  $('dossier-all').hidden = !!inside;
+  $('dossier-one').hidden = !inside;
+  $('d-list').replaceChildren();
+  if (inside) return renderDossier();
   const item = (f) => {
     const li = el('li', f.parent ? 'sub' : ''), b = el('button', 'open-folder');
     b.type = 'button';
-    b.append(el('span', 'title', f.name), el('span', 'due', n(f.id)));
+    const open = f.id === F.NONE ? 0 : F.inFolder(todos, folders, f.id).filter((t) => !t.done && !t.proposed).length;
+    const n = F.filesIn(files, todos, folders, f.id).length;
+    b.append(el('span', 'title', f.name), el('span', 'due', [open && `${open} da fare`, n && `${n} file`].filter(Boolean).join(' · ') || 'Niente da fare'));
     b.append(icon('right'));
-    b.onclick = () => { filter = f.id; setView('todo'); };
+    b.onclick = () => { inside = f.id; part = f.id === F.NONE ? 'file' : 'todo'; render(); scrollTo(0, 0); };
     li.append(b);
     return li;
   };
@@ -254,10 +275,90 @@ function renderDossiers() {
     ul.append(item(f), ...tree.filter((s) => s.parent === f.id).map(item));
     return ul;
   }));
+  // I file dei todo senza dossier non devono perdersi.
+  if (F.filesIn(files, todos, folders, F.NONE).length) {
+    const ul = el('ul');
+    ul.append(item({ id: F.NONE, name: 'Senza dossier' }));
+    $('dossier-tree').append(ul);
+  }
   $('no-dossier').hidden = folders.length > 0;
   $('manage-folders').textContent = folders.length ? 'Crea o modifica dossier' : 'Crea dossier';
 }
 $('manage-folders').onclick = () => openFolders();
+
+function renderDossier() {
+  const list = F.filesIn(files, todos, folders, inside), none = inside === F.NONE;
+  $('heading').textContent = none ? 'Senza dossier' : F.pathOf(folders, inside);
+  $('d-parts').hidden = none;
+  const open = none ? 0 : F.inFolder(todos, folders, inside).filter((t) => !t.done && !t.proposed).length;
+  $('p-todo').textContent = open ? `Todo (${open})` : 'Todo';
+  $('p-file').textContent = list.length ? `File (${list.length})` : 'File';
+  for (const p of ['todo', 'file']) $(`p-${p}`).setAttribute('aria-pressed', p === part);
+  if (part === 'todo') return todoSections($('d-list'), inside);
+  if (list.length) {
+    const ul = el('ul');
+    ul.append(...list.map(fileRow));
+    $('d-list').append(ul);
+  } else {
+    const e = el('div', 'empty');
+    e.append(el('p', 'big', 'Ancora nessun file.'), el('p', '', 'Apri un todo di questo dossier e tocca Aggiungi file. I file restano qui anche quando il todo è concluso o eliminato.'));
+    $('d-list').append(e);
+  }
+}
+for (const p of ['todo', 'file']) $(`p-${p}`).onclick = () => { part = p; render(); };
+$('d-back').onclick = () => { inside = null; render(); scrollTo(0, 0); };
+
+/* ---------- file ---------- */
+function fileMain(f, meta) {
+  const b = el('button', 'file-main');
+  b.type = 'button';
+  const text = el('span', 'file-text');
+  text.append(el('span', 'title', f.name), ...meta.filter(Boolean).map((m) => el('span', 'due', m)));
+  b.append(el('span', 'ext', A.ext(f.name)), text);
+  b.onclick = () => openFile(f);
+  return b;
+}
+const iconButton = (name, label, act) => {
+  const b = el('button', 'round');
+  b.type = 'button';
+  b.setAttribute('aria-label', label);
+  b.append(icon(name));
+  b.onclick = act;
+  return b;
+};
+function fileRow(f) {
+  const li = el('li', 'file');
+  const t = f.todo && byId(f.todo), from = t?.title ?? f.title;
+  const place = F.placeOf(f, todos);
+  li.append(fileMain(f, [`${A.fmtSize(f.size)} · ${new Date(f.addedAt).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })}`,
+    from && `Dal todo: ${from}`, place && place !== inside && F.pathOf(folders, place)]),
+  iconButton('down', `${isNative ? 'Salva o invia' : 'Scarica'}: ${f.name}`, () => sendFile(f)),
+  iconButton('trash', `Elimina: ${f.name}`, () => {
+    serial(async () => { await db.putFile({ ...f, gone: true }); files = files.filter((x) => x.id !== f.id); render(); });
+    toast('File eliminato', () => serial(async () => { await db.putFile(f); putFiles([f]); render(); }));
+  }));
+  return li;
+}
+async function contentOf(f) {
+  const b = freshFiles.find((x) => x.meta.id === f.id)?.blob ?? await db.blob(f.id);
+  if (!b) throw new Error('contenuto mancante');
+  return b;
+}
+const fileFailed = (e) => { console.error(e); const m = 'Non riesco ad aprire questo file.'; if (sheet.open) sheetError(m); else toast(m); };
+async function sendFile(f) {
+  try {
+    const b = await contentOf(f);
+    if (isNative) await A.share(b, f.name); else A.download(b, f.name);
+  } catch (e) { fileFailed(e); }
+}
+async function openFile(f) {
+  try {
+    const b = await contentOf(f);
+    if (A.isImage(f)) return showImages([b], 0);
+    if (isNative) return await A.openNative(b, f);
+    A.download(b, f.name, f.type === 'application/pdf');
+  } catch (e) { fileFailed(e); }
+}
 
 /* ---------- sezione Impostazioni ---------- */
 const dark = matchMedia('(prefers-color-scheme: dark)');
@@ -290,23 +391,12 @@ $('notify-on').onclick = async () => {
 };
 
 $('export').onclick = () => serial(async () => {
-  const images = await Promise.all((await db.images()).map(async (i) =>
-    ({ id: i.id, full: await B.toDataUrl(i.full), thumb: await B.toDataUrl(i.thumb) })));
-  const data = B.pack(await db.all(), await db.folders(), images);
-  const name = `da-fare-${M.toDateInput(Date.now())}.json`;
-  if (isNative) {
-    const { uri } = await Filesystem.writeFile({ path: name, data, directory: Directory.Cache, encoding: Encoding.UTF8 });
-    // Chiudere il pannello di condivisione non è un errore.
-    await Share.share({ title: name, files: [uri], dialogTitle: 'Salva la copia' }).catch((e) => {
-      if (!/cancel/i.test(e?.message ?? '')) throw e;
-    });
-    return;
-  }
-  const a = el('a');
-  a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  const metas = (await db.files()).filter((f) => !f.gone);
+  const contents = (await Promise.all(metas.map(async (f) => ({ ...f, blob: await db.blob(f.id) })))).filter((f) => f.blob);
+  const data = B.pack(await db.all(), await db.folders(), await db.images(), contents);
+  const name = `da-fare-${M.toDateInput(Date.now())}.dafare`;
+  if (isNative) return A.share(data, name, 'Salva la copia');
+  A.download(data, name);
   toast('Copia salvata tra i download');
 });
 $('import').onclick = () => $('f-import').click();
@@ -314,11 +404,10 @@ $('f-import').onchange = async () => {
   const file = $('f-import').files[0];
   if (!file) return;
   let d;
-  try { d = B.unpack(await file.text()); } catch (e) { $('f-import').value = ''; return toast(e.message); }
-  $('f-import').value = '';
+  try { d = await B.unpack(file); } catch (e) { $('f-import').value = ''; return toast(e.message); }
   serial(async () => {
-    const images = await Promise.all(d.images.map(async (i) => ({ id: i.id, full: await B.toBlob(i.full), thumb: await B.toBlob(i.thumb) })));
-    await db.restore(d.todos, d.folders, images);
+    await db.restore(d.todos, d.folders, d.images, d.files);
+    $('f-import').value = ''; // solo ora: i contenuti si leggono dal file scelto
     await load();
     render();
     toast(d.todos.length === 1 ? 'Ripreso 1 todo' : `Ripresi ${d.todos.length} todo`);
@@ -329,13 +418,18 @@ $('f-import').onchange = async () => {
 
 /* ---------- sezione Todo ---------- */
 function renderList() {
-  const visible = F.inFolder(todos, folders, filter);
-  const g = M.groupTodos(visible);
-  const open = visible.length - g.done.length - g.proposed.length;
+  const open = todoSections($('list'), filter);
   $('summary').textContent = new Date().toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
   $('count').textContent = open === 1 ? '1 da fare' : `${open} da fare`;
   $('count').hidden = !open;
-  const list = $('list');
+  renderFilter();
+  renderNotice();
+}
+// I todo di un dossier (null = tutti) divisi per scadenza. Risponde quanti sono da fare.
+function todoSections(list, id) {
+  const visible = F.inFolder(todos, folders, id);
+  const g = M.groupTodos(visible);
+  const open = visible.length - g.done.length - g.proposed.length;
   list.replaceChildren();
   for (const [key, label] of SECTIONS) {
     if (!g[key].length) continue;
@@ -347,7 +441,7 @@ function renderList() {
   }
   if (!open && !g.proposed.length) {
     const e = el('div', 'empty');
-    e.append(el('p', 'big', filter ? `Niente da fare in ${F.pathOf(folders, filter)}.` : g.done.length ? 'Tutto fatto.' : 'Ancora nessun todo.'),
+    e.append(el('p', 'big', id ? `Niente da fare in ${F.pathOf(folders, id)}.` : g.done.length ? 'Tutto fatto.' : 'Ancora nessun todo.'),
       el('p', '', 'Tocca Aggiungi per scrivere il prossimo. Puoi dargli una scadenza e tenerlo tra le notifiche.'));
     list.append(e);
   }
@@ -363,8 +457,7 @@ function renderList() {
     d.append(el('summary', '', `Completate (${g.done.length})`), ul, clear);
     list.append(d);
   }
-  renderFilter();
-  renderNotice();
+  return open;
 }
 
 // Prima riga: i dossier. Seconda, solo dentro un dossier che ne ha: i suoi subdossier.
@@ -434,6 +527,7 @@ function toast(text, undo) {
 const sheet = $('sheet');
 let steps = [], stepKind = null; // percorso della scheda aperta
 let shots = [], fresh = [], adding = Promise.resolve(), busy = false; // immagini della scheda aperta
+let atts = [], freshFiles = []; // file della scheda aperta; freshFiles: { meta, blob } non ancora salvati
 function openSheet(t = null) {
   editing = t;
   $('sheet-title').textContent = t?.proposed ? 'Conferma todo' : t ? 'Modifica todo' : 'Nuovo todo';
@@ -451,15 +545,18 @@ function openSheet(t = null) {
   $('f-pin').checked = t?.pinned ?? false;
   $('delete').hidden = !t;
   setDue(t?.due ?? null);
-  renderFolderSelect(t ? t.folder : filter);
+  renderFolderSelect(t ? t.folder : shownFolder());
   steps = [...(t?.steps ?? [])];
   $('path').hidden = !t || !!t.proposed;
   askStep(null);
   renderSteps();
   shots = [...(t?.images ?? [])];
   fresh = [];
+  atts = t ? filesOf(t) : [];
+  freshFiles = [];
   sheetError('');
   renderShots();
+  renderAtts();
   sheet.showModal();
   resetWheels(); // una rotella nascosta non può scorrere
   if (t) $('sheet-title').focus(); else $('f-title').focus();
@@ -573,6 +670,39 @@ function addFiles(files) {
     }
   });
 }
+function renderAtts() {
+  $('atts').replaceChildren(...atts.map((f) => {
+    const li = el('li', 'file');
+    li.append(fileMain(f, [A.fmtSize(f.size)]), iconButton('close', `Togli dal todo: ${f.name}`, () => { atts = atts.filter((x) => x.id !== f.id); renderAtts(); }));
+    return li;
+  }));
+  const gone = editing && filesOf(editing).some((f) => !atts.some((x) => x.id === f.id));
+  const where = $('f-folder').value ? 'nella sezione File del dossier' : 'nella sezione Dossier, alla voce "Senza dossier",';
+  $('att-note').hidden = !atts.length && !gone;
+  $('att-note').textContent = gone ? `Il file tolto resta ${where}. Da lì puoi eliminarlo.`
+    : `I file restano ${where} anche quando il todo è concluso o eliminato.`;
+}
+$('f-folder').addEventListener('change', renderAtts);
+$('add-file').onclick = () => $('f-any').click();
+$('f-any').onchange = () => {
+  const list = [...$('f-any').files], mine = freshFiles;
+  $('f-any').value = '';
+  sheetError('');
+  adding = adding.then(async () => {
+    for (const file of list) {
+      try {
+        const n = await A.fromFile(file);
+        if (mine !== freshFiles) return; // scheda chiusa nel frattempo
+        freshFiles.push(n);
+        atts.push(n.meta);
+        renderAtts();
+      } catch (e) {
+        console.warn(e);
+        sheetError(e instanceof RangeError ? `"${A.cleanName(file.name)}" è troppo grande: il massimo è 50 MB.` : 'Non riesco a leggere questo file. Prova con un altro.');
+      }
+    }
+  });
+};
 $('add-shot').onclick = () => $('f-file').click();
 $('f-file').onchange = () => { addFiles($('f-file').files); $('f-file').value = ''; };
 sheet.addEventListener('paste', (e) => {
@@ -594,7 +724,7 @@ const renderFolderSelect = (value) =>
 function openFolders() {
   $('folder-name').value = '';
   folderError('');
-  const cur = folders.find((f) => f.id === (sheet.open ? $('f-folder').value : filter));
+  const cur = folders.find((f) => f.id === (sheet.open ? $('f-folder').value : shownFolder()));
   renderFolders(cur?.parent ?? cur?.id);
   dossierDialog.showModal();
   if (!folders.length || sheet.open) $('folder-name').focus(); else $('folders-title').focus();
@@ -630,7 +760,7 @@ function renderFolders(parent = $('folder-parent').value) {
         del.classList.add('sure');
         del.textContent = 'Elimina davvero';
         del.removeAttribute('aria-label');
-        return folderError(`Eliminando "${f.name}"${f.parent ? '' : ' e i suoi subdossier'} i todo restano, ${f.parent ? 'nel dossier principale' : 'senza dossier'}.`);
+        return folderError(`Eliminando "${f.name}"${f.parent ? '' : ' e i suoi subdossier'} todo e file restano, ${f.parent ? 'nel dossier principale' : 'senza dossier'}.`);
       }
       folderError('');
       const ids = F.family(folders, f.id);
@@ -643,7 +773,10 @@ function renderFolders(parent = $('folder-parent').value) {
 function foldersChanged(select) {
   render();
   renderFolders();
-  if (sheet.open) renderFolderSelect(select ?? $('f-folder').value);
+  if (sheet.open) {
+    renderFolderSelect(select ?? $('f-folder').value);
+    renderAtts();
+  }
 }
 const saveFolder = (f, select) => serial(async () => {
   await db.putFolder(f);
@@ -671,8 +804,11 @@ let urls = [];
 async function openViewer(ids, index) {
   const all = await Promise.all(ids.map((id) => fresh.find((f) => f.id === id) ?? db.image(id)));
   const found = all.filter(Boolean);
-  if (!found.length || viewer.open) return;
-  urls = found.map((i) => URL.createObjectURL(i.full));
+  showImages(found.map((i) => i.full), Math.max(0, found.indexOf(all[index])));
+}
+function showImages(blobs, index) {
+  if (!blobs.length || viewer.open) return;
+  urls = blobs.map((b) => URL.createObjectURL(b));
   $('slides').replaceChildren(...urls.map((u, n) => {
     const i = el('img');
     i.src = u;
@@ -680,7 +816,7 @@ async function openViewer(ids, index) {
     return i;
   }));
   viewer.showModal();
-  $('slides').children[Math.max(0, found.indexOf(all[index]))].scrollIntoView();
+  $('slides').children[index].scrollIntoView();
 }
 viewer.onclose = () => { $('slides').replaceChildren(); urls.forEach((u) => URL.revokeObjectURL(u)); urls = []; };
 $('close-viewer').onclick = () => viewer.close();
@@ -754,11 +890,14 @@ $('form').onsubmit = async (e) => {
     const t = cur
       ? { ...(cur.proposed ? confirmed(cur) : cur), title, due, pinned, images, steps, folder, ...(moved && { snooze: null, notified: null }) }
       : { ...M.newTodo({ title, due, pinned }), images, folder };
-    if (await save(t, extra)) sheet.close();
-    else sheetError('Non salvato: forse lo spazio sul telefono è finito. Togli un’immagine e riprova.');
+    const added = freshFiles.filter((n) => atts.some((f) => f.id === n.meta.id));
+    const metas = [...added.map((n) => ({ ...left(n.meta, t), todo: t.id })),
+      ...filesOf(t).filter((f) => !atts.some((x) => x.id === f.id)).map((f) => ({ ...left(f, t), todo: null }))];
+    if (await save(t, extra, metas, added.map((n) => ({ id: n.meta.id, blob: n.blob })))) sheet.close();
+    else sheetError('Non salvato: forse lo spazio sul telefono è finito. Togli un allegato e riprova.');
   } finally { busy = false; }
 };
-sheet.onclose = () => { fresh = []; };
+sheet.onclose = () => { fresh = []; freshFiles = []; };
 $('delete').onclick = () => {
   const t = byId(editing.id) ?? editing;
   sheet.close();
@@ -794,6 +933,8 @@ const onAction = (id, action) => serial(async () => {
 
 async function start() {
   await db.cleanImages().catch(console.warn);
+  await db.cleanFiles().catch(console.warn);
+  if (isNative) A.cleanCache().catch(console.warn);
   await takeInbox().catch(console.warn);
   await load();
   render();
@@ -802,7 +943,7 @@ async function start() {
     await native.init(onAction);
     App.addListener('resume', reload);
     App.addListener('backButton', () =>
-      (viewer.open ? viewer.close() : dossierDialog.open ? dossierDialog.close() : sheet.open ? sheet.close() : view !== 'todo' ? setView('todo') : App.minimizeApp()));
+      (viewer.open ? viewer.close() : dossierDialog.open ? dossierDialog.close() : sheet.open ? sheet.close() : view === 'dossier' && inside ? $('d-back').click() : view !== 'todo' ? setView('todo') : App.minimizeApp()));
   } else {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
     if ('serviceWorker' in navigator) {

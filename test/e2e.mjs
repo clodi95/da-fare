@@ -95,7 +95,7 @@ await p.click('#dossiers .chip:has-text("Casa")'); assert.equal(await p.locator(
 await add('Chiamare l’idraulico'); assert.equal(await p.locator('.row:not(.is-done)').count(), 2);
 await p.click('#subs .chip:has-text("Bollette")'); assert.equal(await p.locator('.row').count(), 1);
 await p.reload(); await p.waitForSelector('.path:text-is("Casa › Bollette")'); await p.waitForSelector('.path:text-is("Casa")');
-await tab('dossier'); assert.equal(await p.locator('.open-folder').count(), 3); await shot('sez-dossier'); await p.click('.sub .open-folder'); assert.equal(await p.locator('.row').count(), 1); assert.equal(await p.textContent('#heading'), 'Da fare');
+await tab('dossier'); assert.equal(await p.locator('.open-folder').count(), 3); await shot('sez-dossier'); await p.click('.sub .open-folder'); assert.equal(await p.locator('.row').count(), 1); assert.equal(await p.textContent('#heading'), 'Casa › Bollette'); await p.click('#d-back'); assert.equal(await p.textContent('#heading'), 'Dossier');
 await tab('dossier'); await p.click('#manage-folders'); await p.fill('#folder-list li:nth-child(1) input', 'Abitazione'); await p.press('#folder-list li:nth-child(1) input', 'Enter');
 await p.waitForSelector('.open-folder:has-text("Abitazione")'); await shot('dossier-gestione');
 await p.click('[aria-label="Elimina Bollette"]'); await p.click('.sure'); await p.waitForFunction(() => document.querySelectorAll('#folder-list li').length === 2);
@@ -103,6 +103,31 @@ assert.equal(await p.textContent('.open-folder >> nth=0'), 'Abitazione2 da fare'
 await p.click('[aria-label="Elimina Abitazione"]'); await p.click('.sure'); await p.waitForFunction(() => document.querySelectorAll('#folder-list li').length === 1);
 await p.click('#close-folders'); await tab('todo'); assert.equal(await p.locator('.path').count(), 0); await p.waitForSelector('.title:text-is("Pagare la bolletta")');
 await p.click('[aria-label^="Completa: Chiamare l’idraulico"]'); console.log('ok dossier');
+// file: allegati a un todo, restano nel dossier quando il todo è eliminato
+const nPin = await p.locator('.row').count();
+await tab('dossier'); await p.click('#manage-folders'); await p.fill('#folder-name', 'Auto'); await p.click('#folder-form .primary'); await p.waitForSelector('#folder-list input[aria-label$=Auto]'); await p.click('#close-folders');
+await p.click('.open-folder:has-text("Auto")'); await p.click('#p-file'); await p.waitForSelector('.empty:has-text("nessun file")'); assert.equal(await p.isVisible('#add'), false); await p.click('#p-todo');
+await p.click('#add'); await p.fill('#f-title', 'Cambiare le gomme'); assert.equal(await p.evaluate(() => document.getElementById('f-folder').selectedOptions[0].text), 'Auto');
+const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.from(Array.from({ length: 9e4 }, (_, i) => i % 256))]);
+await p.setInputFiles('#f-any', [{ name: 'Preventivo gomme.pdf', mimeType: 'application/pdf', buffer: pdf }, { name: 'nota.html', mimeType: 'text/html', buffer: Buffer.from('<script>1</script>') }, { name: 'sbagliato.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
+await p.waitForSelector('#atts li:nth-child(3)'); await p.click('[aria-label="Togli dal todo: sbagliato.txt"]'); await p.locator('#add-file').scrollIntoViewIfNeeded(); await shot('file-scheda');
+await p.click('#save'); await p.waitForSelector('#d-list .clip:has-text("2 file")'); await shot('file-todo'); await p.click('#p-file'); assert.equal(await p.locator('#d-list .file').count(), 2); assert.equal(await p.textContent('#p-file'), 'File (2)');
+await p.reload(); await tab('dossier'); await p.click('.open-folder:has-text("Auto")'); await p.click('#p-file'); await shot('file-dossier');
+const get = async (sel) => { const [d] = await Promise.all([p.waitForEvent('download'), p.click(sel)]); return [d.suggestedFilename(), await readFile(await d.path())]; };
+let [fn, body] = await get('[aria-label="Scarica: Preventivo gomme.pdf"]'); assert.equal(fn, 'Preventivo gomme.pdf'); assert.ok(body.equals(pdf));
+[fn] = await get('.file-main:has-text("nota.html")'); assert.equal(fn, 'nota.html'); // mai aperta dentro l'app
+await p.click('[aria-label="Elimina: nota.html"]'); await p.waitForSelector('#d-list .file:nth-child(2)', { state: 'detached' }); await p.click('#undo'); await p.waitForSelector('#d-list .file:nth-child(2)');
+// tolto dal todo: resta nel dossier. Todo eliminato: idem, anche dopo il riavvio
+await p.click('#p-todo'); await p.click('#d-list .title'); await p.click('[aria-label="Togli dal todo: nota.html"]'); assert.match(await p.textContent('#att-note'), /tolto resta/); await p.click('#save'); await p.waitForSelector('.clip:has-text("1 file")');
+await p.click('#d-list .title'); await p.click('#delete'); await p.waitForSelector('#d-list .empty'); await p.reload();
+await tab('dossier'); await p.click('.open-folder:has-text("Auto")'); await p.click('#p-file'); assert.equal(await p.locator('#d-list .file:has-text("Dal todo: Cambiare le gomme")').count(), 2);
+await p.click('[aria-label="Elimina: nota.html"]'); await p.waitForSelector('#d-list .file:nth-child(2)', { state: 'detached' }); await p.reload();
+// dossier eliminato: il file passa a "Senza dossier"
+await tab('dossier'); await p.click('#manage-folders'); const del = p.locator('#folder-list li:has(input[aria-label$=Auto]) .danger'); await del.click(); await del.click(); await p.waitForSelector('#folder-list input[aria-label$=Auto]', { state: 'detached' }); await p.click('#close-folders');
+await p.click('.open-folder:has-text("Senza dossier")'); assert.equal(await p.locator('#d-list .file').count(), 1); assert.equal(await p.isVisible('#d-parts'), false); await shot('file-senza');
+// foto come file: si apre nell'app
+await tab('todo'); await add('Foto', {}); await p.click('.title:text-is("Foto")'); await p.setInputFiles('#f-any', { name: 'foto.png', mimeType: 'image/png', buffer: await readFile('www/icons/maskable-512.png') }); await p.click('#atts .file-main'); await p.waitForSelector('#slides img'); await p.click('#close-viewer'); await p.click('#save');
+await p.waitForSelector('#list .clip'); await p.click('[aria-label="Completa: Foto"]'); assert.equal(await p.locator('.row').count(), nPin + 1); console.log('ok file');
 // rotelle: gesto vero, tastiera, e niente scadenza se non si toccano
 await p.click('#add'); await p.fill('#f-title', 'Rotelle'); assert.equal(await p.inputValue('#f-date'), '');
 const box = await p.locator('#w-num').boundingBox(); await p.mouse.move(box.x + 20, box.y + 60); await p.mouse.wheel(0, 90);
@@ -145,11 +170,11 @@ await p.reload(); assert.equal(await p.evaluate(() => document.documentElement.d
 const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#export')]); const copy = await readFile(await dl.path());
 const titles = async () => { await tab('todo'); return (await p.locator('#list .title').allTextContents()).sort(); };
 const had = await titles(); const nImg = await count(); assert.ok(had.includes('Dal calendario') && nImg === 1);
-await p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('dafare'); r.onsuccess = () => { const tx = r.result.transaction(['todos', 'images', 'folders'], 'readwrite'); for (const s of ['todos', 'images', 'folders']) tx.objectStore(s).clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
+await p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('dafare'); r.onsuccess = () => { const S = ['todos', 'images', 'folders', 'files', 'blobs'], tx = r.result.transaction(S, 'readwrite'); for (const s of S) tx.objectStore(s).clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
 await p.reload(); await p.waitForSelector('.empty'); await tab('impostazioni');
 await p.setInputFiles('#f-import', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{}') }); await p.waitForSelector('#toast-text:text("non è una copia")');
 await p.setInputFiles('#f-import', { name: 'copia.json', mimeType: 'application/json', buffer: copy }); await p.waitForSelector('#toast-text:text("Ripresi")');
-assert.deepEqual(await titles(), had); assert.equal(await count(), 1); await p.locator('.row .shot img[src]').first().waitFor(); console.log('ok impostazioni');
+assert.deepEqual(await titles(), had); assert.equal(await count(), 1); await tab('dossier'); await p.click('.open-folder:has-text("Senza dossier")'); assert.equal(await p.locator('.file').count(), 2); [, body] = await get('[aria-label="Scarica: Preventivo gomme.pdf"]'); assert.ok(body.equals(pdf)); await tab('todo'); await p.locator('.row .shot img[src]').first().waitFor(); console.log('ok impostazioni');
 // condivisione verso la PWA installata
 await p.evaluate(() => { const f = document.createElement('form'); f.method = 'post'; f.enctype = 'multipart/form-data'; f.action = 'share'; for (const [k, v] of [['title', 'Email condivisa'], ['text', 'Testo\n\nhttps://link.fairemail.net/#5']]) { const i = document.createElement('input'); i.name = k; i.type = 'hidden'; i.value = v; f.append(i); } document.body.append(f); f.submit(); });
 await p.waitForSelector('.proposal .title:text-is("Email condivisa")'); await p.click('.choices .text'); console.log('ok condivisione');

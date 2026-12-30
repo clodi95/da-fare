@@ -1,21 +1,60 @@
 // Copia dei dati in un file: serve a cambiare telefono e a passare tra PWA e app Android.
+// Formato 2: una riga con la lunghezza dell'indice, l'indice JSON, poi i contenuti uno dopo l'altro.
+// Così il file si scrive e si legge senza tenerlo tutto in memoria. Il formato 1 (app 1.6 e 1.7) era solo JSON.
+import { cleanName } from './files.js';
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
 const num = (v) => (Number.isFinite(v) ? v : null);
 const FAIRMAIL = /^https:\/\/link\.fairemail\.net\/#\d+$/;
 
-export const pack = (todos, folders, images, now = Date.now()) =>
-  JSON.stringify({ app: 'da-fare', format: 1, exportedAt: now, todos, folders, images });
+const IMAGE = /^image\/(webp|png|jpeg)$/;
+const MAGIC = 'da-fare 2 ';
+const BAD = 'Questo file non è una copia di Da fare.';
+
+// images: { id, full, thumb } e files: { ...dati, blob }, con i contenuti come Blob.
+export function pack(todos, folders, images, files, now = Date.now()) {
+  const of = (b) => [b.size, b.type];
+  const index = new Blob([JSON.stringify({ app: 'da-fare', format: 2, exportedAt: now, todos, folders,
+    images: images.map((i) => ({ id: i.id, full: of(i.full), thumb: of(i.thumb) })),
+    files: files.map(({ blob, ...f }) => ({ ...f, content: of(blob) })) })]);
+  return new Blob([`${MAGIC}${index.size}\n`, index, ...images.flatMap((i) => [i.full, i.thumb]), ...files.map((f) => f.blob)]);
+}
+
+// Il contenuto delle voci dell'indice, nell'ordine in cui è stato scritto.
+async function read(file) {
+  const head = /^da-fare (\d+) (\d{1,10})\n/.exec(await file.slice(0, 40).text());
+  if (!head) {
+    let d;
+    try { d = JSON.parse(await file.text()); } catch { d = null; }
+    if (d?.app !== 'da-fare' || !Array.isArray(d.todos)) throw new Error(BAD);
+    if (d.format === 1) {
+      const isImg = (s) => typeof s === 'string' && /^data:image\/(webp|png|jpeg);base64,/.test(s);
+      const blob = async (u) => (await fetch(u)).blob();
+      d.images = await Promise.all((Array.isArray(d.images) ? d.images : []).filter((i) => isImg(i?.full) && isImg(i?.thumb))
+        .map(async (i) => ({ id: i.id, full: await blob(i.full), thumb: await blob(i.thumb) })));
+      return { ...d, files: [] };
+    }
+  }
+  if (head?.[1] !== '2') throw new Error('Questa copia viene da una versione più nuova. Aggiorna l’app e riprova.');
+  let at = head[0].length, d;
+  const take = (size, type) => {
+    if (!Number.isInteger(size) || size < 0 || at + size > file.size) throw new Error('Questa copia è incompleta. Prova con un’altra.');
+    at += size;
+    return file.slice(at - size, at, typeof type === 'string' ? type : '');
+  };
+  const content = (c) => (Array.isArray(c) ? take(...c) : take());
+  const index = take(+head[2]);
+  try { d = JSON.parse(await index.text()); } catch { d = null; }
+  if (d?.app !== 'da-fare' || ![d.todos, d.images, d.files].every(Array.isArray)) throw new Error(BAD);
+  d.images = d.images.map((i) => ({ id: i?.id, full: content(i?.full), thumb: content(i?.thumb) }));
+  d.files = d.files.map((f) => ({ ...f, blob: content(f?.content) }));
+  return d;
+}
 
 // Un file può essere rovinato o modificato: tiene solo i campi noti, con il tipo giusto.
-export function unpack(text) {
-  let d;
-  try { d = JSON.parse(text); } catch { d = null; }
-  if (d?.app !== 'da-fare' || !Array.isArray(d.todos)) throw new Error('Questo file non è una copia di Da fare.');
-  if (d.format !== 1) throw new Error('Questa copia viene da una versione più nuova. Aggiorna l’app e riprova.');
+export async function unpack(file) {
+  const d = await read(file);
   const arr = (a) => (Array.isArray(a) ? a.filter((x) => x && typeof x === 'object' && str(x.id, 100)) : []);
-  const isImg = (s) => typeof s === 'string' && /^data:image\/(webp|png|jpeg);base64,/.test(s);
-
-  const images = arr(d.images).filter((i) => isImg(i.full) && isImg(i.thumb)).map(({ id, full, thumb }) => ({ id, full, thumb }));
+  const images = arr(d.images).filter((i) => IMAGE.test(i.full.type) && IMAGE.test(i.thumb.type));
   const raw = arr(d.folders).filter((f) => str(f.name, 60)?.trim());
   const tops = new Set(raw.filter((f) => !f.parent).map((f) => f.id));
   const folders = raw.map((f) => ({ id: f.id, name: f.name.trim().slice(0, 60), parent: tops.has(f.parent) ? f.parent : null }));
@@ -37,13 +76,9 @@ export function unpack(text) {
       from: str(t.mail.from, 300), text: str(t.mail.text, 4000) ?? '', link: FAIRMAIL.test(t.mail.link) ? t.mail.link : null,
     } }),
   }));
-  return { todos, folders, images };
+  const files = arr(d.files).map((f) => ({
+    id: f.id, name: cleanName(f.name), type: /^[\w.+-]+\/[\w.+-]+$/.test(f.type) ? f.type : 'application/octet-stream', size: f.blob.size,
+    addedAt: num(f.addedAt) ?? Date.now(), todo: str(f.todo, 100), title: str(f.title, 300), folder: folderIds.has(f.folder) ? f.folder : null, blob: f.blob,
+  }));
+  return { todos, folders, images, files };
 }
-
-export const toDataUrl = (blob) => new Promise((ok, ko) => {
-  const r = new FileReader();
-  r.onload = () => ok(r.result);
-  r.onerror = () => ko(r.error);
-  r.readAsDataURL(blob);
-});
-export const toBlob = async (url) => (await fetch(url)).blob();
