@@ -5,8 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Da fare</title>
 <meta name="description" content="Todo con scadenza e notifiche, funziona senza rete.">
-<meta name="theme-color" content="#e8edf3" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#10161d" media="(prefers-color-scheme: dark)">
+<meta id="theme-color" name="theme-color" content="#e8edf3">
+<script>
+  // Prima del disegno, per non lampeggiare con il tema sbagliato.
+  try { const t = localStorage.getItem('tema'); if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; } catch {}
+</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -16,30 +19,86 @@
 <svg hidden>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-todo" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.6 4.9-5.4"/></g></symbol>
+  <symbol id="i-dossier" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-calendario" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10.5h16M8.5 3.5v4M15.5 3.5v4"/></g></symbol>
+  <symbol id="i-impostazioni" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7.5h9M19 7.5h1M4 16.5h1M11 16.5h9"/><circle cx="16" cy="7.5" r="2.5"/><circle cx="8" cy="16.5" r="2.5"/></g></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path class="fill" d="M6 10a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 15 6 10z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M10 19.5a2.2 2.2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
 </svg>
 
 <header>
-  <h1>Da fare</h1>
-  <p><span id="summary"></span><span id="count" hidden></span></p>
+  <h1 id="heading">Da fare</h1>
+  <p id="subtitle"><span id="summary"></span><span id="count" hidden></span></p>
 </header>
 
-<div id="notice" hidden>
-  <p>Le notifiche sono disattivate: non vedrai né scadenze né todo fissati.</p>
-  <button id="enable" type="button">Attiva</button>
+<main>
+<div id="v-todo">
+  <div id="notice" hidden>
+    <p>Le notifiche sono disattivate: non vedrai né scadenze né todo fissati.</p>
+    <button id="enable" type="button">Attiva</button>
+  </div>
+  <div id="dossiers" class="bar" role="group" aria-label="Filtra per dossier" hidden></div>
+  <div id="subs" class="bar" role="group" aria-label="Filtra per subdossier" hidden></div>
+  <div id="list"></div>
 </div>
 
-<nav aria-label="Dossier">
-  <div id="dossiers" class="bar"></div>
-  <div id="subs" class="bar" hidden></div>
-</nav>
+<div id="v-dossier" hidden>
+  <div id="dossier-tree"></div>
+  <div id="no-dossier" class="empty">
+    <p class="big">Ancora nessun dossier.</p>
+    <p>Un dossier raccoglie i todo dello stesso argomento, e può avere dei subdossier.</p>
+  </div>
+  <button id="manage-folders" class="chip wide" type="button"></button>
+</div>
 
-<main id="list"></main>
+<div id="v-calendario" hidden><div id="calendar"></div></div>
+
+<div id="v-impostazioni" hidden>
+  <section>
+    <h2 id="tema-title">Tema</h2>
+    <div class="segments" role="radiogroup" aria-labelledby="tema-title">
+      <label><input type="radio" name="tema" value="auto"><span>Automatico</span></label>
+      <label><input type="radio" name="tema" value="light"><span>Chiaro</span></label>
+      <label><input type="radio" name="tema" value="dark"><span>Scuro</span></label>
+    </div>
+  </section>
+  <section>
+    <h2>Notifiche</h2>
+    <div class="card">
+      <p id="notify-state"></p>
+      <button id="notify-on" class="chip" type="button" hidden>Attiva notifiche</button>
+      <p id="web-note" class="small">Nel browser l’avviso di scadenza arriva solo se l’app è aperta. Con l’app Android arriva sempre.</p>
+    </div>
+  </section>
+  <section>
+    <h2>Copia dei dati</h2>
+    <div class="card">
+      <p>Un file con todo, dossier e immagini. Serve per cambiare telefono o passare tra PWA e app Android.</p>
+      <div class="pair">
+        <button id="export" class="chip" type="button">Salva copia</button>
+        <button id="import" class="chip" type="button">Riprendi da copia</button>
+      </div>
+      <p class="small">Riprendere una copia non cancella niente. Se un todo c’è già, viene sostituito da quello della copia.</p>
+      <input id="f-import" type="file" accept=".json,application/json" hidden>
+    </div>
+  </section>
+  <p class="small about"><span id="version"></span>. I tuoi dati restano su questo dispositivo.</p>
+</div>
+</main>
 
 <div id="bottom">
   <div id="toast" role="status" hidden><span id="toast-text"></span><button id="undo" type="button">Annulla</button></div>
-  <button id="add" type="button">Aggiungi un todo</button>
+  <button id="add" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg>Aggiungi</button>
 </div>
+<nav id="tabs" aria-label="Sezioni">
+  <button type="button" data-view="todo"><svg aria-hidden="true"><use href="#i-todo"/></svg>Todo</button>
+  <button type="button" data-view="dossier"><svg aria-hidden="true"><use href="#i-dossier"/></svg>Dossier</button>
+  <button type="button" data-view="calendario"><svg aria-hidden="true"><use href="#i-calendario"/></svg>Calendario</button>
+  <button type="button" data-view="impostazioni"><svg aria-hidden="true"><use href="#i-impostazioni"/></svg>Impostazioni</button>
+</nav>
 
 <dialog id="sheet" aria-labelledby="sheet-title">
   <form id="form" novalidate>
