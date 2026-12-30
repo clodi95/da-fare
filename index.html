@@ -117,7 +117,8 @@
         <button id="new-goal" class="chip" type="button">Cambia scopo</button>
       </div>
       <div id="step-form" hidden>
-        <label class="field"><span id="step-label"></span><input id="f-step" type="text" maxlength="300" enterkeyhint="done"></label>
+        <label class="field"><span id="step-label"></span><input id="f-step" type="text" maxlength="300" enterkeyhint="done" aria-describedby="step-error"></label>
+        <p id="step-error" role="alert" hidden>Scrivi il nuovo obiettivo, oppure tocca Annulla.</p>
         <div class="actions">
           <button id="cancel-step" class="text" type="button">Annulla</button>
           <button id="add-step" class="chip" type="button">Aggiungi</button>
