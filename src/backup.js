@@ -30,7 +30,7 @@ export function unpack(text) {
     images: (Array.isArray(t.images) ? t.images : []).filter((i) => imageIds.has(i)),
     folder: folderIds.has(t.folder) ? t.folder : null,
     steps: arr(t.steps).filter((s) => ['step', 'goal'].includes(s.kind) && str(s.text, 300)).map((s) => ({
-      id: s.id, kind: s.kind, at: num(s.at) ?? Date.now(), text: str(s.text, 300), ...(s.kind === 'goal' && { from: str(s.from, 300) }),
+      id: s.id, kind: s.kind, at: num(s.at) ?? Date.now(), text: str(s.text, 300), ...(s.kind === 'goal' && { from: str(s.from, 300) }), ...(s.kind === 'goal' && s.next === true && { next: true }),
     })),
     ...(t.proposed === true && { proposed: true }),
     ...(t.mail && typeof t.mail === 'object' && { mail: {

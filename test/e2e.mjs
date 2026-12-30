@@ -74,6 +74,15 @@ await p.waitForSelector('.row:not(.is-done) .title:text-is("Chiamare il dentista
 await p.click('.title:text-is("Chiamare il dentista")'); await p.click('#delete'); await p.click('#undo');
 await p.waitForSelector('.row:not(.is-done) .title:text-is("Chiamare il dentista")'); console.log('ok annulla');
 const tab = (v) => p.click(`#tabs [data-view=${v}]`);
+// tappa lasciata vuota: vale l'obiettivo attuale, poi serve quello nuovo
+await p.click('#add'); await p.fill('#f-title', 'Chiamare Anna'); await p.click('#save'); await p.click('.title:text-is("Chiamare Anna")');
+await p.click('#new-step'); assert.equal(await p.getAttribute('#f-step', 'placeholder'), 'Chiamare Anna'); await shot('tappa-vuota');
+await p.click('#add-step'); assert.match(await p.textContent('#step-label'), /nuovo obiettivo/); assert.equal(await p.locator('#steps .step').count(), 1); await shot('tappa-nuovo-obiettivo');
+await p.click('#cancel-step'); assert.equal(await p.locator('#steps .step').count(), 0); assert.equal(await p.inputValue('#f-title'), 'Chiamare Anna');
+await p.click('#new-step'); await p.click('#save'); await p.click('#save'); assert.ok(await p.isVisible('#step-error')); await shot('tappa-errore');
+await p.fill('#f-step', 'Firmare il contratto'); await p.press('#f-step', 'Enter'); assert.equal(await p.inputValue('#f-title'), 'Firmare il contratto'); assert.equal(await p.isVisible('#step-error'), false); await shot('tappa-fatta');
+await p.click('#save'); await p.waitForSelector('.title:text-is("Firmare il contratto")'); await p.waitForSelector('.step:text-is("Intermedio: Chiamare Anna")');
+await p.click('.title:text-is("Firmare il contratto")'); await p.click('#delete'); await p.waitForSelector('.title:text-is("Firmare il contratto")', { state: 'detached' }); console.log('ok tappa vuota');
 // dossier
 await tab('dossier'); await p.click('#manage-folders'); await p.fill('#folder-name', 'Casa'); await p.click('#folder-form .primary'); await p.waitForSelector('#folder-list li');
 await p.fill('#folder-name', 'casa'); await p.click('#folder-form .primary'); await p.waitForSelector('#folder-error:not([hidden])');

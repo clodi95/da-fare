@@ -478,33 +478,49 @@ function renderSteps() {
   $('steps').replaceChildren(start, ...steps.map((s) => {
     const li = el('li', s.kind);
     const body = el('div');
-    body.append(el('b', '', s.kind === 'goal' ? 'Scopo cambiato' : 'Tappa raggiunta'), el('span', '', s.text));
-    if (s.from) body.append(el('span', 'was', `Prima: ${s.from}`));
+    body.append(el('b', '', s.next ? 'Nuovo obiettivo' : s.kind === 'goal' ? 'Scopo cambiato' : 'Tappa raggiunta'), el('span', '', s.text));
+    if (s.from && !s.next) body.append(el('span', 'was', `Prima: ${s.from}`));
     body.append(el('time', '', M.fmtDue(s.at)));
     const x = el('button', 'drop');
     x.type = 'button';
     x.setAttribute('aria-label', `Togli dal percorso: ${s.text}`);
     x.append(icon('close'));
-    x.onclick = () => { steps = steps.filter((o) => o.id !== s.id); renderSteps(); };
+    x.onclick = () => { steps = steps.filter((o) => o.id !== s.id); renderSteps(); if (stepKind === 'next') askStep(null); };
     li.append(body, x);
     return li;
   }), finish);
 }
+const STEP_LABELS = { step: 'Cosa hai raggiunto?', goal: 'Qual è il nuovo scopo?', next: 'Qual è il nuovo obiettivo principale?' };
 function askStep(kind) {
   stepKind = kind;
   $('step-form').hidden = !kind;
   $('step-choices').hidden = !!kind;
   $('f-step').value = '';
+  $('step-error').hidden = true;
   if (!kind) return;
-  $('step-label').textContent = kind === 'goal' ? 'Qual è il nuovo scopo?' : 'Cosa hai raggiunto?';
+  $('step-label').textContent = STEP_LABELS[kind];
+  $('f-step').placeholder = kind === 'step' ? currentGoal() : '';
   $('f-step').focus();
 }
+const currentGoal = () => $('f-title').value.trim().replace(/\s+/g, ' ');
+$('f-title').oninput = () => { if (stepKind === 'step') $('f-step').placeholder = currentGoal(); };
 // Lo scopo nuovo diventa il titolo; quello vecchio resta nel percorso.
+// Tappa lasciata vuota: è raggiunto l'obiettivo attuale, quindi ne serve uno nuovo ('next').
 function commitStep() {
-  const text = $('f-step').value.trim();
-  if (stepKind && text) {
-    steps = M.addStep(steps, stepKind, text, stepKind === 'goal' ? $('f-title').value.trim() : null);
-    if (stepKind === 'goal') $('f-title').value = text;
+  const text = $('f-step').value.trim(), goal = currentGoal();
+  if (!stepKind) return;
+  if (stepKind === 'step') {
+    steps = M.addStep(steps, 'step', text || goal);
+    renderSteps();
+    return askStep(text || !goal ? null : 'next');
+  }
+  if (stepKind === 'next' && !text) {
+    $('step-error').hidden = false;
+    return $('f-step').focus();
+  }
+  if (text) {
+    steps = M.addStep(steps, 'goal', text, goal, Date.now(), stepKind === 'next');
+    $('f-title').value = text;
     renderSteps();
   }
   askStep(null);
@@ -512,7 +528,10 @@ function commitStep() {
 $('new-step').onclick = () => askStep('step');
 $('new-goal').onclick = () => askStep('goal');
 $('add-step').onclick = commitStep;
-$('cancel-step').onclick = () => askStep(null);
+$('cancel-step').onclick = () => {
+  if (stepKind === 'next') { steps = steps.slice(0, -1); renderSteps(); } // senza un nuovo obiettivo la tappa non vale
+  askStep(null);
+};
 $('f-step').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); commitStep(); } };
 
 function sheetError(text) {
@@ -719,6 +738,7 @@ $('f-title').onkeydown = (e) => {
 $('form').onsubmit = async (e) => {
   e.preventDefault();
   commitStep(); // anche se si preme Salva senza "Aggiungi"
+  if (stepKind) return; // manca il nuovo obiettivo
   const title = $('f-title').value.trim();
   if (!title) { $('f-title').focus(); return; }
   if (busy) return;

@@ -25,14 +25,15 @@ export function applyAction(t, action, now = Date.now()) {
 }
 
 // Percorso: inizio -> intermedi -> concluso. Inizio e fine vengono da createdAt e doneAt, qui gli intermedi:
-// 'step' = tappa raggiunta, 'goal' = scopo cambiato (from = quello di prima).
-export function addStep(steps, kind, text, from = null, now = Date.now()) {
+// 'step' = tappa raggiunta, 'goal' = scopo cambiato (from = quello di prima;
+// next = perché il precedente è stato raggiunto).
+export function addStep(steps, kind, text, from = null, now = Date.now(), next = false) {
   text = text.trim();
   if (!text || (kind === 'goal' && text === from)) return steps;
-  return [...steps, { id: crypto.randomUUID(), at: now, kind, text, ...(kind === 'goal' && { from }) }];
+  return [...steps, { id: crypto.randomUUID(), at: now, kind, text, ...(kind === 'goal' && { from }), ...(next && { next }) }];
 }
 export function lastStep(t) {
-  const s = t.steps?.at(-1);
+  const s = t.steps?.findLast((x) => !x.next) ?? t.steps?.at(-1);
   if (!s) return null;
   const n = t.steps.filter((x) => x.kind === 'step').length;
   const more = n > 1 ? ` · ${n} tappe` : '';

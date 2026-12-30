@@ -26,6 +26,7 @@ Un todo può stare in un dossier o in un suo subdossier. In Todo si filtra l'ele
 
 Ogni todo va da inizio a concluso, con in mezzo gli stati intermedi: tappe raggiunte e cambi di scopo, con data e ora. Il nuovo scopo diventa il titolo
 e quello vecchio resta nel percorso. Correggere il titolo a mano non lascia traccia.
+Se la tappa resta vuota vale l'obiettivo attuale, e l'app chiede quello nuovo.
 
 ## Da un'email a un todo
 

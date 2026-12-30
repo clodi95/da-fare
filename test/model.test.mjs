@@ -89,7 +89,7 @@ test('mese a settimane intere, da lunedì', () => {
 });
 test('copia dei dati: andata e ritorno, e file non fidati', () => {
   const img = { id: 'i', full: 'data:image/webp;base64,AA', thumb: 'data:image/webp;base64,AA' };
-  const t = T({ due: now, images: ['i'], folder: 's', steps: M.addStep([], 'goal', 'b', 'a', now) });
+  const t = T({ due: now, images: ['i'], folder: 's', steps: M.addStep(M.addStep([], 'step', 'a', null, now), 'goal', 'b', 'a', now, true) });
   const fs = [{ id: 'f', name: 'Casa', parent: null }, { id: 's', name: 'Tetto', parent: 'f' }];
   assert.deepEqual(unpack(pack([t], fs, [img])), { todos: [t], folders: fs, images: [img] });
   assert.throws(() => unpack('{}'), /non è una copia/);
