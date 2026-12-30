@@ -25,8 +25,16 @@ test('azioni delle notifiche', () => {
 test('id Android entro 32 bit', () => {
   for (let i = 0; i < 1000; i++) assert.ok(M.remId(T({})) < 2 ** 31);
 });
-test('le scelte rapide sono sempre future', () => {
-  for (let h = 0; h < 24 * 8; h++) for (const p of M.presets(now + h * 36e5)) assert.ok(p.due > now + h * 36e5);
+test('rotelle: tra n unità', () => {
+  const d = (...a) => new Date(...a).getTime();
+  assert.equal(M.dueIn(5, 0, now + 1), d(2026, 11, 29, 15, 6));
+  assert.equal(M.dueIn(10, 1, now), d(2026, 11, 30, 1));
+  assert.equal(M.dueIn(3, 2, now), d(2027, 0, 1, 15));
+  assert.equal(M.dueIn(2, 3, now), d(2027, 0, 12, 15));
+  assert.equal(M.dueIn(1, 4, d(2027, 0, 31, 9)), d(2027, 1, 28, 9));
+  assert.equal(M.dueIn(1, 5, d(2028, 1, 29, 9)), d(2029, 1, 28, 9));
+  assert.equal(M.dueIn(12, 4, now), M.dueIn(1, 5, now));
+  assert.equal(M.dueIn(1, 2, d(2027, 2, 27, 9)), d(2027, 2, 28, 9)); // ora legale
 });
 
 import { fromShare, senderName } from '../src/mail.js';

@@ -104,13 +104,22 @@ export function parseDue(date, time, now = Date.now()) {
   return today > now ? today : new Date(`${toDateInput(dayStart(now, 1))}T${time}`).getTime();
 }
 
-export function presets(now = Date.now()) {
-  const at = (plus, h) => new Date(new Date(dayStart(now, plus)).setHours(h)).getTime();
-  const out = [{ label: 'Tra 1 ora', due: Math.ceil((now + HOUR) / MIN) * MIN }];
-  if (now < at(0, 17)) out.push({ label: 'Oggi 18:00', due: at(0, 18) });
-  out.push({ label: 'Domani 9:00', due: at(1, 9) });
-  const wd = new Date(now).getDay();
-  const toMon = ((8 - wd) % 7) || 7;
-  if (toMon > 1) out.push({ label: 'Lunedì 9:00', due: at(toMon, 9) });
-  return out;
+export const UNITS = [
+  ['minuto', 'minuti'], ['ora', 'ore'], ['giorno', 'giorni'],
+  ['settimana', 'settimane'], ['mese', 'mesi'], ['anno', 'anni'],
+];
+// "Tra n unità", al minuto intero successivo. Da giorni in su resta la stessa ora, anche con il cambio
+// dell'ora legale; il 31 gennaio più un mese è l'ultimo giorno di febbraio.
+export function dueIn(n, unit, now = Date.now()) {
+  const d = new Date(Math.ceil(now / MIN) * MIN);
+  if (unit === 0) return d.getTime() + n * MIN;
+  if (unit === 1) return d.getTime() + n * HOUR;
+  if (unit <= 3) d.setDate(d.getDate() + n * (unit === 3 ? 7 : 1));
+  else {
+    const day = d.getDate();
+    d.setDate(1);
+    d.setMonth(d.getMonth() + n * (unit === 5 ? 12 : 1));
+    d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+  }
+  return d.getTime();
 }

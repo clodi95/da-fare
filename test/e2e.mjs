@@ -16,9 +16,10 @@ const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console',
 const shot = (n) => out && p.screenshot({ path: `${out}/${n}.png` });
 const notes = () => p.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => ({ tag: n.tag.slice(0, 3), title: n.title, body: n.body })));
 const until = async (f, m) => { for (let i = 0; i < 60; i++) { if (await f()) return; await p.waitForTimeout(150); } assert.fail(m); };
-const add = async (title, { chip, date, time, pin } = {}) => {
+const spin = async (n, unit) => { for (const [id, i] of [['w-num', n], ['w-unit', unit]]) { await p.evaluate(([id, i]) => { const w = document.getElementById(id); w.scrollTop = i * w.firstChild.offsetHeight; }, [id, i]); await p.waitForFunction(([id, i]) => document.getElementById(id).getAttribute('aria-valuenow') === String(i), [id, i]); } };
+const add = async (title, { tra, date, time, pin } = {}) => {
   await p.click('#add'); await p.fill('#f-title', title);
-  if (chip) await p.click(`.chip:has-text("${chip}")`);
+  if (tra) await spin(...tra);
   if (date) await p.fill('#f-date', date); if (time) await p.fill('#f-time', time);
   if (pin) await p.check('#f-pin');
   if (title === 'Portare la bici dal meccanico') await shot('scheda');
@@ -44,9 +45,9 @@ await p.click('[aria-label^="Completa: Cambiare"]'); await p.click('.done summar
 await p.click('.title:text-is("Cambiare la caldaia")'); assert.match(await p.textContent('#steps .finish'), /^Concluso/); await shot('percorso-concluso'); await p.click('#cancel'); await p.click('.done .text');
 await p.waitForSelector('.empty'); await shot('vuoto');
 await add('Comprare il latte', { pin: true });
-await add('Portare la bici dal meccanico', { chip: 'Domani', pin: true });
+await add('Portare la bici dal meccanico', { tra: [1, 2], pin: true });
 await add('Rinnovare la carta d’identità', { date: '2027-01-14', time: '10:30' });
-await add('Chiamare il dentista', { chip: 'Tra 1 ora' });
+await add('Chiamare il dentista', { tra: [1, 1] });
 await until(async () => (await notes()).filter((n) => n.tag === 'pin').length === 2, 'fissati non mostrati');
 console.log('ok fissati', await notes());
 // scadenza passata -> promemoria
@@ -72,6 +73,16 @@ await p.click('[aria-label^="Completa: Chiamare"]'); await p.click('#undo');
 await p.waitForSelector('.row:not(.is-done) .title:text-is("Chiamare il dentista")');
 await p.click('.title:text-is("Chiamare il dentista")'); await p.click('#delete'); await p.click('#undo');
 await p.waitForSelector('.row:not(.is-done) .title:text-is("Chiamare il dentista")'); console.log('ok annulla');
+// rotelle: gesto vero, tastiera, e niente scadenza se non si toccano
+await p.click('#add'); await p.fill('#f-title', 'Rotelle'); assert.equal(await p.inputValue('#f-date'), '');
+const box = await p.locator('#w-num').boundingBox(); await p.mouse.move(box.x + 20, box.y + 60); await p.mouse.wheel(0, 90);
+await until(async () => +(await p.getAttribute('#w-num', 'aria-valuenow')) > 0 && (await p.inputValue('#f-date')) !== '', 'rotella col gesto');
+await spin(1, 4); assert.equal(await p.textContent('#w-unit .on'), 'mese'); await p.focus('#w-num'); await p.keyboard.press('ArrowDown');
+await until(async () => (await p.textContent('#w-unit .on')) === 'mesi', 'frecce'); await p.waitForTimeout(200); await shot('rotelle');
+await p.fill('#f-time', '10:15'); assert.equal(await p.getAttribute('#w-num', 'aria-valuenow'), '0'); assert.equal(await p.inputValue('#f-time'), '10:15'); assert.notEqual(await p.inputValue('#f-date'), '');
+await p.locator('#w-unit div').nth(3).click(); await p.waitForTimeout(500); assert.equal(await p.inputValue('#f-time'), '10:15'); // l'unità da sola non cambia nulla
+await spin(2, 3); await spin(0, 3); assert.equal(await p.inputValue('#f-date'), ''); await p.click('#cancel');
+await p.click('.title:text-is("Chiamare il dentista")'); const kept = await p.inputValue('#f-time'); await p.waitForTimeout(200); assert.equal(await p.inputValue('#f-time'), kept); assert.notEqual(kept, ''); await p.click('#cancel'); console.log('ok rotelle');
 // immagini
 const png = async (color, w, h) => Buffer.from(await p.evaluate(async ([color, w, h]) => {
   const c = Object.assign(document.createElement('canvas'), { width: w, height: h }), x = c.getContext('2d');
@@ -105,5 +116,5 @@ await add('Aggiunto offline'); console.log('ok offline');
 await p.emulateMedia({ colorScheme: 'dark' }); await p.waitForTimeout(3200); await shot('scuro');
 await p.setViewportSize({ width: 320, height: 640 });
 assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'scorrimento orizzontale');
-await p.click('#add'); await p.click('#presets .chip'); await p.waitForTimeout(200); await shot('stretto');
+await p.click('#add'); await spin(3, 3); await p.waitForTimeout(200); await shot('stretto');
 assert.deepEqual(errs, []); console.log('tutto ok'); await browser.close();

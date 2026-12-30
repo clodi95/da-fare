@@ -5,6 +5,7 @@ import * as db from './db.js';
 import * as web from './notify-web.js';
 import * as native from './notify-native.js';
 import * as img from './images.js';
+import { wheel } from './wheel.js';
 import { fromShare, senderName } from './mail.js';
 
 const isNative = Capacitor.isNativePlatform();
@@ -294,13 +295,8 @@ function openSheet(t = null) {
   fresh = [];
   sheetError('');
   renderShots();
-  $('presets').replaceChildren(...M.presets().map((p) => {
-    const b = el('button', 'chip', p.label);
-    b.type = 'button';
-    b.onclick = () => setDue(p.due);
-    return b;
-  }));
   sheet.showModal();
+  resetWheels(); // una rotella nascosta non può scorrere
   if (t) $('sheet-title').focus(); else $('f-title').focus();
 }
 function renderSteps() {
@@ -422,12 +418,33 @@ async function openViewer(ids, index) {
 viewer.onclose = () => { $('slides').replaceChildren(); urls.forEach((u) => URL.revokeObjectURL(u)); urls = []; };
 $('close-viewer').onclick = () => viewer.close();
 
+// Rotelle "Tra n unità". Il numero 0 ("–") vuol dire che non si usano.
+const wNum = wheel($('w-num'), ['–', ...Array.from({ length: 60 }, (_, i) => i + 1)], onWheel);
+const wUnit = wheel($('w-unit'), M.UNITS.map((u) => u[1]), onWheel);
+const DAYS = 2;
+function onWheel() {
+  wUnit.relabel(M.UNITS.map((u) => u[wNum.value === 1 ? 0 : 1]));
+  fillDue(wNum.value ? M.dueIn(wNum.value, wUnit.value) : wheelUsed ? null : M.parseDue($('f-date').value, $('f-time').value));
+  wheelUsed = wNum.value > 0;
+}
+let wheelUsed = false;
+function resetWheels() {
+  wheelUsed = false;
+  wNum.set(0);
+  wUnit.set(DAYS);
+  wUnit.relabel(M.UNITS.map((u) => u[1]));
+}
 function setDue(ms) {
+  resetWheels();
+  fillDue(ms);
+}
+function fillDue(ms) {
   $('f-date').value = ms ? M.toDateInput(ms) : '';
   $('f-time').value = ms ? M.toTimeInput(ms) : '';
   dueHint();
 }
-const readDue = () => M.parseDue($('f-date').value, $('f-time').value);
+// Con le rotelle conta da adesso, cioè da quando si salva.
+const readDue = () => wNum.value ? M.dueIn(wNum.value, wUnit.value) : M.parseDue($('f-date').value, $('f-time').value);
 function dueHint() {
   const due = readDue();
   $('clear-due').hidden = due == null;
@@ -436,7 +453,7 @@ function dueHint() {
     : isNative ? `Avviso ${M.fmtDue(due)}.`
     : `Avviso ${M.fmtDue(due)}, solo se l’app è aperta. Con l’app Android arriva sempre.`;
 }
-$('f-date').oninput = $('f-time').oninput = dueHint;
+$('f-date').oninput = $('f-time').oninput = () => { resetWheels(); dueHint(); };
 $('clear-due').onclick = () => setDue(null);
 $('add').onclick = () => openSheet();
 $('cancel').onclick = () => sheet.close();
