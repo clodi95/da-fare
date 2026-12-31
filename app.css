@@ -184,10 +184,10 @@ form > .actions { position: sticky; bottom: 0; z-index: 1; background: var(--pan
 .wide { width: 100%; min-height: 52px; }
 #dossier-tree ul { margin-bottom: .75rem; }
 #dossier-tree li + li { border-top: 1px solid var(--line); }
-.open-folder { display: grid; grid-template-columns: 1fr auto; align-items: center; width: 100%; min-height: 60px; padding: .75rem .75rem .75rem 1rem; text-align: left; }
+.open-folder, .go { display: grid; grid-template-columns: 1fr auto; align-items: center; width: 100%; min-height: 60px; padding: .75rem .75rem .75rem 1rem; text-align: left; }
 .open-folder .title { font-weight: 700; }
-.open-folder .due { grid-column: 1; }
-.open-folder svg { grid-area: 1 / 2 / 3 / 3; width: 24px; height: 24px; color: var(--soft); }
+.open-folder .due, .go .due { grid-column: 1; }
+.open-folder svg, .go svg { grid-area: 1 / 2 / 3 / 3; width: 24px; height: 24px; color: var(--soft); }
 .sub .open-folder { padding-left: 2.25rem; }
 .sub .open-folder .title { font-weight: 400; }
 
@@ -226,8 +226,8 @@ p.none { color: var(--soft); padding: 0 .25rem; margin-top: .5rem; }
 
 .clip { display: flex; align-items: center; gap: .25rem; }
 .clip svg { width: 16px; height: 16px; }
-#d-back { display: flex; align-items: center; padding: 0 .5rem 0 0; margin: -.25rem 0 .5rem -.375rem; }
-#d-back svg { width: 24px; height: 24px; }
+.back { display: flex; align-items: center; padding: 0 .5rem 0 0; margin: -.25rem 0 .5rem -.375rem; }
+.back svg { width: 24px; height: 24px; }
 #d-list { margin-top: 1.25rem; }
 #heading { overflow-wrap: anywhere; }
 .file { display: flex; align-items: center; }
@@ -242,3 +242,14 @@ p.none { color: var(--soft); padding: 0 .25rem; margin-top: .5rem; }
 #atts .file-main { padding-left: 0; }
 #atts:not(:empty) { margin-bottom: .5rem; }
 #att-note { margin-top: .5rem; }
+
+#open-arrivals { background: var(--panel); border-radius: 16px; margin-bottom: 1rem; }
+.a-head { display: flex; justify-content: space-between; margin-bottom: .5rem; }
+.a-head .back { margin-bottom: 0; }
+.card .switch { width: 100%; }
+#r-help { display: grid; gap: .75rem; justify-items: start; }
+#r-off { padding-left: 0; }
+#app-list, #rule-list { border-radius: 0; background: none; }
+#app-list li + li { border-top: 1px solid var(--line); }
+#app-list .switch { font-weight: 400; min-height: 56px; }
+.rule { flex: 1; min-width: 0; padding: .6rem 0; overflow-wrap: anywhere; }
