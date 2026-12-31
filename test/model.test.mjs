@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as M from '../src/model.js';
 import { serverUrl } from '../src/seafile.js';
+import * as C from '../src/colors.js';
 import * as Q from '../src/search.js';
 import { decode, kindOf } from '../src/peek.js';
 const now = new Date(2026, 11, 29, 15, 0).getTime();
@@ -200,4 +201,11 @@ test('ricerca nei file', () => {
 test('anteprima: tipo e lettere accentate', () => {
   assert.deepEqual(['a.PDF', 'b.jpeg', 'c.txt', 'd.docx', 'e'].map((name) => kindOf({ name })), ['pdf', 'image', 'text', null, null]); assert.equal(kindOf({ name: 'x', type: 'text/x' }), 'text');
   const b = new TextEncoder().encode('perché'); assert.equal(decode(b), 'perché'); assert.equal(decode(b.slice(0, -1), true), 'perch'); assert.equal(decode(Uint8Array.of(0xe9, 0x20)), 'é ');
+});
+test('colori delle relazioni', () => {
+  const many = Array.from({ length: 40 }, (_, i) => ({ id: `f${i}`, parent: null })), got = C.missing(many);
+  assert.equal(new Set(got.map((f) => C.css(f.color))).size, 40); assert.deepEqual(C.missing(got), []);
+  const two = [{ id: 'a', parent: null, color: 3 }, { id: 'b', parent: null, color: 3 }, { id: 'c', parent: 'a' }], fix = C.missing(two);
+  assert.deepEqual(fix.map((f) => f.id), ['b']); assert.notEqual(fix[0].color, 3); assert.equal(C.colorOf(two, 'c'), C.css(3)); assert.equal(C.colorOf(two, null), null);
+  assert.deepEqual(C.pick([two[0], { ...two[1], color: 5 }], 'a', 5).map((f) => [f.id, f.color]), [['a', 5], ['b', 3]]);
 });

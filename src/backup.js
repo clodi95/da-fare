@@ -59,7 +59,7 @@ export async function unpack(file) {
   const raw = arr(d.folders).filter((f) => str(f.name, 60)?.trim());
   const people = arr(d.people).map((p) => ({ id: p.id, ...clean(p) })).filter((p) => p.name), peopleIds = new Set(people.map((p) => p.id));
   const tops = new Set(raw.filter((f) => !f.parent).map((f) => f.id));
-  const folders = raw.map((f) => ({ id: f.id, name: f.name.trim().slice(0, 60), parent: tops.has(f.parent) ? f.parent : null, person: peopleIds.has(f.person) ? f.person : null }));
+  const folders = raw.map((f) => ({ id: f.id, name: f.name.trim().slice(0, 60), parent: tops.has(f.parent) ? f.parent : null, ...(Number.isInteger(f.color) && !tops.has(f.parent) && { color: f.color }), person: peopleIds.has(f.person) ? f.person : null }));
   const imageIds = new Set(images.map((i) => i.id)), folderIds = new Set(folders.map((f) => f.id));
 
   const todos = arr(d.todos).filter((t) => str(t.title, 300)?.trim()).map((t) => ({

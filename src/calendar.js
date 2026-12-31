@@ -12,7 +12,7 @@ function shift(by) {
 }
 const WEEK = [['L', 'lunedì'], ['M', 'martedì'], ['M', 'mercoledì'], ['G', 'giovedì'], ['V', 'venerdì'], ['S', 'sabato'], ['D', 'domenica']];
 
-export function renderCalendar(node, todos, { el, icon, row, refresh }) {
+export function renderCalendar(node, todos, { el, icon, row, colorOf, refresh }) {
   const now = Date.now(), today = dayStart(now);
   const byDay = new Map();
   for (const t of todos) {
@@ -61,8 +61,12 @@ export function renderCalendar(node, todos, { el, icon, row, refresh }) {
     b.setAttribute('aria-pressed', d === day);
     b.append(el('span', '', date.getDate()));
     const dots = el('span', 'dots');
-    for (const t of open.slice(0, 3)) dots.append(el('i', t.due <= now ? 'late' : ''));
-    if (open.length < 3 && later.has(d)) dots.append(el('i', 'again'));
+    if (open.some((t) => t.due <= now)) b.classList.add('late');
+    const dot = (t, cls = '') => { const i = el('i', cls), c = colorOf(t.folder); if (c) i.style.setProperty('--c', c); dots.append(i); };
+    // Prima un punto per ogni relazione, poi gli altri todo.
+    const seen = new Set(), first = open.filter((t) => { const c = colorOf(t.folder); return !seen.has(c) && seen.add(c); });
+    for (const t of [...first, ...open.filter((t) => !first.includes(t))].slice(0, 4)) dot(t);
+    for (const { t } of (later.get(d) ?? []).slice(0, 4 - Math.min(4, open.length))) dot(t, 'again');
     if (!open.length && list.length) dots.append(el('i', 'was'));
     b.append(dots);
     grid.append(b);

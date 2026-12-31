@@ -12,6 +12,7 @@ import * as S from './seafile.js';
 import * as X from './seaindex.js';
 import * as Q from './search.js';
 import * as K from './peek.js';
+import * as C from './colors.js';
 import * as B from './backup.js';
 import * as F from './folders.js';
 import { wheel } from './wheel.js';
@@ -102,9 +103,17 @@ async function takeInbox() {
     await s.done();
   }
 }
+const colorOf = (id) => C.colorOf(folders, id);
+const tint = (node, id) => { const c = colorOf(id); node.classList.toggle('tinted', !!c); if (c) node.style.setProperty('--c', c); return node; };
+async function putFolders(list) {
+  for (const f of list) await db.putFolder(f);
+  folders = folders.map((f) => list.find((x) => x.id === f.id) ?? f);
+}
+const colorFolders = () => putFolders(C.missing(folders));
 async function load() {
   [todos, folders, files, people] = await Promise.all([db.all(), db.folders(), db.files(), db.people()]);
   files = files.filter((f) => !f.gone);
+  await colorFolders();
   // Le immagini aggiunte prima della 1.13, o riprese da una copia, non sono ancora tra i file.
   const have = new Set(files.map((f) => f.id));
   for (const t of todos) for (const id of t.images ?? []) {
@@ -187,7 +196,7 @@ const confirmed = (t) => ({ ...t, proposed: false, createdAt: Date.now() });
 
 function row(t) {
   if (t.proposed) return proposal(t);
-  const li = el('li', `row${t.done ? ' is-done' : ''}`);
+  const li = tint(el('li', `row${t.done ? ' is-done' : ''}`), t.folder);
   li.dataset.id = t.id;
   const check = el('button', 'check');
   check.type = 'button';
@@ -269,6 +278,7 @@ function render() {
     if (b.dataset.view === (view === 'arrivi' ? 'todo' : view)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
   $('heading').textContent = VIEWS[view];
+  $('heading').classList.remove('tinted');
   $('subtitle').hidden = view !== 'todo';
   $('add').hidden = view === 'impostazioni' || view === 'arrivi' || (view === 'dossier' && (area === 'people' ? false : !inside || inside === F.NONE || part === 'file'));
   $('list').replaceChildren();
@@ -277,7 +287,7 @@ function render() {
   if (view === 'arrivi') renderArrivals();
   if (view === 'todo') renderList();
   if (view === 'dossier') renderDossiers();
-  if (view === 'calendario') renderCalendar($('calendar'), todos, { el, icon, row, refresh: render });
+  if (view === 'calendario') renderCalendar($('calendar'), todos, { el, icon, row, colorOf, refresh: render });
   if (view === 'impostazioni') renderSettings();
 }
 
@@ -299,7 +309,8 @@ function renderDossiers() {
     const open = f.id === F.NONE ? 0 : F.inFolder(todos, folders, f.id).filter((t) => !t.done && !t.proposed).length;
     const n = F.filesIn(files, todos, folders, f.id).length;
     const who = personOf(f);
-    b.append(el('span', 'title', f.name));
+    b.append(tint(el('span', 'title'), f.id));
+    b.firstChild.textContent = f.name;
     if (who) b.append(el('span', 'due', `Con ${who.name}`));
     b.append(el('span', 'due', [open && `${open} da fare`, n && `${n} file`].filter(Boolean).join(' · ') || 'Niente da fare'));
     b.append(icon('right'));
@@ -330,6 +341,10 @@ function renderDossier() {
   $('d-parts').hidden = none;
   const who = none ? null : personOf(folders.find((f) => f.id === inside));
   $('d-person').hidden = none;
+  tint($('heading'), none ? null : inside);
+  const top = !none && folders.find((f) => f.id === inside && !f.parent);
+  $('d-color').hidden = !top;
+  $('d-color').onclick = () => openColors(inside);
   $('d-person').textContent = who ? `Persona: ${who.name}` : 'Persona: Nessuno';
   $('d-person').onclick = () => (who ? openPerson(who) : assign(folders.find((f) => f.id === inside)));
   const open = none ? 0 : F.inFolder(todos, folders, inside).filter((t) => !t.done && !t.proposed).length;
@@ -1526,6 +1541,13 @@ function renderFolders(parent = $('folder-parent').value) {
     whoB.type = 'button';
     whoB.setAttribute('aria-label', `Persona di ${f.name}: ${personOf(f)?.name ?? 'Nessuno'}`);
     whoB.onclick = () => assign(f);
+    if (!f.parent) {
+      const c = tint(el('button', 'swatch'), f.id);
+      c.type = 'button';
+      c.setAttribute('aria-label', `Colore di ${f.name}: ${C.nameOf(f.color)}`);
+      c.onclick = () => openColors(f.id);
+      li.append(c);
+    }
     li.append(name, del, whoB);
     return li;
   }));
@@ -1538,9 +1560,32 @@ function foldersChanged(select) {
     renderAtts();
   }
 }
+const colors = $('colors');
+function openColors(id) {
+  const f = folders.find((x) => x.id === id), tops = folders.filter((x) => !x.parent), n = Math.max(C.SIZE, ...tops.map((x) => x.color + 1));
+  $('colors-title').textContent = `Colore di ${f.name}`;
+  $('color-list').replaceChildren(...Array.from({ length: n }, (_, c) => c).filter((c) => c < C.SIZE || tops.some((x) => x.color === c)).map((c) => {
+    const b = el('button', 'swatch'), other = tops.find((x) => x.color === c && x.id !== id);
+    b.type = 'button';
+    b.style.setProperty('--c', C.css(c));
+    b.setAttribute('aria-pressed', c === f.color);
+    b.setAttribute('aria-label', C.nameOf(c) + (other ? `, usato da ${other.name}` : ''));
+    if (other) b.classList.add('taken');
+    b.onclick = () => {
+      colors.close();
+      serial(async () => { await putFolders(C.pick(folders, id, c)); foldersChanged(); });
+      if (other) toast(`Colore scambiato con ${other.name}`);
+    };
+    return b;
+  }));
+  colors.showModal();
+}
+$('close-colors').onclick = () => colors.close();
+colors.onclick = (e) => { if (e.target === colors) colors.close(); };
 const saveFolder = (f, select) => serial(async () => {
   await db.putFolder(f);
   folders = [...folders.filter((x) => x.id !== f.id), f];
+  await colorFolders();
   foldersChanged(select);
 });
 $('new-folder').onclick = () => openFolders();
