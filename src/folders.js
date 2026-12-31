@@ -1,4 +1,4 @@
-// Dossier e subdossier: { id, name, parent }, due livelli al massimo. Un todo ne ha uno o nessuno (todo.folder).
+// Relazioni e sottorelazioni (nate come "dossier"): { id, name, parent, person }, due livelli al massimo. Un todo ne ha uno o nessuno (todo.folder).
 const byName = (a, b) => a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' });
 
 // Ogni dossier seguito dai suoi subdossier, in ordine alfabetico.
@@ -28,7 +28,7 @@ export const placeOf = (f, todos) => {
   const t = f.todo && todos.find((x) => x.id === f.todo);
   return t ? t.folder ?? null : f.folder ?? null;
 };
-export const NONE = 'senza'; // la voce "Senza dossier"
+export const NONE = 'senza'; // la voce "Senza relazione"
 export const filesIn = (files, todos, folders, id) => {
   const ids = id === NONE ? new Set([null]) : family(folders, id);
   return files.filter((f) => ids.has(placeOf(f, todos))).sort((a, b) => b.addedAt - a.addedAt);

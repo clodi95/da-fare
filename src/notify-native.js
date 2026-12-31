@@ -38,7 +38,11 @@ export async function sync(t, todos) {
   if (t.pinned && !t.done) await LN.schedule({ notifications: [pinPayload(t)] });
   else await LN.removeDeliveredNotificationsById({ ids: [pinId(t)] });
   const at = remindAt(t);
-  if (at != null && at > Date.now()) await LN.schedule({ notifications: [remPayload(t)] });
+  if (at != null && at > Date.now()) {
+    // Un ricorrente appena fatto può avere ancora in vista l'avviso di prima.
+    await LN.removeDeliveredNotificationsById({ ids: [remId(t)] });
+    await LN.schedule({ notifications: [remPayload(t)] });
+  }
   else {
     await LN.cancel({ notifications: [{ id: remId(t) }] });
     if (at == null) await LN.removeDeliveredNotificationsById({ ids: [remId(t)] });

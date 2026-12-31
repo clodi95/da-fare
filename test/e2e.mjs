@@ -95,7 +95,7 @@ await p.click('#dossiers .chip:has-text("Casa")'); assert.equal(await p.locator(
 await add('Chiamare l’idraulico'); assert.equal(await p.locator('.row:not(.is-done)').count(), 2);
 await p.click('#subs .chip:has-text("Bollette")'); assert.equal(await p.locator('.row').count(), 1);
 await p.reload(); await p.waitForSelector('.path:text-is("Casa › Bollette")'); await p.waitForSelector('.path:text-is("Casa")');
-await tab('dossier'); assert.equal(await p.locator('.open-folder').count(), 3); await shot('sez-dossier'); await p.click('.sub .open-folder'); assert.equal(await p.locator('.row').count(), 1); assert.equal(await p.textContent('#heading'), 'Casa › Bollette'); await p.click('#d-back'); assert.equal(await p.textContent('#heading'), 'Dossier');
+await tab('dossier'); assert.equal(await p.locator('.open-folder').count(), 3); await shot('sez-dossier'); await p.click('.sub .open-folder'); assert.equal(await p.locator('.row').count(), 1); assert.equal(await p.textContent('#heading'), 'Casa › Bollette'); await p.click('#d-back'); assert.equal(await p.textContent('#heading'), 'Relazioni');
 await tab('dossier'); await p.click('#manage-folders'); await p.fill('#folder-list li:nth-child(1) input', 'Abitazione'); await p.press('#folder-list li:nth-child(1) input', 'Enter');
 await p.waitForSelector('.open-folder:has-text("Abitazione")'); await shot('dossier-gestione');
 await p.click('[aria-label="Elimina Bollette"]'); await p.click('.sure'); await p.waitForFunction(() => document.querySelectorAll('#folder-list li').length === 2);
@@ -122,12 +122,30 @@ await p.click('#p-todo'); await p.click('#d-list .title'); await p.click('[aria-
 await p.click('#d-list .title'); await p.click('#delete'); await p.waitForSelector('#d-list .empty'); await p.reload();
 await tab('dossier'); await p.click('.open-folder:has-text("Auto")'); await p.click('#p-file'); assert.equal(await p.locator('#d-list .file:has-text("Dal todo: Cambiare le gomme")').count(), 2);
 await p.click('[aria-label="Elimina: nota.html"]'); await p.waitForSelector('#d-list .file:nth-child(2)', { state: 'detached' }); await p.reload();
-// dossier eliminato: il file passa a "Senza dossier"
+// dossier eliminato: il file passa a "Senza relazione"
 await tab('dossier'); await p.click('#manage-folders'); const del = p.locator('#folder-list li:has(input[aria-label$=Auto]) .danger'); await del.click(); await del.click(); await p.waitForSelector('#folder-list input[aria-label$=Auto]', { state: 'detached' }); await p.click('#close-folders');
-await p.click('.open-folder:has-text("Senza dossier")'); assert.equal(await p.locator('#d-list .file').count(), 1); assert.equal(await p.isVisible('#d-parts'), false); await shot('file-senza');
+await p.click('.open-folder:has-text("Senza relazione")'); assert.equal(await p.locator('#d-list .file').count(), 1); assert.equal(await p.isVisible('#d-parts'), false); await shot('file-senza');
 // foto come file: si apre nell'app
 await tab('todo'); await add('Foto', {}); await p.click('.title:text-is("Foto")'); await p.setInputFiles('#f-any', { name: 'foto.png', mimeType: 'image/png', buffer: await readFile('www/icons/maskable-512.png') }); await p.click('#atts .file-main'); await p.waitForSelector('#slides img'); await p.click('#close-viewer'); await p.click('#save');
 await p.waitForSelector('#list .clip'); await p.click('[aria-label="Completa: Foto"]'); assert.equal(await p.locator('.row').count(), nPin + 1); console.log('ok file');
+// ricorrente
+await p.click('#add'); await p.fill('#f-title', 'Annaffiare'); await p.selectOption('#f-repeat', 'x'); await p.fill('#f-rep-n', '2'); await p.selectOption('#f-rep-unit', '3'); await p.fill('#f-date', '2026-12-01'); await p.fill('#f-time', '09:00'); await p.locator('#f-repeat').scrollIntoViewIfNeeded(); await shot('ricorrente-scheda'); await p.click('#save');
+await p.waitForSelector('.late .row:has-text("Ogni 2 settimane")'); await p.click('[aria-label="Completa: Annaffiare"]'); await p.waitForSelector('#toast-text:text("Fatto. Prossima volta")'); assert.equal(await p.locator('.late .row:has-text("Annaffiare")').count(), 0); await shot('ricorrente-elenco');
+await p.click('.title:text-is("Annaffiare")'); const again = new Date(await p.inputValue('#f-date')); assert.equal((again - new Date('2026-12-01')) % (14 * 864e5), 0); assert.ok(again > Date.now()); assert.equal(await p.inputValue('#f-repeat'), 'x'); assert.equal(await p.locator('#steps .done').count(), 1); await p.click('#cancel');
+await tab('calendario'); await p.click('[aria-label="Mese successivo"]'); assert.ok(await p.locator('.dots .again').count() >= 1); await p.click('.cal-day:has(.again) >> nth=0'); await p.waitForSelector('.cal-list:has-text("Si ripete: Annaffiare (09:00)")'); await shot('ricorrente-calendario');
+await tab('todo'); await p.click('.title:text-is("Annaffiare")'); await p.click('#delete'); console.log('ok ricorrente');
+// rubrica e persona della relazione
+await tab('dossier'); await p.click('#a-people'); await p.waitForSelector('#no-people'); await p.click('#add'); await p.click('#person-form [type=submit]'); assert.ok(await p.isVisible('#person-error'));
+await p.fill('#p-name', 'Anna Bianchi'); await p.fill('#p-phones', '079 123 45 67'); await p.click('#person-form [type=submit]'); await p.waitForSelector('#people-list .title:text-is("Anna Bianchi")');
+const vcf = 'BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Bianchi;Anna;;;\r\nTEL;CELL:+41791234567\r\nEMAIL;HOME:anna@example.com\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nFN:Niccol\u00f2 Verdi\r\nitem1.TEL;TYPE=CELL:091 000 00 00\r\nEND:VCARD\r\n';
+await p.setInputFiles('#f-vcf', { name: 'c.vcf', mimeType: 'text/vcard', buffer: Buffer.from(vcf) }); await p.waitForSelector('#pick-list li:nth-child(2)'); await shot('rubrica-scelta'); await p.click('#pick-save'); await p.waitForSelector('#toast-text:text("1 aggiunta, 1 completata in rubrica")'); await shot('rubrica');
+await p.click('#people-list .title:text-is("Anna Bianchi")'); assert.equal(await p.inputValue('#p-phones'), '079 123 45 67'); assert.equal(await p.inputValue('#p-emails'), 'anna@example.com'); assert.equal(await p.getAttribute('#p-links a', 'href'), 'tel:079%20123%2045%2067'); await shot('rubrica-persona');
+await p.click('#p-new-rel'); await p.waitForSelector('#people-list :text("Relazioni: Anna Bianchi")'); await p.click('#a-rel'); await p.waitForSelector('.open-folder:has-text("Con Anna Bianchi")');
+await p.click('.open-folder:has-text("Lavoro")'); assert.equal(await p.textContent('#d-person'), 'Persona: Nessuno'); await p.click('#d-person'); await p.fill('#who-find', 'nicco'); await shot('persona-scelta'); await p.click('#who-list .who:text-is("Niccolò Verdi")'); await p.waitForSelector('#d-person:text-is("Persona: Niccolò Verdi")'); await shot('relazione');
+await p.click('#d-back'); await p.click('#manage-folders'); await p.fill('#folder-name', 'Palestra'); await p.click('#folder-person'); await p.fill('#who-find', 'Carla'); await p.click('#who-list .who:has-text("Aggiungi")'); await p.waitForSelector('#folder-person:text-is("Carla")'); await p.click('#folder-form .primary'); await p.waitForSelector('[aria-label="Persona di Palestra: Carla"]'); await shot('relazioni-gestione');
+await p.click('[aria-label="Persona di Palestra: Carla"]'); await p.click('#who-list .who:text-is("Nessuno")'); await p.waitForSelector('[aria-label="Persona di Palestra: Nessuno"]'); await p.click('#close-folders');
+await p.click('#a-people'); await p.click('#people-list .title:text-is("Niccolò Verdi")'); await p.click('#p-delete'); await p.click('#p-delete'); await p.waitForSelector('#people-list .title:text-is("Niccolò Verdi")', { state: 'detached' }); await p.click('#a-rel'); assert.equal(await p.locator('.open-folder:has-text("Con Niccolò")').count(), 0);
+await tab('todo'); console.log('ok rubrica');
 // rotelle: gesto vero, tastiera, e niente scadenza se non si toccano
 await p.click('#add'); await p.fill('#f-title', 'Rotelle'); assert.equal(await p.inputValue('#f-date'), '');
 const box = await p.locator('#w-num').boundingBox(); await p.mouse.move(box.x + 20, box.y + 60); await p.mouse.wheel(0, 90);
@@ -170,11 +188,11 @@ await p.reload(); assert.equal(await p.evaluate(() => document.documentElement.d
 const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#export')]); const copy = await readFile(await dl.path());
 const titles = async () => { await tab('todo'); return (await p.locator('#list .title').allTextContents()).sort(); };
 const had = await titles(); const nImg = await count(); assert.ok(had.includes('Dal calendario') && nImg === 1);
-await p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('dafare'); r.onsuccess = () => { const S = ['todos', 'images', 'folders', 'files', 'blobs'], tx = r.result.transaction(S, 'readwrite'); for (const s of S) tx.objectStore(s).clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
+await p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('dafare'); r.onsuccess = () => { const S = ['todos', 'images', 'folders', 'files', 'blobs', 'people'], tx = r.result.transaction(S, 'readwrite'); for (const s of S) tx.objectStore(s).clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
 await p.reload(); await p.waitForSelector('.empty'); await tab('impostazioni');
 await p.setInputFiles('#f-import', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{}') }); await p.waitForSelector('#toast-text:text("non è una copia")');
 await p.setInputFiles('#f-import', { name: 'copia.json', mimeType: 'application/json', buffer: copy }); await p.waitForSelector('#toast-text:text("Ripresi")');
-assert.deepEqual(await titles(), had); assert.equal(await count(), 1); await tab('dossier'); await p.click('.open-folder:has-text("Senza dossier")'); assert.equal(await p.locator('.file').count(), 2); [, body] = await get('[aria-label="Scarica: Preventivo gomme.pdf"]'); assert.ok(body.equals(pdf)); await tab('todo'); await p.locator('.row .shot img[src]').first().waitFor(); console.log('ok impostazioni');
+assert.deepEqual(await titles(), had); assert.equal(await count(), 1); await tab('dossier'); await p.waitForSelector('.open-folder:has-text("Con Anna Bianchi")'); await p.click('.open-folder:has-text("Senza relazione")'); assert.equal(await p.locator('.file').count(), 2); [, body] = await get('[aria-label="Scarica: Preventivo gomme.pdf"]'); assert.ok(body.equals(pdf)); await tab('todo'); await p.locator('.row .shot img[src]').first().waitFor(); console.log('ok impostazioni');
 // condivisione verso la PWA installata
 await p.evaluate(() => { const f = document.createElement('form'); f.method = 'post'; f.enctype = 'multipart/form-data'; f.action = 'share'; for (const [k, v] of [['title', 'Email condivisa'], ['text', 'Testo\n\nhttps://link.fairemail.net/#5']]) { const i = document.createElement('input'); i.name = k; i.type = 'hidden'; i.value = v; f.append(i); } document.body.append(f); f.submit(); });
 await p.waitForSelector('.proposal .title:text-is("Email condivisa")'); await p.click('.choices .text'); console.log('ok condivisione');

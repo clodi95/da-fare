@@ -2,6 +2,7 @@
 // Formato 2: una riga con la lunghezza dell'indice, l'indice JSON, poi i contenuti uno dopo l'altro.
 // Così il file si scrive e si legge senza tenerlo tutto in memoria. Il formato 1 (app 1.6 e 1.7) era solo JSON.
 import { cleanName } from './files.js';
+import { clean } from './people.js';
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
 const num = (v) => (Number.isFinite(v) ? v : null);
 const FAIRMAIL = /^https:\/\/link\.fairemail\.net\/#\d+$/;
@@ -11,9 +12,9 @@ const MAGIC = 'da-fare 2 ';
 const BAD = 'Questo file non è una copia di Da fare.';
 
 // images: { id, full, thumb } e files: { ...dati, blob }, con i contenuti come Blob.
-export function pack(todos, folders, images, files, now = Date.now()) {
+export function pack(todos, folders, images, files, people = [], now = Date.now()) {
   const of = (b) => [b.size, b.type];
-  const index = new Blob([JSON.stringify({ app: 'da-fare', format: 2, exportedAt: now, todos, folders,
+  const index = new Blob([JSON.stringify({ app: 'da-fare', format: 2, exportedAt: now, todos, folders, people,
     images: images.map((i) => ({ id: i.id, full: of(i.full), thumb: of(i.thumb) })),
     files: files.map(({ blob, ...f }) => ({ ...f, content: of(blob) })) })]);
   return new Blob([`${MAGIC}${index.size}\n`, index, ...images.flatMap((i) => [i.full, i.thumb]), ...files.map((f) => f.blob)]);
@@ -56,8 +57,9 @@ export async function unpack(file) {
   const arr = (a) => (Array.isArray(a) ? a.filter((x) => x && typeof x === 'object' && str(x.id, 100)) : []);
   const images = arr(d.images).filter((i) => IMAGE.test(i.full.type) && IMAGE.test(i.thumb.type));
   const raw = arr(d.folders).filter((f) => str(f.name, 60)?.trim());
+  const people = arr(d.people).map((p) => ({ id: p.id, ...clean(p) })).filter((p) => p.name), peopleIds = new Set(people.map((p) => p.id));
   const tops = new Set(raw.filter((f) => !f.parent).map((f) => f.id));
-  const folders = raw.map((f) => ({ id: f.id, name: f.name.trim().slice(0, 60), parent: tops.has(f.parent) ? f.parent : null }));
+  const folders = raw.map((f) => ({ id: f.id, name: f.name.trim().slice(0, 60), parent: tops.has(f.parent) ? f.parent : null, person: peopleIds.has(f.person) ? f.person : null }));
   const imageIds = new Set(images.map((i) => i.id)), folderIds = new Set(folders.map((f) => f.id));
 
   const todos = arr(d.todos).filter((t) => str(t.title, 300)?.trim()).map((t) => ({
@@ -68,9 +70,11 @@ export async function unpack(file) {
     snooze: num(t.snooze), notified: num(t.notified),
     images: (Array.isArray(t.images) ? t.images : []).filter((i) => imageIds.has(i)),
     folder: folderIds.has(t.folder) ? t.folder : null,
-    steps: arr(t.steps).filter((s) => ['step', 'goal'].includes(s.kind) && str(s.text, 300)).map((s) => ({
+    steps: arr(t.steps).filter((s) => ['step', 'goal', 'done'].includes(s.kind) && str(s.text, 300)).map((s) => ({
       id: s.id, kind: s.kind, at: num(s.at) ?? Date.now(), text: str(s.text, 300), ...(s.kind === 'goal' && { from: str(s.from, 300) }), ...(s.kind === 'goal' && s.next === true && { next: true }),
     })),
+    ...(num(t.due) != null && Number.isInteger(t.repeat?.n) && t.repeat.n > 0 && t.repeat.n < 1000 && [2, 3, 4, 5].includes(t.repeat.unit)
+      && { repeat: { n: t.repeat.n, unit: t.repeat.unit, from: num(t.repeat.from) ?? t.due } }),
     ...(t.proposed === true && { proposed: true }),
     ...(t.mail && typeof t.mail === 'object' && { mail: {
       from: str(t.mail.from, 300), ...(str(t.mail.app, 100) && { app: str(t.mail.app, 100) }), text: str(t.mail.text, 4000) ?? '', link: FAIRMAIL.test(t.mail.link) ? t.mail.link : null,
@@ -80,5 +84,5 @@ export async function unpack(file) {
     id: f.id, name: cleanName(f.name), type: /^[\w.+-]+\/[\w.+-]+$/.test(f.type) ? f.type : 'application/octet-stream', size: f.blob.size,
     addedAt: num(f.addedAt) ?? Date.now(), todo: str(f.todo, 100), title: str(f.title, 300), folder: folderIds.has(f.folder) ? f.folder : null, blob: f.blob,
   }));
-  return { todos, folders, images, files };
+  return { todos, folders, images, files, people };
 }

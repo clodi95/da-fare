@@ -14,7 +14,7 @@ const browser = await chromium.launch({ executablePath: process.env.PW_EXE });
 const p = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'it-IT' });
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
 await p.addInitScript(() => {
-  const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['writeFile', 'appendFile', 'readdir', 'rmdir'], FileOpen: ['open'], Arrivals: ['state', 'configure', 'openAccess', 'openInfo', 'apps', 'list', 'remove', 'putBack'], Update: ['check', 'apply', 'ready'], Share: ['share'], SystemBars: ['setStyle'] };
+  const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['writeFile', 'appendFile', 'readdir', 'rmdir'], FileOpen: ['open'], Arrivals: ['state', 'configure', 'openAccess', 'openInfo', 'apps', 'list', 'remove', 'putBack'], Update: ['check', 'apply', 'ready'], Contacts: ['list'], Share: ['share'], SystemBars: ['setStyle'] };
   window.androidBridge = {}; window.shown = new Map(); window.pending = new Map(); window.calls = []; window.prefs = {}; window.cb = {}; window.perm = 'prompt'; window.noApp = false; window.arr = { granted: false, on: false, all: true, except: [], items: [] }; window.upd = { status: 'none', version: '1' };
   window.Capacitor = {
     PluginHeaders: Object.entries(P).map(([name, ms]) => ({ name, methods: [...ms.map((n) => ({ name: n, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }, { name: 'removeListener' }] })),
@@ -30,6 +30,7 @@ await p.addInitScript(() => {
         if (m === 'putBack') arr.items.push(...o.items);
         return {};
       }
+      if (pl === 'Contacts') { if (window.noContacts) throw Object.assign(new Error('x'), { code: 'DENIED' }); return { contacts: [{ name: 'Anna Bianchi', phones: ['+41 79 123 45 67'], emails: ['anna@example.com'] }, { name: 'Bruno', phones: ['091 1'], emails: [] }, { name: '', phones: ['000 11'], emails: [] }] }; }
       if (pl === 'Update') return m === 'check' ? upd : m === 'apply' ? { applied: upd.status === 'ready' } : {};
       if (m === 'keys') return { keys: Object.keys(prefs) };
       if (m === 'get') return { value: prefs[o.key] ?? null };
@@ -100,14 +101,14 @@ await p.click('#tabs [data-view=calendario]'); const tap = await p.evaluate(() =
 assert.deepEqual(await p.evaluate(() => calls.filter((c) => c.m === 'rmdir').map((c) => c.o.path)), ['aperti/vecchio']);
 const big = Buffer.from(Array.from({ length: 7e6 }, (_, i) => (i * 7) % 251));
 await p.click('.title:text-is("Altra")'); await p.setInputFiles('#f-any', { name: 'grande.pdf', mimeType: 'application/pdf', buffer: big }); await p.waitForSelector('#atts .file'); await p.click('#save');
-await p.click('#tabs [data-view=dossier]'); await p.click('.open-folder:has-text("Senza dossier")');
+await p.click('#tabs [data-view=dossier]'); await p.click('.open-folder:has-text("Senza relazione")');
 const from = await p.evaluate(() => calls.length); await p.click('.file-main'); await p.waitForFunction(() => calls.some((c) => c.m === 'open'));
 const parts = await p.evaluate((n) => calls.slice(n).filter((c) => /writeFile|appendFile/.test(c.m)).map((c) => c.o), from);
 assert.equal(parts.length, 3); assert.equal(new Set(parts.map((x) => x.path)).size, 1); assert.ok(Buffer.concat(parts.map((x) => Buffer.from(x.data, 'base64'))).equals(big));
 assert.deepEqual(await last('open'), { uri: 'file:///cache/' + parts[0].path, type: 'application/pdf' });
 const shares = () => p.evaluate(() => calls.filter((c) => c.m === 'share').length); const n0 = await shares();
 await p.evaluate(() => { noApp = true; }); await p.click('.file-main'); await p.waitForFunction((n) => calls.filter((c) => c.m === 'share').length > n, n0);
-await p.evaluate(() => cb.backButton({})); assert.equal(await p.textContent('#heading'), 'Dossier'); await p.evaluate(() => cb.backButton({})); assert.equal(await p.isVisible('#v-todo'), true);
+await p.evaluate(() => cb.backButton({})); assert.equal(await p.textContent('#heading'), 'Relazioni'); await p.evaluate(() => cb.backButton({})); assert.equal(await p.isVisible('#v-todo'), true);
 // notifiche delle altre app: permesso, elenco, un tocco, scheda, regole
 const shot = (n) => process.argv[2] && p.screenshot({ path: `${process.argv[2]}/${n}.png` });
 const called = (m) => p.waitForFunction((m) => calls.some((c) => c.m === m), m);
@@ -135,4 +136,14 @@ await called('ready'); const applied = () => p.evaluate(() => calls.filter((c) =
 await p.evaluate(() => cb.resume({})); await p.evaluate(() => { upd = { status: 'ready', version: '2.0' }; }); await p.click('#u-check'); await p.waitForSelector('#u-state:text("Aggiorno")'); assert.equal(await applied(), 1);
 await p.evaluate(() => { upd = { status: 'native', version: '3.0' }; }); await p.click('#u-check'); await p.waitForSelector('#u-state:text("nuovo APK")'); await p.locator('#updates').scrollIntoViewIfNeeded(); await shot('aggiornamenti');
 await p.click('#tabs [data-view=todo]'); await p.click('#add'); await p.evaluate(() => cb.pause({})); assert.equal(await applied(), 1); await p.click('#cancel'); await p.evaluate(() => cb.pause({})); assert.equal(await applied(), 2);
+// contatti del telefono
+await p.click('#tabs [data-view=dossier]'); await p.click('#a-people'); await p.evaluate(() => { noContacts = true; }); await p.click('#from-phone'); await p.waitForSelector('#toast-text:text("Senza permesso")');
+await p.evaluate(() => { noContacts = false; }); await p.click('#from-phone'); await p.waitForSelector('#pick-list li:nth-child(3)'); await p.click('#pick-list li:has-text("000 11") label'); assert.equal(await p.textContent('#pick-save'), 'Aggiungi 2'); await p.click('#pick-save');
+await p.waitForSelector('#toast-text:text("2 aggiunte in rubrica")'); assert.equal(await p.locator('#people-list li').count(), 2);
+await p.click('#from-phone'); await p.click('#pick-save'); await p.waitForSelector('#toast-text:text("1 aggiunta")'); assert.equal(await p.locator('#people-list li').count(), 3);
+// ricorrente: "Fatto" dalla notifica programma l'avviso della volta dopo
+await p.click('#tabs [data-view=todo]'); await p.click('#add'); await p.fill('#f-title', 'Pastiglia'); await p.selectOption('#f-repeat', '1-2'); await p.click('#save');
+const pill = async () => p.evaluate(() => [...pending.values()].find((n) => n.title === 'Pastiglia')); await p.waitForFunction(() => [...pending.values()].some((n) => n.title === 'Pastiglia'));
+const first = await pill(); await fire(first, 'done'); await p.waitForFunction((at) => [...pending.values()].some((n) => n.title === 'Pastiglia' && n.schedule.at !== at), first.schedule.at);
+const hours = (new Date((await pill()).schedule.at) - new Date(first.schedule.at)) / 36e5; assert.ok(hours >= 23 && hours <= 25); await p.waitForSelector('#toast-text:text("Fatto. Prossima volta")');
 assert.deepEqual(errs, []); console.log('ponte nativo ok'); await browser.close(); srv.close();

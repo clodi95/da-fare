@@ -1,5 +1,5 @@
 // Calendario del mese con i todo per giorno di scadenza.
-import { monthGrid, dayStart } from './model.js';
+import { monthGrid, dayStart, laterDues, fmtTime } from './model.js';
 
 let day = dayStart(Date.now()), month = day; // giorno scelto; un giorno qualunque del mese mostrato
 export const selectedDay = () => day;
@@ -19,6 +19,13 @@ export function renderCalendar(node, todos, { el, icon, row, refresh }) {
     if (t.due == null || t.proposed) continue;
     const k = dayStart(t.due);
     byDay.set(k, [...(byDay.get(k) ?? []), t]);
+  }
+  // I ricorrenti si vedono anche nelle volte successive.
+  const cells = monthGrid(new Date(month).getFullYear(), new Date(month).getMonth());
+  const later = new Map();
+  for (const t of todos) {
+    if (t.proposed) continue;
+    for (const d of laterDues(t, cells.at(-1) + 25 * 36e5)) if (d >= cells[0]) later.set(dayStart(d), [...(later.get(dayStart(d)) ?? []), { t, d }]);
   }
   const btn = (cls, label, act, focus) => {
     const b = el('button', cls);
@@ -44,10 +51,10 @@ export function renderCalendar(node, todos, { el, icon, row, refresh }) {
     h.setAttribute('aria-hidden', 'true');
     grid.append(h);
   }
-  for (const d of monthGrid(m.getFullYear(), m.getMonth())) {
+  for (const d of cells) {
     const list = byDay.get(d) ?? [], open = list.filter((t) => !t.done);
     const date = new Date(d);
-    const label = `${date.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })}${d === today ? ', oggi' : ''}${open.length ? `, ${open.length} da fare` : ''}`;
+    const label = `${date.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })}${d === today ? ', oggi' : ''}${open.length ? `, ${open.length} da fare` : ''}${later.has(d) ? `, ${later.get(d).length} ricorrenti` : ''}`;
     const b = btn('cal-day', label, () => { day = month = d; }, d);
     if (date.getMonth() !== m.getMonth()) b.classList.add('out');
     if (d === today) b.classList.add('today');
@@ -55,6 +62,7 @@ export function renderCalendar(node, todos, { el, icon, row, refresh }) {
     b.append(el('span', '', date.getDate()));
     const dots = el('span', 'dots');
     for (const t of open.slice(0, 3)) dots.append(el('i', t.due <= now ? 'late' : ''));
+    if (open.length < 3 && later.has(d)) dots.append(el('i', 'again'));
     if (!open.length && list.length) dots.append(el('i', 'was'));
     b.append(dots);
     grid.append(b);
@@ -68,7 +76,8 @@ export function renderCalendar(node, todos, { el, icon, row, refresh }) {
     const ul = el('ul');
     ul.append(...list.map(row));
     s.append(ul);
-  } else s.append(el('p', 'none', 'Nessuna scadenza in questo giorno.'));
+  } else if (!later.has(day)) s.append(el('p', 'none', 'Nessuna scadenza in questo giorno.'));
+  if (later.has(day)) s.append(el('p', 'none', `Si ripete: ${later.get(day).map(({ t, d }) => `${t.title} (${fmtTime(d)})`).join(', ')}.`));
   const undated = todos.filter((t) => t.due == null && !t.done && !t.proposed).length;
   if (undated) s.append(el('p', 'none', undated === 1 ? '1 todo non ha una scadenza e qui non compare.' : `${undated} todo non hanno una scadenza e qui non compaiono.`));
   node.replaceChildren(head, grid, s);

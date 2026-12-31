@@ -90,12 +90,13 @@ test('mese a settimane intere, da lunedì', () => {
 const json = (o) => new Blob([typeof o === 'string' ? o : JSON.stringify(o)]);
 test('copia dei dati: andata e ritorno, e file non fidati', async () => {
   const img = { id: 'i', full: new Blob(['grande'], { type: 'image/webp' }), thumb: new Blob(['p'], { type: 'image/webp' }) };
-  const t = T({ due: now, images: ['i'], folder: 's', steps: M.addStep(M.addStep([], 'step', 'a', null, now), 'goal', 'b', 'a', now, true) });
-  const fs = [{ id: 'f', name: 'Casa', parent: null }, { id: 's', name: 'Tetto', parent: 'f' }];
+  const t = T({ due: now, repeat: { n: 2, unit: 3, from: now }, images: ['i'], folder: 's', steps: M.addStep(M.addStep([], 'step', 'a', null, now), 'goal', 'b', 'a', now, true) });
+  const who = { id: 'w', name: 'Anna', phones: ['079 1'], emails: [], note: '' };
+  const fs = [{ id: 'f', name: 'Casa', parent: null, person: 'w' }, { id: 's', name: 'Tetto', parent: 'f', person: null }];
   const meta = { id: 'x', name: 'Città.pdf', type: 'application/pdf', size: 5, addedAt: now, todo: t.id, title: 'a', folder: 's' };
-  const copy = pack([t], fs, [img], [{ ...meta, blob: new Blob([new Uint8Array([0, 255, 10, 13, 128])], { type: 'application/pdf' }) }]);
+  const copy = pack([t], fs, [img], [{ ...meta, blob: new Blob([new Uint8Array([0, 255, 10, 13, 128])], { type: 'application/pdf' }) }], [who]);
   const back = await unpack(copy);
-  assert.deepEqual([back.todos, back.folders], [[t], fs]);
+  assert.deepEqual([back.todos, back.folders, back.people], [[t], fs, [who]]);
   assert.equal(await back.images[0].full.text(), 'grande');
   const { blob, ...m } = back.files[0];
   assert.deepEqual(m, meta);
@@ -140,4 +141,32 @@ test('notifiche: titolo e regole', () => {
   assert.ok(N.matches({ pkg: 'p', words: 'altro, banca' }, a));
   assert.ok(!N.matches({ pkg: 'q', words: 'banca' }, a));
   assert.ok(!N.matches({ pkg: null, words: ' , ' }, a));
+});
+
+test('ricorrenti', () => {
+  const at = (s) => new Date(s).getTime();
+  const t = (due, n, unit) => T({ due: at(due), repeat: { n, unit, from: at(due) } });
+  const next = (x, now) => new Date(M.nextDue(x, at(now))).toString();
+  assert.equal(next(t('2027-01-31T09:00', 1, 4), '2027-01-31T10:00'), new Date('2027-02-28T09:00').toString());
+  const feb = { ...t('2027-01-31T09:00', 1, 4), due: at('2027-02-28T09:00') };
+  assert.equal(next(feb, '2027-02-28T10:00'), new Date('2027-03-31T09:00').toString());
+  assert.equal(next(t('2027-03-27T09:00', 1, 2), '2027-03-27T10:00'), new Date('2027-03-28T09:00').toString()); // ora legale
+  assert.equal(next(t('2027-01-05T09:00', 1, 3), '2027-01-01T09:00'), new Date('2027-01-12T09:00').toString()); // fatto in anticipo
+  assert.equal(next(t('2027-01-01T09:00', 2, 3), '2027-02-20T09:00'), new Date('2027-02-26T09:00').toString()); // in ritardo
+  const d = M.applyAction({ ...t('2027-01-01T09:00', 1, 2), snooze: 5, steps: [] }, 'done', at('2027-01-01T12:00'));
+  assert.deepEqual([d.done, d.snooze, d.due, d.steps.length], [false, null, at('2027-01-02T09:00'), 1]);
+  assert.equal(M.lastStep(d), null);
+  assert.deepEqual([M.fmtRepeat({ n: 1, unit: 3 }), M.fmtRepeat({ n: 3, unit: 4 })], ['Ogni settimana', 'Ogni 3 mesi']);
+  assert.equal(M.laterDues(t('2027-01-01T09:00', 1, 2), at('2027-01-10T00:00')).length, 8);
+});
+import * as P from '../src/people.js';
+test('rubrica: unione e vCard', () => {
+  const anna = { id: '1', name: 'Anna Bianchi', phones: ['079 123 45 67'], emails: [], note: 'x' };
+  assert.deepEqual(P.merge([anna], [{ name: 'Anna Bianchi', phones: ['+41791234567'] }]), []);
+  assert.deepEqual(P.merge([anna], [{ name: 'Anna B', phones: ['+41791234567', '091 1'], emails: ['A@b.ch'] }])[0], { ...anna, phones: ['079 123 45 67', '091 1'], emails: ['A@b.ch'] });
+  assert.notEqual(P.merge([anna], [{ name: 'Carlo Bianco', phones: ['079 123 45 67'] }])[0].id, '1'); // numero di famiglia
+  assert.equal(P.merge([], [{ name: 'Marco', phones: ['1'] }, { name: 'Marco', phones: ['2'] }]).length, 2);
+  const [a, b, c] = P.parseVcards('BEGIN:VCARD\nVERSION:2.1\nFN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Nic=C3=\n=B2 Rossi\nTEL;CELL:1\nEND:VCARD\nBEGIN:VCARD\nVERSION:4.0\nN:Verdi\\, jr;Ugo;;;\nTEL;VALUE=uri:tel:+41 1\nEMAIL:u@x.\n ch\nPHOTO:data:xx\nEND:VCARD\nBEGIN:VCARD\nORG:Ditta;Uff\nTEL:3\nEND:VCARD');
+  assert.deepEqual([a.name, b.name, b.phones, b.emails, c.name], ['Nicò Rossi', 'Ugo Verdi, jr', ['+41 1'], ['u@x.ch'], 'Ditta']);
+  assert.equal(P.find([anna], 'BIAN').length + P.find([anna], '1234').length, 2);
 });

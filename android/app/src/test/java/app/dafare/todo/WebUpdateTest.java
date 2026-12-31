@@ -117,7 +117,7 @@ public class WebUpdateTest {
     public void pacchettoVero() throws Exception {
         File pages = new File("../../pages/app");
         Assume.assumeTrue(new File(pages, "update.json").exists());
-        WebUpdate u = new WebUpdate(app, WebUpdate.KEY, 1, 1000);
+        WebUpdate u = new WebUpdate(app, WebUpdate.KEY, 1, 10);
         assertEquals("ready", u.check((n) -> new FileInputStream(new File(pages, n))).status);
         assertTrue(new File(u.choose(), "app.js").length() > 10_000);
     }

@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FileOpenPlugin.class);
         registerPlugin(ArrivalsPlugin.class);
         registerPlugin(UpdatePlugin.class);
+        registerPlugin(ContactsPlugin.class);
         try {
             UpdatePlugin.updates = WebUpdate.of(getApplicationContext());
             File web = UpdatePlugin.updates.choose();

@@ -7,6 +7,7 @@ import * as native from './notify-native.js';
 import * as img from './images.js';
 import { renderCalendar, selectedDay, goToday } from './calendar.js';
 import * as A from './files.js';
+import * as P from './people.js';
 import * as B from './backup.js';
 import * as F from './folders.js';
 import { wheel } from './wheel.js';
@@ -17,6 +18,7 @@ const isNative = Capacitor.isNativePlatform();
 const $ = (id) => document.getElementById(id);
 let folders = [], filter = null; // filter: id del dossier mostrato, null = tutti
 let arrivals = [], reading = null; // notifiche delle altre app, e stato della lettura (solo Android)
+let people = [], area = 'rel'; // rubrica; nella sezione Relazioni si mostra 'rel' o 'people'
 let files = []; // dati degli allegati; il contenuto si legge con db.blob
 let todos = [], editing = null, reg = null, showDone = false;
 
@@ -96,7 +98,7 @@ async function takeInbox() {
   }
 }
 async function load() {
-  [todos, folders, files] = await Promise.all([db.all(), db.folders(), db.files()]);
+  [todos, folders, files, people] = await Promise.all([db.all(), db.folders(), db.files(), db.people()]);
   files = files.filter((f) => !f.gone);
   if (filter && !folders.some((f) => f.id === filter)) filter = null;
   if (inside && inside !== F.NONE && !folders.some((f) => f.id === inside)) inside = null;
@@ -191,6 +193,11 @@ function row(t) {
     meta.append(el('b', '', M.fmtDue(t.due, now)), ` · ${M.fmtDistance(t.due, now)}`);
     main.append(meta);
   }
+  if (t.repeat && !t.done) {
+    const c = el('span', 'due clip'), last = t.steps?.findLast((s) => s.kind === 'done');
+    c.append(icon('repeat'), M.fmtRepeat(t.repeat) + (last ? ` · fatto ${M.fmtDue(last.at)}` : ''));
+    main.append(c);
+  }
   if (t.snooze > Date.now()) main.append(el('span', 'due', `Rimandato alle ${M.fmtTime(t.snooze)}`));
   if (sourceOf(t.mail) && !t.done) main.append(el('span', 'due', sourceOf(t.mail)));
   const nFiles = t.done ? 0 : filesOf(t).length;
@@ -225,12 +232,12 @@ function row(t) {
   return li;
 }
 
-const VIEWS = { todo: 'Da fare', dossier: 'Dossier', calendario: 'Calendario', impostazioni: 'Impostazioni', arrivi: 'In arrivo' };
+const VIEWS = { todo: 'Da fare', dossier: 'Relazioni', calendario: 'Calendario', impostazioni: 'Impostazioni', arrivi: 'In arrivo' };
 let view = 'todo';
 let inside = null, part = 'todo'; // sezione Dossier: il dossier aperto e la parte mostrata, 'todo' o 'file'
 const shownFolder = () => (view === 'todo' ? filter : view === 'dossier' && inside !== F.NONE ? inside : null);
 function setView(v) {
-  if (v === 'dossier') inside = null;
+  if (v === 'dossier') { inside = null; area = 'rel'; }
   if (v === 'dossier' && v === view) render();
   if (v === view) { scrollTo({ top: 0, behavior: 'smooth' }); return; }
   if (v === 'calendario') goToday();
@@ -247,7 +254,7 @@ function render() {
   }
   $('heading').textContent = VIEWS[view];
   $('subtitle').hidden = view !== 'todo';
-  $('add').hidden = view === 'impostazioni' || view === 'arrivi' || (view === 'dossier' && (!inside || inside === F.NONE || part === 'file'));
+  $('add').hidden = view === 'impostazioni' || view === 'arrivi' || (view === 'dossier' && (area === 'people' ? false : !inside || inside === F.NONE || part === 'file'));
   $('list').replaceChildren();
   $('calendar').replaceChildren();
   $('a-list').replaceChildren();
@@ -261,15 +268,24 @@ function render() {
 /* ---------- sezione Dossier ---------- */
 function renderDossiers() {
   $('dossier-all').hidden = !!inside;
+  for (const a of ['rel', 'people']) {
+    $(`a-${a}`).setAttribute('aria-pressed', a === area);
+    $(`area-${a}`).hidden = a !== area;
+  }
+  $('people-list').replaceChildren();
   $('dossier-one').hidden = !inside;
   $('d-list').replaceChildren();
   if (inside) return renderDossier();
+  if (area === 'people') return renderPeople();
   const item = (f) => {
     const li = el('li', f.parent ? 'sub' : ''), b = el('button', 'open-folder');
     b.type = 'button';
     const open = f.id === F.NONE ? 0 : F.inFolder(todos, folders, f.id).filter((t) => !t.done && !t.proposed).length;
     const n = F.filesIn(files, todos, folders, f.id).length;
-    b.append(el('span', 'title', f.name), el('span', 'due', [open && `${open} da fare`, n && `${n} file`].filter(Boolean).join(' · ') || 'Niente da fare'));
+    const who = personOf(f);
+    b.append(el('span', 'title', f.name));
+    if (who) b.append(el('span', 'due', `Con ${who.name}`));
+    b.append(el('span', 'due', [open && `${open} da fare`, n && `${n} file`].filter(Boolean).join(' · ') || 'Niente da fare'));
     b.append(icon('right'));
     b.onclick = () => { inside = f.id; part = f.id === F.NONE ? 'file' : 'todo'; render(); scrollTo(0, 0); };
     li.append(b);
@@ -284,18 +300,22 @@ function renderDossiers() {
   // I file dei todo senza dossier non devono perdersi.
   if (F.filesIn(files, todos, folders, F.NONE).length) {
     const ul = el('ul');
-    ul.append(item({ id: F.NONE, name: 'Senza dossier' }));
+    ul.append(item({ id: F.NONE, name: 'Senza relazione' }));
     $('dossier-tree').append(ul);
   }
   $('no-dossier').hidden = folders.length > 0;
-  $('manage-folders').textContent = folders.length ? 'Crea o modifica dossier' : 'Crea dossier';
+  $('manage-folders').textContent = folders.length ? 'Crea o modifica relazioni' : 'Crea relazione';
 }
 $('manage-folders').onclick = () => openFolders();
 
 function renderDossier() {
   const list = F.filesIn(files, todos, folders, inside), none = inside === F.NONE;
-  $('heading').textContent = none ? 'Senza dossier' : F.pathOf(folders, inside);
+  $('heading').textContent = none ? 'Senza relazione' : F.pathOf(folders, inside);
   $('d-parts').hidden = none;
+  const who = none ? null : personOf(folders.find((f) => f.id === inside));
+  $('d-person').hidden = none;
+  $('d-person').textContent = who ? `Persona: ${who.name}` : 'Persona: Nessuno';
+  $('d-person').onclick = () => (who ? openPerson(who) : assign(folders.find((f) => f.id === inside)));
   const open = none ? 0 : F.inFolder(todos, folders, inside).filter((t) => !t.done && !t.proposed).length;
   $('p-todo').textContent = open ? `Todo (${open})` : 'Todo';
   $('p-file').textContent = list.length ? `File (${list.length})` : 'File';
@@ -307,12 +327,187 @@ function renderDossier() {
     $('d-list').append(ul);
   } else {
     const e = el('div', 'empty');
-    e.append(el('p', 'big', 'Ancora nessun file.'), el('p', '', 'Apri un todo di questo dossier e tocca Aggiungi file. I file restano qui anche quando il todo è concluso o eliminato.'));
+    e.append(el('p', 'big', 'Ancora nessun file.'), el('p', '', 'Apri un todo di questa relazione e tocca Aggiungi file. I file restano qui anche quando il todo è concluso o eliminato.'));
     $('d-list').append(e);
   }
 }
 for (const p of ['todo', 'file']) $(`p-${p}`).onclick = () => { part = p; render(); };
 $('d-back').onclick = () => { inside = null; render(); scrollTo(0, 0); };
+
+/* ---------- rubrica ---------- */
+const personOf = (f) => people.find((p) => p.id === f?.person) ?? null;
+for (const a of ['rel', 'people']) $(`a-${a}`).onclick = () => { area = a; render(); };
+const person = $('person'), who = $('who'), pick = $('pick');
+let card = null; // persona aperta, null = nuova
+function renderPeople() {
+  const found = P.find(people, $('find-person').value).sort(P.byName);
+  $('find-field').hidden = people.length < 6;
+  $('no-people').hidden = people.length > 0;
+  $('find-none').hidden = !people.length || found.length > 0;
+  $('people-list').replaceChildren(...found.map((p) => {
+    const li = el('li'), b = el('button', 'open-folder'), rel = folders.filter((f) => f.person === p.id);
+    b.type = 'button';
+    b.append(el('span', 'title', p.name));
+    const info = p.phones[0] ?? p.emails[0];
+    if (info) b.append(el('span', 'due', info));
+    if (rel.length) b.append(el('span', 'due', `Relazioni: ${rel.map((f) => F.pathOf(folders, f.id)).join(', ')}`));
+    b.append(icon('right'));
+    b.onclick = () => openPerson(p);
+    li.append(b);
+    return li;
+  }));
+}
+$('find-person').oninput = () => renderPeople();
+const personError = (text) => { $('person-error').textContent = text; $('person-error').hidden = !text; };
+const linesOf = (id) => $(id).value.split(/[\n,;]/);
+function openPerson(p = null) {
+  card = p;
+  $('person-title').textContent = p ? 'Modifica persona' : 'Nuova persona';
+  $('p-name').value = p?.name ?? '';
+  $('p-phones').value = p?.phones.join('\n') ?? '';
+  $('p-emails').value = p?.emails.join('\n') ?? '';
+  $('p-note').value = p?.note ?? '';
+  personError('');
+  const link = (scheme, label) => (v) => { const a = el('a', 'chip', `${label} ${v}`); a.href = `${scheme}:${encodeURIComponent(v).replace(/%2B/g, '+').replace(/%40/g, '@')}`; return a; };
+  $('p-links').replaceChildren(...(p?.phones ?? []).map(link('tel', 'Chiama')), ...(p?.emails ?? []).map(link('mailto', 'Scrivi a')));
+  $('p-relations').hidden = !p;
+  $('p-rel-list').replaceChildren(...folders.filter((f) => p && f.person === p.id).map((f) => {
+    const b = el('button', 'chip', F.pathOf(folders, f.id));
+    b.type = 'button';
+    b.onclick = () => { person.close(); view = 'dossier'; area = 'rel'; inside = f.id; part = 'todo'; render(); scrollTo(0, 0); };
+    return b;
+  }));
+  $('p-delete').hidden = !p;
+  $('p-delete').textContent = 'Elimina';
+  $('p-delete').classList.remove('sure');
+  person.showModal();
+  if (p) $('person-title').focus(); else $('p-name').focus();
+}
+const putPeople = async (list) => {
+  await db.putPeople(list);
+  people = [...people.filter((p) => !list.some((n) => n.id === p.id)), ...list];
+};
+$('person-form').onsubmit = (e) => {
+  e.preventDefault();
+  const c = P.clean({ name: $('p-name').value, phones: linesOf('p-phones'), emails: linesOf('p-emails'), note: $('p-note').value });
+  if (!c.name) { personError('Scrivi il nome.'); return $('p-name').focus(); }
+  const p = { id: card?.id ?? crypto.randomUUID(), ...c };
+  serial(async () => { await putPeople([p]); person.close(); render(); });
+};
+$('p-cancel').onclick = () => person.close();
+$('p-new-rel').onclick = () => {
+  const p = card, name = p.name.slice(0, 60);
+  if (F.same(folders, name, null)) return personError(`Esiste già la relazione "${name}".`);
+  person.close();
+  saveFolder({ id: crypto.randomUUID(), name, parent: null, person: p.id });
+  toast(`Creata la relazione "${name}"`);
+};
+$('p-delete').onclick = () => {
+  const b = $('p-delete');
+  if (!b.classList.contains('sure')) {
+    b.classList.add('sure');
+    b.textContent = 'Elimina davvero';
+    return personError('Le sue relazioni restano, associate a "Nessuno".');
+  }
+  const { id } = card;
+  serial(async () => { await db.delPerson(id); await load(); person.close(); render(); });
+};
+
+// Scelta di una persona, con ricerca. chosen riceve la persona o null ("Nessuno").
+let chosen = null;
+function choosePerson(current, then) {
+  chosen = then;
+  $('who-find').value = '';
+  renderWho(current);
+  $('who-find').oninput = () => renderWho(current);
+  who.showModal();
+  $('who-title').focus();
+}
+function renderWho(current) {
+  const text = $('who-find').value.trim();
+  const item = (label, p, on) => {
+    const li = el('li'), b = el('button', 'who', label);
+    b.type = 'button';
+    if (on) b.setAttribute('aria-current', 'true');
+    b.onclick = async () => { const f = chosen; who.close(); f(typeof p === 'function' ? await p() : p); };
+    li.append(b);
+    return li;
+  };
+  const fresh_ = async () => { const p = { id: crypto.randomUUID(), ...P.clean({ name: text }) }; await serial(() => putPeople([p])); return p; };
+  $('who-list').replaceChildren(...(text ? [] : [item('Nessuno', null, !current)]),
+    ...P.find(people, text).sort(P.byName).map((p) => item(p.name, p, p.id === current)),
+    ...(text && !people.some((p) => P.plain(p.name) === P.plain(text)) ? [item(`Aggiungi "${text}" alla rubrica`, fresh_)] : []));
+}
+$('close-who').onclick = () => who.close();
+who.querySelector('form').onsubmit = (e) => e.preventDefault();
+const assign = (f) => choosePerson(f.person, (p) => saveFolder({ ...folders.find((x) => x.id === f.id), person: p?.id ?? null }));
+
+// Contatti del telefono: tutti dall'app Android, scelti uno a uno da Chrome, o da un file .vcf ovunque.
+const Contacts = registerPlugin('Contacts');
+const hasPicker = !isNative && 'contacts' in navigator && 'ContactsManager' in window;
+const hasContacts = isNative && Capacitor.isPluginAvailable('Contacts');
+$('from-phone').hidden = !hasPicker && !hasContacts;
+$('vcf-help').hidden = hasPicker || hasContacts;
+if (isNative && !hasContacts) $('vcf-help').textContent += ' Oppure installa l’APK 1.10, che li legge direttamente.';
+$('from-phone').onclick = async () => {
+  leaving();
+  try {
+    if (hasPicker) {
+      const list = await navigator.contacts.select(['name', 'tel', 'email'], { multiple: true });
+      if (list.length) importPeople(list.map((c) => ({ name: c.name?.[0], phones: c.tel, emails: c.email })));
+    } else openPick((await Contacts.list()).contacts);
+  } catch (e) {
+    console.warn(e);
+    toast(e?.code === 'DENIED' ? 'Senza permesso non posso leggere i contatti. Puoi darlo nelle impostazioni del telefono.' : 'Non riesco a leggere i contatti.');
+  }
+};
+$('from-file').onclick = () => { leaving(); $('f-vcf').click(); };
+$('f-vcf').onchange = async () => {
+  const file = $('f-vcf').files[0];
+  if (!file) return;
+  const list = P.parseVcards(await file.text());
+  $('f-vcf').value = '';
+  if (list.length) openPick(list); else toast('In questo file non ci sono contatti.');
+};
+let offered = [];
+function openPick(list) {
+  offered = list.map((c) => ({ ...P.clean(c), on: true })).map((c) => ({ ...c, name: c.name || c.phones[0] || c.emails[0] || '' })).filter((c) => c.name).sort(P.byName);
+  if (!offered.length) return toast('Non ci sono contatti da aggiungere.');
+  $('pick-find').value = '';
+  renderPick();
+  pick.showModal();
+  $('pick-title').focus();
+}
+function countPick() {
+  const n = offered.filter((c) => c.on).length;
+  $('pick-save').textContent = n ? `Aggiungi ${n}` : 'Aggiungi';
+  $('pick-save').disabled = !n;
+}
+function renderPick() {
+  $('pick-list').replaceChildren(...P.find(offered, $('pick-find').value).map((c) => {
+    const li = el('li'), l = el('label', 'switch'), i = el('input'), t = el('span', 'pick-text');
+    i.type = 'checkbox';
+    i.setAttribute('role', 'switch');
+    i.checked = c.on;
+    i.onchange = () => { c.on = i.checked; countPick(); };
+    t.append(el('span', '', c.name), el('span', 'due', c.phones[0] ?? c.emails[0] ?? ''));
+    l.append(t, i);
+    li.append(l);
+    return li;
+  }));
+  countPick();
+}
+$('pick-find').oninput = renderPick;
+for (const [id, on] of [['pick-all', true], ['pick-none', false]]) $(id).onclick = () => { for (const c of P.find(offered, $('pick-find').value)) c.on = on; renderPick(); };
+$('pick-form').onsubmit = (e) => { e.preventDefault(); if (document.activeElement === $('pick-find')) return $('pick-find').blur(); pick.close(); importPeople(offered.filter((c) => c.on)); };
+$('close-pick').onclick = () => pick.close();
+const importPeople = (list) => serial(async () => {
+  const changed = P.merge(people, list), added = changed.filter((c) => !people.some((p) => p.id === c.id)).length, done = changed.length - added;
+  await putPeople(changed);
+  render();
+  toast(!changed.length ? 'La rubrica era già completa' : [added && `${added} ${added === 1 ? 'aggiunta' : 'aggiunte'}`, done && `${done} ${done === 1 ? 'completata' : 'completate'}`].filter(Boolean).join(', ') + ' in rubrica');
+});
+for (const d of [person, who, pick]) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
 
 /* ---------- file ---------- */
 function fileMain(f, meta) {
@@ -493,7 +688,7 @@ function renderRules() {
   $('rule-list').replaceChildren(...N.loadRules().map((r) => {
     const li = el('li', 'file'), text = el('div', 'rule');
     const place = F.pathOf(folders, r.folder);
-    text.append(el('b', '', r.pkg ? r.app : 'Qualunque app'), el('span', 'due', N.ruleText(r)), el('span', 'due', place ? `Todo in ${place}` : 'Todo senza dossier'));
+    text.append(el('b', '', r.pkg ? r.app : 'Qualunque app'), el('span', 'due', N.ruleText(r)), el('span', 'due', place ? `Todo in ${place}` : 'Todo senza relazione'));
     li.append(text, iconButton('trash', `Elimina la regola: ${r.pkg ? r.app : 'Qualunque app'}, ${N.ruleText(r)}`, () => {
       N.saveRules(N.loadRules().filter((x) => x.id !== r.id));
       renderRules();
@@ -504,7 +699,7 @@ function renderRules() {
 $('r-rules').onclick = () => serial(async () => {
   await loadApps();
   $('rule-app').replaceChildren(new Option('Qualunque app', ''), ...phoneApps.map((a) => new Option(a.name, a.pkg)));
-  options($('rule-folder'), 'Nessuno', F.tree(folders), (f) => F.pathOf(folders, f.id), null);
+  options($('rule-folder'), 'Nessuna', F.tree(folders), (f) => F.pathOf(folders, f.id), null);
   $('rule-words').value = '';
   $('rule-error').hidden = true;
   renderRules();
@@ -595,7 +790,7 @@ $('export').onclick = () => serial(async () => {
   leaving();
   const metas = (await db.files()).filter((f) => !f.gone);
   const contents = (await Promise.all(metas.map(async (f) => ({ ...f, blob: await db.blob(f.id) })))).filter((f) => f.blob);
-  const data = B.pack(await db.all(), await db.folders(), await db.images(), contents);
+  const data = B.pack(await db.all(), await db.folders(), await db.images(), contents, await db.people());
   const name = `da-fare-${M.toDateInput(Date.now())}.dafare`;
   if (isNative) return A.share(data, name, 'Salva la copia');
   A.download(data, name);
@@ -608,7 +803,7 @@ $('f-import').onchange = async () => {
   let d;
   try { d = await B.unpack(file); } catch (e) { $('f-import').value = ''; return toast(e.message); }
   serial(async () => {
-    await db.restore(d.todos, d.folders, d.images, d.files);
+    await db.restore(d.todos, d.folders, d.images, d.files, d.people);
     $('f-import').value = ''; // solo ora: i contenuti si leggono dal file scelto
     await load();
     render();
@@ -681,7 +876,7 @@ function renderFilter() {
   const tree = F.tree(folders), subs = top ? tree.filter((f) => f.parent === top) : [];
   fill($('dossiers'), folders.length
     ? [chip('Tutti', null, !filter), ...tree.filter((f) => !f.parent).map((f) => chip(f.name, f.id, f.id === top))] : []);
-  fill($('subs'), subs.length ? [chip('Tutto il dossier', top, filter === top), ...subs.map((f) => chip(f.name, f.id, f.id === filter))] : []);
+  fill($('subs'), subs.length ? [chip('Tutta la relazione', top, filter === top), ...subs.map((f) => chip(f.name, f.id, f.id === filter))] : []);
 }
 // Conserva lo scorrimento laterale quando l'elenco si ridisegna.
 function fill(node, children) {
@@ -697,12 +892,14 @@ async function renderNotice() {
 }
 
 const byId = (id) => todos.find((t) => t.id === id);
+const doneText = (t) => (t.done ? 'Completato' : `Fatto. Prossima volta: ${M.fmtDue(t.due)}`);
 function toggleDone(id) {
   const t = byId(id);
   if (!t) return;
   if (t.done) return save({ ...t, done: false, doneAt: null });
-  save(M.applyAction(t, 'done'));
-  toast('Completato', () => save(t));
+  const next = M.applyAction(t, 'done');
+  save(next);
+  toast(doneText(next), () => save(t));
 }
 async function togglePin(id) {
   const t = byId(id);
@@ -749,6 +946,7 @@ function openSheet(t = null) {
   $('f-pin').checked = t?.pinned ?? false;
   $('delete').hidden = !t;
   setDue(t?.due ?? null);
+  setRepeat(t?.repeat ?? null);
   renderFolderSelect(t ? t.folder : shownFolder());
   steps = [...(t?.steps ?? [])];
   $('path').hidden = !t || !!t.proposed;
@@ -779,7 +977,7 @@ function renderSteps() {
   $('steps').replaceChildren(start, ...steps.map((s) => {
     const li = el('li', s.kind);
     const body = el('div');
-    body.append(el('b', '', s.next ? 'Nuovo obiettivo' : s.kind === 'goal' ? 'Scopo cambiato' : 'Tappa raggiunta'), el('span', '', s.text));
+    body.append(el('b', '', s.next ? 'Nuovo obiettivo' : s.kind === 'done' ? 'Completato' : s.kind === 'goal' ? 'Scopo cambiato' : 'Tappa raggiunta'), el('span', '', s.text));
     if (s.from && !s.next) body.append(el('span', 'was', `Prima: ${s.from}`));
     body.append(el('time', '', M.fmtDue(s.at)));
     const x = el('button', 'drop');
@@ -881,7 +1079,7 @@ function renderAtts() {
     return li;
   }));
   const gone = editing && filesOf(editing).some((f) => !atts.some((x) => x.id === f.id));
-  const where = $('f-folder').value ? 'nella sezione File del dossier' : 'nella sezione Dossier, alla voce "Senza dossier",';
+  const where = $('f-folder').value ? 'nella sezione File della relazione' : 'in Relazioni, alla voce "Senza relazione",';
   $('att-note').hidden = !atts.length && !gone;
   $('att-note').textContent = gone ? `Il file tolto resta ${where}. Da lì puoi eliminarlo.`
     : `I file restano ${where} anche quando il todo è concluso o eliminato.`;
@@ -923,9 +1121,13 @@ function options(select, first, list, label, value) {
   select.value = list.some((f) => f.id === value) ? value : '';
 }
 const renderFolderSelect = (value) =>
-  options($('f-folder'), 'Nessuno', F.tree(folders), (f) => F.pathOf(folders, f.id), value);
+  options($('f-folder'), 'Nessuna', F.tree(folders), (f) => F.pathOf(folders, f.id), value);
 
+let newPerson = null;
+const setNewPerson = (p) => { newPerson = p; $('folder-person').textContent = p?.name ?? 'Nessuno'; };
+$('folder-person').onclick = () => choosePerson(newPerson?.id, setNewPerson);
 function openFolders() {
+  setNewPerson(null);
   $('folder-name').value = '';
   folderError('');
   const cur = folders.find((f) => f.id === (sheet.open ? $('f-folder').value : shownFolder()));
@@ -938,14 +1140,14 @@ function folderError(text) {
   $('folder-error').hidden = !text;
 }
 function renderFolders(parent = $('folder-parent').value) {
-  options($('folder-parent'), 'Nessuno, è un dossier principale', F.tree(folders).filter((f) => !f.parent), (f) => f.name, parent);
+  options($('folder-parent'), 'Nessuna, è una relazione principale', F.tree(folders).filter((f) => !f.parent), (f) => f.name, parent);
   $('folder-list').replaceChildren(...F.tree(folders).map((f) => {
     const li = el('li', f.parent ? 'sub' : '');
     const name = el('input');
     name.type = 'text';
     name.maxLength = 60;
     name.value = f.name;
-    name.setAttribute('aria-label', `Nome del ${f.parent ? 'subdossier' : 'dossier'} ${f.name}`);
+    name.setAttribute('aria-label', `Nome della ${f.parent ? 'sottorelazione' : 'relazione'} ${f.name}`);
     name.onkeydown = (e) => { if (e.key === 'Enter') name.blur(); };
     name.onchange = () => {
       const v = name.value.trim();
@@ -964,13 +1166,17 @@ function renderFolders(parent = $('folder-parent').value) {
         del.classList.add('sure');
         del.textContent = 'Elimina davvero';
         del.removeAttribute('aria-label');
-        return folderError(`Eliminando "${f.name}"${f.parent ? '' : ' e i suoi subdossier'} todo e file restano, ${f.parent ? 'nel dossier principale' : 'senza dossier'}.`);
+        return folderError(`Eliminando "${f.name}"${f.parent ? '' : ' e le sue sottorelazioni'} todo e file restano, ${f.parent ? 'nella relazione principale' : 'senza relazione'}.`);
       }
       folderError('');
       const ids = F.family(folders, f.id);
       serial(async () => { await db.delFolders(ids, f.parent); await load(); foldersChanged(); });
     };
-    li.append(name, del);
+    const whoB = el('button', 'text who-of', personOf(f)?.name ?? 'Nessuno');
+    whoB.type = 'button';
+    whoB.setAttribute('aria-label', `Persona di ${f.name}: ${personOf(f)?.name ?? 'Nessuno'}`);
+    whoB.onclick = () => assign(f);
+    li.append(name, del, whoB);
     return li;
   }));
 }
@@ -995,7 +1201,8 @@ $('folder-form').onsubmit = async (e) => {
   if (F.same(folders, name, parent)) return folderError(`Esiste già "${name}".`);
   folderError('');
   $('folder-name').value = '';
-  const f = { id: crypto.randomUUID(), name, parent };
+  const f = { id: crypto.randomUUID(), name, parent, person: newPerson?.id ?? null };
+  setNewPerson(null);
   await saveFolder(f, f.id);
   if (sheet.open) dossierDialog.close(); // creato dal todo: è già scelto, si torna lì
 };
@@ -1061,8 +1268,30 @@ function dueHint() {
     : `Avviso ${M.fmtDue(due)}, solo se l’app è aperta. Con l’app Android arriva sempre.`;
 }
 $('f-date').oninput = $('f-time').oninput = () => { resetWheels(); dueHint(); };
-$('clear-due').onclick = () => setDue(null);
+$('clear-due').onclick = () => { setDue(null); setRepeat(null); };
+// Ripeti: le frequenze comuni, oppure "Ogni n unità".
+$('f-rep-unit').replaceChildren(...[2, 3, 4, 5].map((u) => new Option(M.UNITS[u][1], u)));
+function setRepeat(r) {
+  const key = r ? `1-${r.unit}` : '';
+  $('f-repeat').value = !r ? '' : r.n === 1 ? key : 'x';
+  $('f-rep-n').value = r?.n ?? 2;
+  $('f-rep-unit').value = r?.unit ?? 3;
+  $('rep-custom').hidden = $('f-repeat').value !== 'x';
+}
+function readRepeat() {
+  const v = $('f-repeat').value;
+  if (!v) return null;
+  const [n, unit] = v === 'x' ? [Math.min(999, Math.max(1, Math.round(+$('f-rep-n').value) || 1)), +$('f-rep-unit').value] : v.split('-').map(Number);
+  return { n, unit };
+}
+$('f-repeat').onchange = () => {
+  $('rep-custom').hidden = $('f-repeat').value !== 'x';
+  const r = readRepeat();
+  // Una ricorrenza parte da una data: se manca, propongo la prima volta.
+  if (r && readDue() == null) fillDue(M.dueIn(r.n, r.unit));
+};
 $('add').onclick = () => {
+  if (view === 'dossier' && area === 'people' && !inside) return openPerson();
   openSheet();
   if (view !== 'calendario') return;
   // Dal calendario la scadenza è il giorno scelto: alle 9, o alla prossima ora se le 9 sono passate.
@@ -1085,15 +1314,17 @@ $('form').onsubmit = async (e) => {
   busy = true;
   try {
     await adding;
-    const due = readDue(), pinned = $('f-pin').checked, folder = $('f-folder').value || null;
+    const rep = readRepeat(), due = readDue() ?? (rep ? M.dueIn(rep.n, rep.unit) : null), pinned = $('f-pin').checked, folder = $('f-folder').value || null;
     const extra = fresh.filter((i) => shots.includes(i.id)), images = [...shots];
     if (pinned || due > Date.now()) await ensurePermission();
     // Rileggo lo stato attuale: nel frattempo una notifica può averlo cambiato.
     const cur = editing && (byId(editing.id) ?? editing);
     const moved = cur && cur.due !== due;
+    const same = cur?.repeat && !moved && rep && rep.n === cur.repeat.n && rep.unit === cur.repeat.unit;
+    const repeat = same ? cur.repeat : rep && { ...rep, from: due };
     const t = cur
-      ? { ...(cur.proposed ? confirmed(cur) : cur), title, due, pinned, images, steps, folder, ...(moved && { snooze: null, notified: null }) }
-      : { ...M.newTodo({ title, due, pinned }), images, folder };
+      ? { ...(cur.proposed ? confirmed(cur) : cur), title, due, repeat, pinned, images, steps, folder, ...(moved && { snooze: null, notified: null }) }
+      : { ...M.newTodo({ title, due, pinned }), repeat, images, folder };
     const added = freshFiles.filter((n) => atts.some((f) => f.id === n.meta.id));
     const metas = [...added.map((n) => ({ ...left(n.meta, t), todo: t.id })),
       ...filesOf(t).filter((f) => !atts.some((x) => x.id === f.id)).map((f) => ({ ...left(f, t), todo: null }))];
@@ -1125,7 +1356,7 @@ const onAction = (id, action) => serial(async () => {
     todos = [...todos.filter((x) => x.id !== id), next];
     render();
     await native.sync(next, todos);
-    if (action === 'done') toast('Completato', () => save(t));
+    if (action === 'done') toast(doneText(next), () => save(t));
     if (action === 'snooze') toast('Te lo ricordo tra 10 minuti');
   } else {
     // Android toglie la notifica quando la tocchi: se è fissata va rimessa.
@@ -1137,6 +1368,8 @@ const onAction = (id, action) => serial(async () => {
   }
 });
 
+// Le finestre sono nella pagina nell'ordine in cui si sovrappongono.
+const topDialog = () => [...document.querySelectorAll('dialog[open]')].at(-1);
 async function start() {
   await db.cleanImages().catch(console.warn);
   await db.cleanFiles().catch(console.warn);
@@ -1152,16 +1385,16 @@ async function start() {
     await native.init(onAction);
     N.reader.addListener('change', () => serial(async () => { await takeArrivals(); render(); }));
     App.addListener('resume', () => { outside = false; reload(); checkUpdate(); });
-    App.addListener('pause', () => { if (!outside && !document.querySelector('dialog[open]')) applyUpdate().catch(console.warn); });
+    App.addListener('pause', () => { if (!outside && !topDialog()) applyUpdate().catch(console.warn); });
     App.addListener('backButton', () =>
-      (viewer.open ? viewer.close() : appsDialog.open ? appsDialog.close() : rulesDialog.open ? rulesDialog.close() : dossierDialog.open ? dossierDialog.close() : sheet.open ? sheet.close() : view === 'dossier' && inside ? $('d-back').click() : view !== 'todo' ? setView('todo') : App.minimizeApp()));
+      (topDialog() ? topDialog().close() : view === 'dossier' && inside ? $('d-back').click() : view !== 'todo' ? setView('todo') : App.minimizeApp()));
   } else {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', reload);
       // Nuova versione scaricata: la mostro subito, se non si sta scrivendo.
       if (navigator.serviceWorker.controller) {
-        navigator.serviceWorker.addEventListener('controllerchange', () => { if (!sheet.open && !dossierDialog.open) location.reload(); });
+        navigator.serviceWorker.addEventListener('controllerchange', () => { if (!topDialog()) location.reload(); });
       }
       await navigator.serviceWorker.register('sw.js');
       reg = await navigator.serviceWorker.ready;

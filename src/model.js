@@ -18,6 +18,12 @@ export const remId = (t) => t.nid * 2 + 1;
 export const remindAt = (t) => (t.done ? null : t.snooze ?? t.due);
 
 export function applyAction(t, action, now = Date.now()) {
+  if (action === 'done' && t.repeat && t.due != null) {
+    // Ricorrente: resta da fare, con la scadenza successiva. Il percorso ricorda le ultime 30 volte.
+    const done = [...(t.steps ?? []), { id: crypto.randomUUID(), at: now, kind: 'done', text: t.title }];
+    const extra = done.filter((s) => s.kind === 'done').slice(0, -30);
+    return { ...t, due: nextDue(t, now), snooze: null, notified: null, steps: done.filter((s) => !extra.includes(s)) };
+  }
   if (action === 'done') return { ...t, done: true, doneAt: now, snooze: null };
   if (action === 'snooze') return { ...t, snooze: now + 10 * MIN };
   if (action === 'unpin') return { ...t, pinned: false };
@@ -33,9 +39,11 @@ export function addStep(steps, kind, text, from = null, now = Date.now(), next =
   return [...steps, { id: crypto.randomUUID(), at: now, kind, text, ...(kind === 'goal' && { from }), ...(next && { next }) }];
 }
 export function lastStep(t) {
-  const s = t.steps?.findLast((x) => !x.next) ?? t.steps?.at(-1);
+  // In un todo ricorrente contano solo le tappe dopo l'ultima volta.
+  const now = (t.steps ?? []).slice((t.steps ?? []).findLastIndex((x) => x.kind === 'done') + 1);
+  const s = now.findLast((x) => !x.next) ?? now.at(-1);
   if (!s) return null;
-  const n = t.steps.filter((x) => x.kind === 'step').length;
+  const n = now.filter((x) => x.kind === 'step').length;
   const more = n > 1 ? ` · ${n} tappe` : '';
   return `Intermedio: ${s.kind === 'goal' ? 'scopo cambiato' : s.text}${more}`;
 }
@@ -119,7 +127,10 @@ export const UNITS = [
 // "Tra n unità", al minuto intero successivo. Da giorni in su resta la stessa ora, anche con il cambio
 // dell'ora legale; il 31 gennaio più un mese è l'ultimo giorno di febbraio.
 export function dueIn(n, unit, now = Date.now()) {
-  const d = new Date(Math.ceil(now / MIN) * MIN);
+  return addTime(Math.ceil(now / MIN) * MIN, n, unit);
+}
+export function addTime(ms, n, unit) {
+  const d = new Date(ms);
   if (unit === 0) return d.getTime() + n * MIN;
   if (unit === 1) return d.getTime() + n * HOUR;
   if (unit <= 3) d.setDate(d.getDate() + n * (unit === 3 ? 7 : 1));
@@ -130,4 +141,22 @@ export function dueIn(n, unit, now = Date.now()) {
     d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
   }
   return d.getTime();
+}
+
+/* Ricorrenza: { n, unit, from }. Si conta sempre da "from", la prima scadenza: così il 31 resta il 31. */
+export const fmtRepeat = ({ n, unit }) => `Ogni ${n === 1 ? UNITS[unit][0] : `${n} ${UNITS[unit][1]}`}`;
+export function nextDue(t, now = Date.now()) {
+  const after = Math.max(now, t.due), { n, unit, from } = t.repeat;
+  for (let k = 1; k < 20000; k++) {
+    const d = addTime(from ?? t.due, n * k, unit);
+    if (d > after) return d;
+  }
+  return addTime(after, n, unit);
+}
+// Le volte dopo la prossima, per il calendario.
+export function laterDues(t, to) {
+  const out = [];
+  if (!t.repeat || t.due == null || t.done) return out;
+  for (let d = nextDue(t, t.due); d < to && out.length < 400; d = nextDue({ ...t, due: d }, d)) out.push(d);
+  return out;
 }

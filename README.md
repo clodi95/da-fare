@@ -15,15 +15,21 @@ La PWA mostra l'avviso se è aperta, altrimenti alla riapertura. Le due versioni
 
 ## Sezioni
 
-Todo, Dossier, Calendario (todo per giorno di scadenza) e Impostazioni: tema, notifiche, copia dei dati.
-La copia è un file `.dafare` con todo, dossier, immagini e file allegati, e passa i dati tra PWA e app Android.
+Todo, Relazioni (con la rubrica), Calendario (todo per giorno di scadenza) e Impostazioni: tema, notifiche, copia dei dati.
+La copia è un file `.dafare` con todo, relazioni, rubrica, immagini e file allegati, e passa i dati tra PWA e app Android.
 
-## Dossier
+## Relazioni e rubrica
 
-Un todo può stare in un dossier o in un suo subdossier. In Todo si filtra l'elenco. Eliminare un dossier non elimina i todo.
+Un todo può stare in una relazione o in una sua sottorelazione. In Todo si filtra l'elenco. Eliminare una relazione non elimina i todo.
+Nel codice le relazioni si chiamano ancora `folders` e `dossier`, il loro primo nome. Ognuna è associata a una persona della rubrica o a nessuno.
+La rubrica si completa dai contatti del telefono (app Android, Chrome su Android) o da un file `.vcf`: vedi `src/people.js`.
 
-A un todo si allegano file di ogni tipo, fino a 50 MB l'uno. Ogni dossier li raccoglie nella parte File, dove restano anche
-quando il todo è concluso o eliminato, finché non li elimini da lì. Quelli dei todo senza dossier stanno in "Senza dossier".
+## Todo ricorrenti
+
+Completare un todo ricorrente lo riporta alla scadenza successiva, contata dalla prima. Il percorso ricorda le ultime 30 volte.
+
+A un todo si allegano file di ogni tipo, fino a 50 MB l'uno. Ogni relazione li raccoglie nella parte File, dove restano anche
+quando il todo è concluso o eliminato, finché non li elimini da lì. Quelli dei todo senza relazione stanno in "Senza relazione".
 
 ## Percorso
 
@@ -40,7 +46,7 @@ Vale per qualunque app che condivida testo.
 ## Dalle notifiche delle altre app (solo Android)
 
 Con il permesso "Accesso alle notifiche", `NotificationReader.java` mette da parte le notifiche delle app scelte. In "In arrivo" diventano todo
-con un tocco, oppure da sole con le regole (app, parole, dossier), applicate quando si apre l'app. Restano 7 giorni, al massimo 300,
+con un tocco, oppure da sole con le regole (app, parole, relazione), applicate quando si apre l'app. Restano 7 giorni, al massimo 300,
 in una cartella esclusa dal backup di Google. Nessun servizio online.
 
 ## Aggiornamenti dell'app Android

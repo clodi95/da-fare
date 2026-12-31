@@ -1,11 +1,12 @@
 // IndexedDB: leggibile anche dal service worker, quando l'app è chiusa.
 // v1: todos. v2: aggiunge images. v3: aggiunge folders.
-// v4: aggiunge files (dati degli allegati) e blobs (contenuto, letto solo quando serve). I todo esistenti non vengono toccati.
+// v4: aggiunge files (dati degli allegati) e blobs (contenuto, letto solo quando serve).
+// v5: aggiunge people (rubrica). I todo esistenti non vengono toccati.
 let dbp;
 const open = () => (dbp ??= new Promise((ok, ko) => {
-  const r = indexedDB.open('dafare', 4);
+  const r = indexedDB.open('dafare', 5);
   r.onupgradeneeded = () => {
-    for (const s of ['todos', 'images', 'folders', 'files', 'blobs'])
+    for (const s of ['todos', 'images', 'folders', 'files', 'blobs', 'people'])
       if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: 'id' });
   };
   r.onsuccess = () => {
@@ -63,9 +64,17 @@ export const delFolders = (ids, to) => run('readwrite', ['folders', 'todos', 'fi
 });
 export const images = () => run('readonly', ['images'], (s) => s.getAll());
 // Aggiunge una copia ai dati presenti. A parità di id vince la copia.
-export const restore = (todos, folders, images, files) => run('readwrite', ['todos', 'folders', 'images', 'files', 'blobs'], (td, fo, im, fi, bl) => {
+export const restore = (todos, folders, images, files, people) => run('readwrite', ['todos', 'folders', 'images', 'files', 'blobs', 'people'], (td, fo, im, fi, bl, pe) => {
+  people.forEach((p) => pe.put(p));
   todos.forEach((t) => td.put(t));
   folders.forEach((f) => fo.put(f));
   images.forEach((i) => im.put(i));
   files.forEach(({ blob, ...f }) => { fi.put(f); bl.put({ id: f.id, blob }); });
+});
+export const people = () => run('readonly', ['people'], (s) => s.getAll());
+export const putPeople = (list) => run('readwrite', ['people'], (s) => { list.forEach((p) => s.put(p)); });
+// Le relazioni della persona eliminata passano a "Nessuno".
+export const delPerson = (id) => run('readwrite', ['people', 'folders'], (s, fo) => {
+  s.delete(id);
+  fo.getAll().onsuccess = (e) => { for (const f of e.target.result) if (f.person === id) fo.put({ ...f, person: null }); };
 });
