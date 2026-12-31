@@ -370,7 +370,7 @@
       <p id="sea-found" class="small" role="status"></p>
       <button id="sea-up" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg><span id="sea-up-text"></span></button>
       <div id="sea-gate" class="sea-page" hidden>
-        <p id="sea-why">Per sfogliare, cercare e vedere qui i file del telefono, Android chiede di attivare "Consenti accesso per gestire tutti i file". L'app li legge soltanto e non li manda a nessuno.</p>
+        <p id="sea-why">Per sfogliare, cercare e vedere qui i file del telefono, Android chiede di attivare "Consenti accesso per gestire tutti i file". L'app li cambia solo se rinomini o elimini un file dall'anteprima, e non li manda a nessuno.</p>
         <p id="sea-old">Per sfogliare qui i file del telefono serve l'APK 1.15.</p>
         <button id="sea-allow" class="primary" type="button">Dai l'accesso</button>
       </div>
@@ -404,6 +404,10 @@
   </div>
   <div id="peek-body" tabindex="-1"></div>
   <div class="peek-foot small"><span id="peek-note" role="status"></span><button id="peek-undo" class="text" type="button" hidden>Annulla eliminazione</button><span id="peek-count"></span></div>
+  <div id="peek-ask" hidden>
+    <p id="peek-question"></p>
+    <div class="pair"><button id="peek-no" class="chip" type="button">Annulla</button><button id="peek-yes" class="chip danger" type="button">Elimina l'originale</button></div>
+  </div>
   <div class="peek-bar">
     <button id="peek-prev" class="round" type="button" aria-label="File precedente"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
     <button id="peek-edit" class="text" type="button">Rinomina</button>

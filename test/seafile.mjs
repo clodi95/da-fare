@@ -47,14 +47,22 @@ const fake = createServer(async (q, r) => {
   if (q.headers.authorization !== `Token ${token}`) return json(r, 401, { detail: 'Invalid token' });
   if (u.pathname === '/api2/auth/ping/') return json(r, 200, 'pong');
   if (u.pathname === '/api2/repos/') return json(r, 200, Object.entries(tree).map(([id, l]) => ({ id, name: l.name, encrypted: !!l.encrypted, head_commit_id: idOf(l, '/') })));
-  const [, , , id, what] = u.pathname.split('/'), lib = tree[id], path = u.searchParams.get('p');
+  const [, , , id, what] = u.pathname.replace('/api/v2.1/', '/api2/').split('/'), lib = tree[id], path = u.searchParams.get('p');
   asked.push(u.pathname.split('/').slice(3).join('/') + u.search);
-  if (!what && q.method === 'GET') return json(r, 200, { file_count: lib.count ?? 9, root: idOf(lib, '/') });
+  if (!what && q.method === 'GET') return json(r, 200, { file_count: lib.count ?? 9, root: idOf(lib, '/'), head_commit_id: idOf(lib, '/') });
   if (!what) { opened = form.get('password') === LOCK; return opened ? json(r, 200, 'success') : json(r, 400, { error_msg: 'Incorrect password' }); }
   if (lib.encrypted && !opened) return json(r, 440, { error_msg: 'Library password is needed.' });
   if (what === 'thumbnail') { if (!path.endsWith('vera.jpg')) return json(r, 400, {}); r.writeHead(200, { 'content-type': 'image/jpeg' }); return r.end(photo); }
   if (what === 'dir' && u.searchParams.get('recursive')) return json(r, 200, Object.keys(lib.dirs).flatMap((p) => entries(lib, p).map((x) => ({ ...x, parent_dir: p === '/' ? p : p.slice(0, -1) }))));
   if (what === 'dir') return lib.dirs[path] ? json(r, 200, entries(lib, path)) : json(r, 404, {});
+  if (what === 'file' && q.method !== 'GET') {
+    const p = path ?? form.get('p'), c = p.lastIndexOf('/') + 1, dir = lib.dirs[p.slice(0, c)], n = p.slice(c);
+    if (u.pathname.endsWith('/revert/')) { dir[n] = trashed.get(p); return json(r, 200, { success: true }); }
+    if (!(n in dir)) return json(r, 404, {});
+    if (q.method === 'DELETE') { trashed.set(p, dir[n]); delete dir[n]; return json(r, 200, 'success'); }
+    let to = form.get('newname'); if (to in dir) to = to.replace(/(\.\w+)$/, ' (1)$1');
+    dir[to] = dir[n]; delete dir[n]; return json(r, 200, { obj_name: to });
+  }
   const cut = path.lastIndexOf('/') + 1, name = path.slice(cut), at = `/seafhttp/files/${links.size}/${encodeURIComponent(name)}`;
   links.set(at, { data: Buffer.from(lib.dirs[path.slice(0, cut)][name]), enc: lib.encrypted });
   json(r, 200, `http://seafile.invalid${at}`);
@@ -82,9 +90,11 @@ let pdf, photo, thumb;
 }
 Object.assign(tree.casa.dirs['/'], real ? {} : { 'contratto.pdf': pdf, 'vera.jpg': photo });
 let sentBytes = 0;
+const trashed = new Map();
 const disk = {}; // i file del telefono finto
 let grant = false;
-const listing = ({ limit = 1e9, known }) => { const token = `t${Object.keys(disk).length}`, all = Object.keys(disk).toReversed(); return known === token ? { same: true, token } : { root: '/storage/emulated/0', token, files: all.slice(0, limit).map((f, i) => `${i}\t${disk[f].length}\t${1798732272 - i}\t${f}\n`).join('') }; };
+const move = (from, to, bin) => { if (!disk[from]) return { ko: 'GONE' }; if (disk[to]) return { ko: 'EXISTS' }; disk[to] = disk[from]; delete disk[from]; return bin ? { trashed: to, until: Date.now() + 30 * 864e5 } : {}; };
+const listing = ({ limit = 1e9, known }) => { const token = `t${Object.keys(disk).join().length}`, all = Object.keys(disk).filter((f) => !f.includes('/.')).toReversed(); return known === token ? { same: true, token } : { root: '/storage/emulated/0', token, files: all.slice(0, limit).map((f, i) => `${i}\t${disk[f].length}\t${1798732272 - i}\t${f}\n`).join('') }; };
 async function open(native, files = false) {
   const c = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'it-IT', colorScheme: native ? 'dark' : 'light' }), p = await c.newPage();
   p.setDefaultTimeout(15000);
@@ -92,10 +102,10 @@ async function open(native, files = false) {
   if (native) {
     await p.exposeFunction('http', async (o) => { try { return { ok: await http(o) }; } catch (e) { return { ko: e.message }; } });
     await p.exposeFunction('askLan', () => { const asked = !lan; lan = true; return { asked }; });
-    await p.exposeFunction('device', (m, o) => (m === 'state' ? { granted: grant } : m === 'ask' ? { granted: (grant = true) } : m === 'list' ? listing(o) : { data: thumb.toString('base64') }));
+    await p.exposeFunction('device', (m, o) => (m === 'state' ? { granted: grant, edit: true, trash: true } : m === 'rename' ? move(o.from, o.to) : m === 'trash' ? move(o.path, o.path.replace(/([^/]+)$/, '.trashed-9-$1'), true) : m === 'ask' ? { granted: (grant = true) } : m === 'list' ? listing(o) : { data: thumb.toString('base64') }));
     await p.addInitScript((files) => {
       const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['readdir'], LocalNet: ['ask'], Arrivals: ['state', 'list'], Update: ['check', 'apply', 'ready'], CapacitorHttp: ['request'], SystemBars: ['setStyle'] };
-      if (files) P.DeviceFiles = ['state', 'ask', 'list', 'thumb'];
+      if (files) P.DeviceFiles = ['state', 'ask', 'list', 'thumb', 'rename', 'trash'];
       window.androidBridge = {}; window.lists = 0;
       window.Capacitor = {
         convertFileSrc: (f) => `/_capacitor_file_${f}`,
@@ -103,7 +113,7 @@ async function open(native, files = false) {
         nativeCallback: () => 'x',
         nativePromise: async (pl, m, o) => {
           if (pl === 'CapacitorHttp') { const r = await window.http(o); if (r.ko) throw new Error(r.ko); return r.ok; }
-          if (pl === 'DeviceFiles') { const r = await window.device(m, o ?? {}); if (r.files && !o.limit) window.lists++; return r; }
+          if (pl === 'DeviceFiles') { const r = await window.device(m, o ?? {}); if (r.ko) throw Object.assign(new Error('x'), { code: r.ko }); if (r.files && !o.limit) window.lists++; return r; }
           if (pl === 'LocalNet') return window.askLan();
           return { keys: [], value: null, display: 'granted', notifications: [], files: [], items: [], except: [], on: false, granted: false, status: 'none' };
         },
@@ -193,6 +203,15 @@ await a.click('.sea-dir:has-text("Casa")'); await a.waitForSelector('#sea-list l
 await hold('#sea-list label:has-text("contratto.pdf")', 'canvas'); assert.match(await a.textContent('#peek-note'), /Pagina 1 di/); await a.shot('anteprima-pdf'); if (!real) assert.ok(sentBytes < pdf.length / 2, `scaricati ${sentBytes} di ${pdf.length}`); await shut(); assert.equal(await a.isChecked('#sea-list li:has-text("contratto") input'), false);
 await hold('#sea-list label:has-text("vera.jpg")', 'img'); await a.shot('anteprima-foto'); await shut(); await hold('#sea-list label:has-text("dati.json")', 'pre'); assert.match(await a.textContent('#peek pre'), /"è"/); await shut();
 assert.ok(await hold('#sea-list label:has-text("contratto.pdf")', 'canvas') < 600); await shut();
+// originali su Seafile: rinomina, nome già preso, elimina con conferma, annulla
+{ const has = (n) => a.waitForSelector(`#sea-list li:has(.pick-text > span:text-is("${n}"))`, { state: 'attached' }), hasNot = (n) => a.waitForSelector(`#sea-list li:has(.pick-text > span:text-is("${n}"))`, { state: 'detached' });
+  const rename = async (n) => { await a.click('#peek-edit'); await a.fill('#peek-new', n); await a.press('#peek-new', 'Enter'); };
+  await a.check('#sea-list li:has-text("dati.json") input'); const n = async () => Number((await a.textContent('#sea-ok')).match(/\d+/) ?? 0), n0 = await n(); await hold('#sea-list label:has-text("dati.json")', 'pre'); await rename('mis è #2 100%'); await a.waitForSelector('#peek-name:text-is("mis è #2 100%.json")'); await a.waitForSelector('#peek-body pre'); await has('mis è #2 100%.json'); await hasNot('dati.json'); assert.equal(await n(), n0); assert.ok(await a.isChecked('#sea-list li:has-text("mis è") input'));
+  await a.click('#peek-delete'); assert.match(await a.textContent('#peek-question'), /da Seafile \(Casa & lavoro\)\?.*cestino della libreria/); await a.shot('originale-conferma'); await a.click('#peek-no'); await has('mis è #2 100%.json');
+  await a.click('#peek-delete'); await a.click('#peek-yes'); await hasNot('mis è #2 100%.json'); assert.equal(await n(), n0 - 1); await a.waitForSelector('#peek-undo:not([hidden])'); await a.click('#peek-undo'); await a.waitForSelector('#peek-name:text-is("mis è #2 100%.json")'); await has('mis è #2 100%.json');
+  await rename('dati'); await a.waitForSelector('#peek-name:text-is("dati.json")'); await shut();
+  await hold('#sea-list label:has-text("vera.jpg")', 'img'); await rename('foto grande'); await a.waitForSelector('#peek-note:has-text("Il nome era già usato")'); await a.waitForSelector('#peek-name:text-is("foto grande (1).jpg")'); await rename('vera'); await a.waitForSelector('#peek-name:text-is("vera.jpg")'); await shut();
+  await a.waitForTimeout(1500); await seek('vera.jpg', 1); await hold('#sea-list label', 'img'); await a.click('#peek-delete'); await a.click('#peek-yes'); await a.waitForSelector('#peek', { state: 'hidden' }); await a.waitForFunction(() => !document.querySelector('#sea-list li')); await a.waitForTimeout(1500); assert.equal(await a.locator('#sea-list li').count(), 0); await a.fill('#sea-find', ''); await a.waitForSelector('#sea-list li:has-text("contratto")'); await hasNot('vera.jpg'); }
 await a.click('#sea-close');
 // tra i file dell'app, anche con il dito
 [pick] = await choose(); await pick.setFiles([{ name: 'locale.pdf', mimeType: 'application/pdf', buffer: pdf }, { name: 'locale.png', mimeType: 'image/png', buffer: await readFile('www/icons/icon-192.png') }, { name: 'latin.txt', mimeType: 'text/plain', buffer: Buffer.from('perch\xe9', 'latin1') }, { name: 'finto.pdf', mimeType: 'application/pdf', buffer: Buffer.from('niente') }]);
@@ -217,7 +236,7 @@ for (const n of ['locale.pdf', 'locale.png', 'latin.txt', 'finto.pdf']) { await 
 await a.click('#p-todo'); await a.click('#add'); await a.fill('#f-title', 'Con allegato'); await a.click('#add-file'); await a.click('#at-sea'); await a.click('.sea-dir:has-text("Casa")'); await a.click('#sea-list label:has-text("dati.json")'); await a.click('#sea-ok');
 await a.waitForSelector('#sea', { state: 'hidden' }); await a.waitForSelector('#atts li:has-text("dati.json")');
 await hold('#atts .file-main', 'pre'); await a.click('#peek-edit'); await a.fill('#peek-new', 'misure'); await a.press('#peek-new', 'Enter'); await a.waitForSelector('#atts li:has-text("misure.json")', { state: 'attached' }); await a.click('#peek-delete'); await a.waitForSelector('#peek', { state: 'hidden' }); assert.equal(await a.locator('#atts li').count(), 0);
-await a.click('#add-file'); await a.click('.sea-dir:has-text("Casa")'); await hold('#sea-list label:has-text("dati.json")', 'pre'); assert.equal(await a.isVisible('#peek-edit'), false); assert.equal(await a.isVisible('#peek-delete'), false); await a.click('#peek-next'); await a.waitForSelector('.no-peek'); await a.shot('anteprima-seafile'); await shut(); await a.click('#sea-list label:has-text("dati.json")'); await a.click('#sea-ok'); await a.waitForSelector('#atts li:has-text("dati.json")'); await a.shot('scheda-seafile'); await a.click('#save'); await a.click('#p-file'); await a.waitForSelector('#d-list .file:has-text("Dal todo: Con allegato")');
+await a.click('#add-file'); await a.click('.sea-dir:has-text("Casa")'); await hold('#sea-list label:has-text("dati.json")', 'pre'); await a.click('#peek-next'); await a.waitForSelector('.no-peek'); await a.shot('anteprima-seafile'); await shut(); await a.click('#sea-list label:has-text("dati.json")'); await a.click('#sea-ok'); await a.waitForSelector('#atts li:has-text("dati.json")'); await a.shot('scheda-seafile'); await a.click('#save'); await a.click('#p-file'); await a.waitForSelector('#d-list .file:has-text("Dal todo: Con allegato")');
 await a.reload(); await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); await a.waitForSelector('#d-list .file:nth-child(9)');
 // accesso revocato, impostazioni
 await a.click('#tabs [data-view=impostazioni]'); await a.waitForSelector(`#sea-state:has-text("come ${USER}")`); await a.locator('#sea-set').scrollIntoViewIfNeeded(); await a.shot('seafile-impostazioni');
@@ -240,9 +259,16 @@ await d.fill('#sea-find', 'contratto'); await d.waitForSelector('#sea-list mark'
 await d.fill('#sea-find', 'backup'); await d.waitForSelector('#sea-list li:has-text("troppo grande")'); await d.click('#sea-ok'); await d.waitForSelector('#sea', { state: 'hidden' });
 { const got = await d.stored(); assert.deepEqual(got.map((f) => [f.name, f.type]).sort(), [['Contratto è #1 100%.pdf', 'application/pdf'], ['nota.txt', 'text/plain']]); for (const f of got) assert.equal(f.hash, await sha(Object.entries(disk).find(([k]) => k.endsWith(`/${f.name}`))[1])); }
 // riaprendo si leggono solo le novità, e telefono e Seafile si cercano insieme
-await d.click('#d-file'); await d.click('#at-sea'); otp = null; await login(d); await d.waitForSelector('#sea-list li:has-text("Casa & lavoro")'); if (!real) { await d.waitForFunction(() => /copre 5\.?05\d file/.test(document.getElementById('sea-index').textContent)); await d.fill('#sea-find', 'contratto'); await d.waitForFunction(() => document.querySelectorAll('#sea-list > li').length >= 2); await d.shot('telefono-insieme'); assert.match(await d.textContent('#sea-list'), /Telefono \/ Download/); assert.match(await d.textContent('#sea-list'), /Casa & lavoro/); }
+await d.click('#d-file'); await d.click('#at-sea'); otp = null; await login(d); await d.waitForSelector('#sea-list li:has-text("Casa & lavoro")'); if (!real) { await d.waitForFunction(() => /copre 5\.?05\d file/.test(document.getElementById('sea-index').textContent)); await d.fill('#sea-find', 'contratto'); await d.waitForFunction(() => document.querySelectorAll('#sea-list > li mark').length >= 2); await d.shot('telefono-insieme'); assert.match(await d.textContent('#sea-list'), /Telefono \/ Download/); assert.match(await d.textContent('#sea-list'), /Casa & lavoro/); }
 await d.click('#sea-close'); const reads = await d.evaluate(() => window.lists); disk[`${R}/Download/appena arrivato.txt`] = Buffer.from('x'); await d.click('#d-file'); await d.click('#at-recent'); await d.waitForSelector('#sea-list li:first-child:has-text("appena arrivato")'); await d.click('#sea-close');
 await d.click('#d-file'); await d.waitForTimeout(300); assert.equal(await d.evaluate(() => window.lists), reads + 1); await d.click('#sea-close');
+// originali del telefono: rinomina, cestino, annulla, ripristina
+{ const hold = async (sel) => { const b = await d.locator(sel).first().boundingBox(); await d.mouse.move(b.x + 80, b.y + 20); await d.mouse.down(); await d.waitForSelector('#peek[open]'); await d.mouse.up(); }, name = (n) => d.waitForSelector(`#peek-name:text-is("${n}")`), rename = async (n) => { await d.click('#peek-edit'); await d.fill('#peek-new', n); await d.press('#peek-new', 'Enter'); }, D = `${R}/Download/`;
+  disk[`${D}altro.txt`] = Buffer.from('y'); await d.click('#d-file'); await d.click('#at-phone'); await d.click('.sea-dir:has-text("Download")'); await d.waitForSelector('#sea-list li:has-text("altro.txt")');
+  await hold('#sea-list label:has-text("altro.txt")'); await rename('appena arrivato'); await d.waitForSelector('#peek-note:has-text("già un file")'); await name('altro.txt'); await rename('bolletta'); await name('bolletta.txt'); assert.ok(disk[`${D}bolletta.txt`] && !disk[`${D}altro.txt`]); await d.waitForSelector('#sea-list li:has-text("bolletta.txt")', { state: 'attached' });
+  await d.click('#peek-delete'); assert.match(await d.textContent('#peek-question'), /da Telefono \/ Download\?.*30 giorni/); await d.click('#peek-yes'); await d.waitForSelector('#sea-list li:has-text("bolletta.txt")', { state: 'detached' }); assert.ok(!disk[`${D}bolletta.txt`]); await d.click('#peek-undo'); await name('bolletta.txt'); assert.ok(disk[`${D}bolletta.txt`]);
+  await d.click('#peek-delete'); await d.click('#peek-yes'); await d.waitForSelector('#peek-undo:not([hidden])'); await d.click('#peek-close'); await d.click('#sea-up'); await d.click('.sea-dir:has-text("Eliminati da qui (1)")'); await d.waitForSelector('.bin-row:has-text("bolletta.txt")'); await d.shot('telefono-cestino'); await d.click('.bin-row button'); await d.waitForSelector('.bin-row', { state: 'detached' }); assert.ok(disk[`${D}bolletta.txt`]);
+  await d.click('#sea-up'); assert.equal(await d.locator('.sea-dir:has-text("Eliminati")').count(), 0); await d.click('.sea-dir:has-text("Download")'); await d.waitForSelector('#sea-list li:has-text("bolletta.txt")'); await d.click('#sea-close'); }
 assert.deepEqual(d.errs, []); console.log('ok telefono');
 
 /* ---------- browser ---------- */

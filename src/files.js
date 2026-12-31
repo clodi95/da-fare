@@ -7,10 +7,10 @@ const FileOpen = registerPlugin('FileOpen'); // FileOpenPlugin.java
 export const MAX = 50 * 2 ** 20;
 
 // Il nome arriva da fuori e su Android diventa un percorso.
-export function cleanName(name) {
+export function cleanName(name, max = 60) {
   const n = String(name ?? '').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\\/:*?"<>|]/g, '_').replace(/^[.\s]+|\s+$/g, '');
   const dot = n.lastIndexOf('.'), ext = dot > 0 && n.length - dot <= 12 ? n.slice(dot) : '';
-  const base = [...(ext ? n.slice(0, dot) : n)].slice(0, 60).join('');
+  const base = [...(ext ? n.slice(0, dot) : n)].slice(0, max).join('');
   return base + ext || 'file';
 }
 export const ext = (name) => (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? 'file').toUpperCase();

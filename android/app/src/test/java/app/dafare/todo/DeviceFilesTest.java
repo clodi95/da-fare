@@ -90,4 +90,38 @@ public class DeviceFilesTest {
         Bitmap b = DeviceFilesPlugin.small(RuntimeEnvironment.getApplication().getContentResolver(), 1, f.getPath());
         assertNotNull(b);
     }
+
+    private static String refused(File from, File to) {
+        try {
+            DeviceFilesPlugin.move(from, to);
+            return null;
+        } catch (DeviceFilesPlugin.Refused e) {
+            return e.getMessage();
+        }
+    }
+
+    @Test
+    public void rinominaSenzaSovrascrivere() throws Exception {
+        File a = tmp.newFile("a.txt"), b = tmp.newFile("b.txt"), c = new File(tmp.getRoot(), "c è.txt");
+        assertEquals("EXISTS", refused(a, b));
+        assertTrue(a.exists());
+        assertNull(refused(a, c));
+        assertTrue(c.exists() && !a.exists());
+        assertEquals("GONE", refused(a, b));
+        assertEquals("GONE", refused(tmp.newFolder("d"), new File(tmp.getRoot(), "e")));
+        // cestino e ritorno
+        File bin = DeviceFilesPlugin.trashed(c, 1800000000L);
+        assertEquals(".trashed-1800000000-c è.txt", bin.getName());
+        assertNull(refused(c, bin));
+        assertNull(refused(bin, c));
+        assertTrue(c.exists());
+    }
+
+    @Test
+    public void soloMemoriaCondivisa() throws Exception {
+        for (String p : new String[] { null, "/data/data/x/databases/a", "/storage/../data/a", "/storage/emulated/0/Android/data/x/f", "/etc/hosts" }) {
+            assertThrows(p, DeviceFilesPlugin.Refused.class, () -> DeviceFilesPlugin.file(p));
+        }
+        assertEquals("/storage/emulated/0/Download/a.pdf", DeviceFilesPlugin.file("/storage/emulated/0/Download/a.pdf").getPath());
+    }
 }

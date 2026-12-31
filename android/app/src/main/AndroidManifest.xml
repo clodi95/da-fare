@@ -85,9 +85,10 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- Chiesto solo per un server Seafile nella rete di casa (Android 17). -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
-    <!-- Per sfogliare i file del telefono in "Aggiungi file". Si dà nelle impostazioni di sistema, solo se l'utente lo vuole. -->
+    <!-- Per sfogliare, rinominare ed eliminare i file del telefono da "Aggiungi file". Si dà nelle impostazioni di sistema, solo se l'utente lo vuole. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <!-- Avvisi all'ora esatta senza chiedere un permesso a parte (Android 13+). -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 </manifest>

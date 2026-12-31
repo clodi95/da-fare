@@ -22,10 +22,10 @@ export function serverUrl(text) {
   return u.origin + path;
 }
 
-async function call(url, { form, token, otp, wait = 30000 } = {}) {
+async function call(url, { form, token, otp, wait = 30000, method = form ? 'POST' : 'GET' } = {}) {
   const headers = { Accept: 'application/json', ...(token && { Authorization: `Token ${token}` }), ...(otp && { 'X-SEAFILE-OTP': otp }),
     ...(form && { 'Content-Type': 'application/x-www-form-urlencoded' }) };
-  const data = form && new URLSearchParams(form).toString(), method = form ? 'POST' : 'GET';
+  const data = form && new URLSearchParams(form).toString();
   let status, body, need;
   try {
     if (isNative) {
@@ -66,13 +66,13 @@ export async function connect({ server, user, password, otp, token }) {
   localStorage.setItem(KEY, JSON.stringify({ server, token, user: user || null }));
 }
 
-async function api(path, opts, tries = 4) {
+async function api(path, opts, tries = 4, base = 'api2') {
   const a = account();
   if (!a) throw new SeaError('login');
-  try { return await call(`${a.server}/api2/${path}`, { token: a.token, ...opts }); } catch (e) {
+  try { return await call(`${a.server}/${base}/${path}`, { token: a.token, ...opts }); } catch (e) {
     if (e.code !== 'slow' || !tries) throw e; // il server chiede di rallentare
     await new Promise((r) => setTimeout(r, 15000));
-    return api(path, opts, tries - 1);
+    return api(path, opts, tries - 1, base);
   }
 }
 const byName = (a, b) => a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' });
@@ -85,7 +85,7 @@ export async function libraries() {
 }
 export async function about(repo) {
   const r = await api(`repos/${repo}/`);
-  return { files: Number(r?.file_count ?? Infinity), root: r?.root || null };
+  return { files: Number(r?.file_count ?? Infinity), root: r?.root || null, head: r?.head_commit_id || null };
 }
 const entry = (x) => ({ name: String(x.name), dir: x.type === 'dir', size: Number(x.size) || 0, time: Number(x.mtime) || 0, id: x.id });
 // Tutta la libreria in una risposta sola.
@@ -136,6 +136,19 @@ async function getAll(url, size) {
 }
 // I file delle librerie cifrate arrivano in un colpo solo, quindi nell'app il limite è più basso.
 export const maxSize = (repo, max) => (isNative && repo.encrypted ? Math.min(max, 20 * 2 ** 20) : max);
+// Modifiche agli originali sul server.
+export async function rename(repo, path, name) {
+  const r = await api(`repos/${repo}/file/?p=${encodeURIComponent(path)}`, { form: { operation: 'rename', newname: name } }, 4, 'api/v2.1');
+  return String(r?.obj_name ?? name); // se il nome è già preso, Seafile aggiunge "(1)"
+}
+// Va nel cestino della libreria. Risponde con la versione di prima, da cui si può ripristinare.
+export async function remove(repo, path) {
+  const { head } = await about(repo);
+  await api(`repos/${repo}/file/?p=${encodeURIComponent(path)}`, { method: 'DELETE' });
+  return head;
+}
+export const restore = (repo, path, head) => api(`repos/${repo}/file/revert/`, { method: 'PUT', form: { p: path, commit_id: head } });
+
 const links = new Map(); // gli indirizzi per scaricare valgono circa un'ora
 async function linkOf(repo, path) {
   const key = repo + path, had = links.get(key);

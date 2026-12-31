@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -34,9 +35,9 @@ import java.util.concurrent.Executors;
 
 /**
  * Elenca i file del telefono per la schermata "Aggiungi file", dall'archivio che Android tiene già aggiornato (MediaStore).
- * L'accesso si dà nelle impostazioni di sistema, solo se l'utente lo chiede. Qui si legge soltanto.
+ * L'accesso si dà nelle impostazioni di sistema, solo se l'utente lo chiede. I file cambiano solo se li rinomina o elimina dall'anteprima.
  */
-@CapacitorPlugin(name = "DeviceFiles", permissions = @Permission(alias = "files", strings = { Manifest.permission.READ_EXTERNAL_STORAGE }))
+@CapacitorPlugin(name = "DeviceFiles", permissions = @Permission(alias = "files", strings = { Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE }))
 public class DeviceFilesPlugin extends Plugin {
 
     private static final Uri FILES = MediaStore.Files.getContentUri("external");
@@ -48,7 +49,7 @@ public class DeviceFilesPlugin extends Plugin {
 
     @PluginMethod
     public void state(PluginCall call) {
-        call.resolve(new JSObject().put("granted", granted()));
+        call.resolve(new JSObject().put("granted", granted()).put("edit", true).put("trash", Build.VERSION.SDK_INT >= 30));
     }
 
     @PluginMethod
@@ -116,6 +117,85 @@ public class DeviceFilesPlugin extends Plugin {
             }
         }
         return out.toString();
+    }
+
+    /** Rinomina un file nella sua cartella, o lo toglie dal cestino. Non sovrascrive mai. */
+    @PluginMethod
+    public void rename(PluginCall call) {
+        change(call, () -> {
+            File from = file(call.getString("from")), to = file(call.getString("to"));
+            move(from, to);
+            scan(from, to);
+            return new JSObject();
+        });
+    }
+
+    /** Nel cestino di Android per 30 giorni. Prima di Android 11 il cestino non c'è e il file è perso. */
+    @PluginMethod
+    public void trash(PluginCall call) {
+        change(call, () -> {
+            File from = file(call.getString("path"));
+            if (Build.VERSION.SDK_INT < 30) {
+                if (!from.isFile()) throw new Refused("GONE");
+                if (!from.delete()) throw new Refused("FAILED");
+                scan(from);
+                return new JSObject();
+            }
+            long until = System.currentTimeMillis() / 1000 + 30 * 86400;
+            File to = trashed(from, until);
+            move(from, to);
+            scan(from, to);
+            return new JSObject().put("trashed", to.getPath()).put("until", until * 1000);
+        });
+    }
+
+    static class Refused extends Exception {
+
+        Refused(String code) {
+            super(code);
+        }
+    }
+
+    interface Change {
+        JSObject run() throws Exception;
+    }
+
+    private void change(PluginCall call, Change c) {
+        lists.execute(() -> {
+            try {
+                if (!granted()) throw new Refused("DENIED");
+                call.resolve(c.run());
+            } catch (Refused e) {
+                call.reject("File non modificato", e.getMessage());
+            } catch (Exception e) {
+                call.reject("File non modificato", "FAILED", e);
+            }
+        });
+    }
+
+    /** Solo file nella memoria condivisa, mai quelli delle app. */
+    static File file(String path) throws Exception {
+        File f = path == null ? null : new File(path).getCanonicalFile();
+        if (f == null || !f.getPath().startsWith("/storage/") || f.getPath().contains("/Android/data/") || f.getPath().contains("/Android/obb/")) throw new Refused("DENIED");
+        return f;
+    }
+
+    /** Il nome che Android dà ai file nel cestino: li nasconde e li elimina alla scadenza. */
+    static File trashed(File f, long until) {
+        return new File(f.getParentFile(), ".trashed-" + until + "-" + f.getName());
+    }
+
+    static void move(File from, File to) throws Refused {
+        if (!from.isFile()) throw new Refused("GONE");
+        // Sulla memoria del telefono maiuscole e minuscole sono lo stesso nome.
+        if (to.exists() && !from.getPath().equalsIgnoreCase(to.getPath())) throw new Refused("EXISTS");
+        if (!from.renameTo(to)) throw new Refused("FAILED");
+    }
+
+    private void scan(File... files) {
+        String[] paths = new String[files.length];
+        for (int i = 0; i < files.length; i++) paths[i] = files[i].getPath();
+        MediaScannerConnection.scanFile(getContext(), paths, null, null);
     }
 
     @PluginMethod

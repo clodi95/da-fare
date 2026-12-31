@@ -601,7 +601,7 @@ const contentOf = (f) => { leaving(); return blobOf(f); };
 
 /* ---------- anteprima tenendo premuto ---------- */
 const peek = $('peek'), peeks = new WeakMap(); // riga o tasto -> da dove leggere il file
-// file: solo per i file dell'app, che si possono rinominare ed eliminare. Quelli del telefono e di Seafile si guardano soltanto.
+// file: la copia nell'app. origin: l'originale sul telefono o su Seafile. Entrambi si rinominano ed eliminano dall'anteprima.
 const localSource = (f) => ({ key: f.id, file: f, name: f.name, type: f.type, size: f.size, all: () => blobOf(f), head: async (n) => (await blobOf(f)).slice(0, n) });
 const peekWidth = () => Math.round(Math.min(innerWidth, 640) * Math.min(devicePixelRatio, 2));
 let peekRun = 0, peekList = [], peekAt = 0, unwatch = null; // peekList: i file dello stesso elenco, per andare avanti e indietro
@@ -630,7 +630,8 @@ async function showPeek() {
   $('peek-count').textContent = peekList.length > 1 ? `File ${peekAt + 1} di ${peekList.length}` : '';
   $('peek-prev').disabled = peekAt === 0;
   $('peek-next').disabled = peekAt === peekList.length - 1;
-  $('peek-edit').hidden = $('peek-delete').hidden = !src.file;
+  $('peek-edit').hidden = $('peek-delete').hidden = false;
+  $('peek-ask').hidden = true;
   if (!peek.open) { peek.showModal(); $('peek-body').focus({ preventScroll: true }); }
   try {
     const { node, note, watch } = await K.load(src, peekWidth());
@@ -681,6 +682,7 @@ $('peek-edit').onclick = () => {
   $('peek-name').hidden = on;
   if (!on) return;
   $('peek-ext').textContent = extension(name); // il tipo non si tocca: senza, il file non si aprirebbe più
+  $('peek-new').maxLength = peekList[peekAt].origin ? 200 : 60;
   $('peek-new').value = name.slice(0, name.length - extension(name).length);
   $('peek-new').focus();
   $('peek-new').select();
@@ -689,6 +691,7 @@ $('peek-rename').onsubmit = (e) => {
   e.preventDefault();
   const src = peekList[peekAt], base = $('peek-new').value.trim();
   if (!base) return $('peek-new').focus();
+  if (src.origin) return renameOriginal(src, base);
   const name = A.cleanName(base + extension(src.name)), f = { ...currentFile(src.file), name }, at = peekAt;
   $('peek-rename').hidden = true;
   $('peek-name').hidden = false;
@@ -702,6 +705,68 @@ $('peek-rename').onsubmit = (e) => {
     if (sheet.open) renderAtts();
   });
 };
+
+/* Originali sul telefono e su Seafile. origin: { where, trash, ready(), rename(nome), remove() -> annulla | null, moved(nome) } */
+const ORIGINAL_ERRORS = { denied: 'Su Seafile non hai il permesso di modificare questo file.', EXISTS: 'Lì c’è già un file con questo nome.', GONE: 'Il file non c’è più: forse è stato spostato o eliminato.', DENIED: 'Android non permette di modificare questo file.', FAILED: 'Non riesco a modificare questo file.' };
+const originalText = (e) => ORIGINAL_ERRORS[e?.code] ?? (e?.code ? seaText(e) : ORIGINAL_ERRORS.FAILED);
+let changing = false; // una modifica alla volta
+async function original(src, text, fn) {
+  if (changing) return;
+  if (!src.origin.ready()) return void ($('peek-note').textContent = 'Per modificare i file del telefono serve l’APK 1.17.');
+  changing = true;
+  $('peek-note').textContent = text;
+  try { await fn(); } catch (e) {
+    console.warn(e);
+    if (peek.open) $('peek-note').textContent = originalText(e); else toast(originalText(e));
+  } finally { changing = false; }
+}
+function renameOriginal(src, base) {
+  const ext = extension(src.name), name = A.cleanName(base + ext, 200);
+  $('peek-rename').hidden = true;
+  $('peek-name').hidden = false;
+  if (base + ext === src.name || name === src.name) return;
+  return original(src, 'Rinomino…', async () => {
+    const got = await src.origin.rename(name), at = peekList.indexOf(src);
+    if (at < 0) return;
+    peekList[at] = src.origin.moved(got);
+    if (at !== peekAt) return;
+    await showPeek();
+    if (got !== name) $('peek-note').textContent = `Il nome era già usato: ora è "${got}".`;
+  });
+}
+function askOriginal(src) {
+  if (!src.origin.ready()) return original(src);
+  $('peek-question').textContent = `Eliminare "${src.name}" da ${src.origin.where}? ${src.origin.trash()}`;
+  $('peek-ask').hidden = false;
+  $('peek-no').focus();
+  $('peek-yes').onclick = () => {
+    $('peek-ask').hidden = true;
+    original(src, 'Elimino…', async () => {
+      const undo = await src.origin.remove(), at = peekList.indexOf(src);
+      const back = undo && (() => {
+        $('toast').hidden = $('peek-undo').hidden = true;
+        original({ ...src }, 'Ripristino…', async () => {
+          await undo();
+          if (!peek.open) return toast('File ripristinato');
+          if (at < 0) return;
+          peekList.splice(at, 0, src);
+          peekAt = at;
+          showPeek();
+        });
+      });
+      toast('Originale eliminato', back);
+      if (at < 0 || !peek.open) return;
+      peekList.splice(at, 1);
+      if (!peekList.length) return peek.close();
+      if (peekAt > at || peekAt === peekList.length) peekAt--;
+      showPeek();
+      $('peek-undo').hidden = !back;
+      $('peek-undo').onclick = back;
+    });
+  };
+}
+$('peek-no').onclick = () => { $('peek-ask').hidden = true; $('peek-body').focus({ preventScroll: true }); };
+
 const currentFile = (f) => files.find((x) => x.id === f.id) ?? f;
 // Un file appena aggiunto a un todo non ancora salvato esiste solo nella scheda aperta.
 function swapFresh(f) {
@@ -710,6 +775,7 @@ function swapFresh(f) {
   return !!n;
 }
 $('peek-delete').onclick = () => {
+  if (peekList[peekAt].origin) return askOriginal(peekList[peekAt]);
   const src = peekList[peekAt], at = peekAt, f = currentFile(src.file), n = freshFiles.findIndex((x) => x.meta.id === f.id), a = atts.findIndex((x) => x.id === f.id), mine = freshFiles, kept = freshFiles[n];
   if (n >= 0) freshFiles.splice(n, 1);
   const back = n >= 0 ? () => { if (mine === freshFiles) freshFiles.push(kept); } : deleteFile(f);
@@ -1382,14 +1448,29 @@ function goTo(p) {
 }
 for (const x of ['recent', 'phone', 'sea']) $(`at-${x}`).onclick = () => { if (x !== place || repo) goTo(x); };
 // at: cartella del telefono; null = gli ultimi file. L'elenco è già in memoria, quindi è immediato.
+const TRASH = '/\u0000/'; // la voce "Eliminati da qui", che non è una cartella vera
+function binRow(x) {
+  const li = el('li', 'bin-row'), t = el('span', 'pick-text'), cut = x.path.lastIndexOf('/') + 1, b = el('button', 'chip', 'Ripristina');
+  t.append(el('span', '', x.path.slice(cut)), el('span', 'due', [D.NAME, ...x.path.slice(0, cut).split('/').filter(Boolean)].join(' / ')), el('span', 'due', `Fino al ${new Date(x.until).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })}`));
+  b.type = 'button';
+  b.setAttribute('aria-label', `Ripristina: ${x.path.slice(cut)}`);
+  b.onclick = async () => {
+    b.disabled = true;
+    try { await D.restore(x.trashed); seaError(''); } catch (e) { console.warn(e); seaError(originalText(e)); }
+    if (path === TRASH) renderSea(D.bin());
+  };
+  li.append(t, b);
+  return li;
+}
 function browsePhone(at) {
   $('sea-find').value = '';
   resetFilters();
   seaPage('browse');
   repo = at === null ? null : PHONE;
   path = at ?? '/';
-  renderSea(at === null ? D.latest() : D.folder(at));
+  renderSea(at === null ? D.latest() : phoneList(at));
 }
+const phoneList = (at) => (at === TRASH ? D.bin() : D.folder(at));
 $('sea-pick').onclick = () => chooseFiles(seaSink);
 $('sea-allow').onclick = async () => {
   leaving();
@@ -1400,9 +1481,9 @@ D.onChange(() => {
   indexChanged();
   if (!sea.open || place === 'sea' || $('sea-browse').hidden) return;
   if ($('sea-list').dataset.found) return searchSea(true);
-  if (path !== '/' && !D.folder(path).length) path = '/';
+  if (path !== '/' && path !== TRASH && !D.folder(path).length) path = '/';
   const top = sea.scrollTop;
-  renderSea(place === 'recent' ? D.latest() : D.folder(path));
+  renderSea(place === 'recent' ? D.latest() : phoneList(path));
   sea.scrollTop = top;
 });
 function seaPage(name) {
@@ -1498,6 +1579,62 @@ const seen = new IntersectionObserver((list) => {
     }, had ? 0 : 120);
   }
 });
+const gone = new Set(); // originali appena tolti da Seafile: nascosti finché l'indice non è aggiornato
+let syncing = null, syncAgain = false;
+async function resync() {
+  if (syncing) { syncAgain = true; return; }
+  syncing = (async () => {
+    do {
+      syncAgain = false;
+      const list = await S.libraries();
+      await X.sync(list); // se ne era già partita una, può aver letto lo stato di prima
+      await X.sync(list);
+    } while (syncAgain);
+    gone.clear();
+  })().catch(console.warn);
+  await syncing;
+  syncing = null;
+}
+// Corregge subito l'elenco sotto l'anteprima. to: l'elemento nuovo, o null se è stato eliminato.
+function listChanged(at, dir, from, to) {
+  if (from) { if (at.id !== D.ID) gone.add(`${at.id}${dir}${from}`); picked.delete(`${at.id}${dir}${from}`); }
+  if (to) gone.delete(`${at.id}${dir}${to.name}`);
+  if (at.id !== D.ID) resync();
+  if (!sea.open || $('sea-browse').hidden) return;
+  if (repo?.id === at.id && path === dir && at.id !== D.ID) shownList = [...shownList.filter((x) => x.name !== from), ...(to ? [to] : [])].sort((a, b) => !!b.dir - !!a.dir || a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' }));
+  const top = sea.scrollTop;
+  if ($('sea-list').dataset.found) searchSea(true); else if (at.id !== D.ID) renderSea(shownList);
+  countSea();
+  sea.scrollTop = top;
+}
+function originalSource(at, full, x) {
+  const phone = at.id === D.ID, cut = full.lastIndexOf('/') + 1, dir = full.slice(0, cut), place = [at.name, ...dir.split('/').filter(Boolean)].join(' / ');
+  const base = phone ? D.source({ ...x, path: full }) : S.source(at, full, x);
+  return {
+    ...base, ...(phone && K.kindOf(x) !== 'text' && x.size > 150 * 2 ** 20 && { big: true }),
+    origin: {
+      where: phone ? place : `Seafile (${place})`,
+      ready: () => !phone || D.state.edit,
+      trash: () => (!phone ? 'Sparisce anche dagli altri dispositivi e per chi condivide la libreria. Resta nel cestino della libreria su Seafile.'
+        : D.state.trash ? 'Resta 30 giorni nel cestino, da cui puoi ripristinarlo.' : 'Questo telefono non ha un cestino: è un’eliminazione definitiva.'),
+      rename: async (name) => {
+        const was = picked.has(`${at.id}${full}`), got = await (phone ? D : S).rename(...(phone ? [full, name] : [at.id, full, name]));
+        listChanged(at, dir, x.name, { ...x, name: got });
+        if (was) { picked.set(`${at.id}${dir}${got}`, { repo: at.id, path: dir + got, size: x.size, name: got }); browseKeep(); countSea(); }
+        return got;
+      },
+      moved: (name) => originalSource(at, dir + name, { ...x, name, path: dir + name }),
+      remove: async () => {
+        const key = await (phone ? D.remove(full) : S.remove(at.id, full));
+        listChanged(at, dir, x.name, null);
+        return key && (async () => {
+          await (phone ? D.restore(key) : S.restore(at.id, full, key));
+          listChanged(at, dir, null, x);
+        });
+      },
+    },
+  };
+}
 function seaFile(at, full, x, name, where) {
   const li = el('li'), l = el('label', 'switch sea-file'), i = el('input'), t = el('span', 'pick-text');
   const key = `${at.id}${full}`, max = S.maxSize(at, A.MAX), big = x.size > max;
@@ -1510,7 +1647,7 @@ function seaFile(at, full, x, name, where) {
   t.append(name, el('span', 'due', about.filter(Boolean).join(' · ')));
   if (where) t.append(el('span', 'due', where));
   const device = at.id === D.ID, kind = K.kindOf(x);
-  peeks.set(l, { ...(device ? D.source({ ...x, path: full }) : S.source(at, full, x)), ...(device && kind !== 'text' && x.size > 150 * 2 ** 20 && { big: true }) });
+  peeks.set(l, originalSource(at, full, x));
   const mark = el('span', 'ext', A.ext(x.name));
   if (kind === 'image' && !at.encrypted) seen.observe(Object.assign(mark, { thumb: { key: `${key} ${x.time}`, get: () => (device ? D.thumb(full) : S.icon96(at.id, full).then((b) => URL.createObjectURL(b))) } }));
   l.append(mark, t, i);
@@ -1522,7 +1659,7 @@ function renderSea(list) {
   shownList = list;
   delete $('sea-list').dataset.found;
   const phone = place !== 'sea', gate = phone && !(D.available && D.state.granted), top = phone ? path === '/' : !repo;
-  $('sea-title').textContent = phone && top ? 'Aggiungi file' : !repo ? 'Librerie Seafile' : path === '/' ? repo.name : path.split('/').at(-2);
+  $('sea-title').textContent = phone && top ? 'Aggiungi file' : !repo ? 'Librerie Seafile' : path === '/' ? repo.name : path === TRASH ? 'Eliminati da qui' : path.split('/').at(-2);
   $('sea-up').hidden = top;
   if (!top) $('sea-up-text').textContent = path === '/' ? 'Librerie' : up(path) === '/' ? repo.name : up(path).split('/').at(-2);
   $('sea-gate').hidden = !gate;
@@ -1536,9 +1673,11 @@ function renderSea(list) {
   $('sea-empty').hidden = list.length > 0 || gate;
   $('sea-found').textContent = '';
   $('sea-more').hidden = true;
-  $('sea-list').replaceChildren(...list.map((x) => (place === 'recent' && !repo ? seaFile(PHONE, x.path, x, el('span', '', x.name), inPlace(x))
+  $('sea-list').replaceChildren(...list.map((x) => (path === TRASH ? binRow(x) : place === 'recent' && !repo ? seaFile(PHONE, x.path, x, el('span', '', x.name), inPlace(x))
     : !repo ? seaDir(x.name, x.encrypted && 'Cifrata', { repo: x, path: '/' })
       : x.dir ? seaDir(x.name, null, { repo, path: `${path}${x.name}/` }) : seaFile(repo, path + x.name, x, el('span', '', x.name)))));
+  const bin = place === 'phone' && path === '/' && !gate ? D.bin().length : 0;
+  if (bin) $('sea-list').append(seaDir(`Eliminati da qui (${bin})`, null, { repo: PHONE, path: TRASH }));
   countSea();
   $('sea-ok').hidden = !seaSink;
   sea.scrollTop = 0;
@@ -1564,7 +1703,7 @@ function searchSea(keep) {
   const q = Q.parse($('sea-find').value), f = { kind: $('q-kind').value, lib: $('q-lib').value, sort: $('q-sort').value, from: daySeconds($('q-from').value), to: daySeconds($('q-to').value, 1), ...SIZES[$('q-size').value] };
   countFilters();
   if (!Q.active(q, f)) { if ($('sea-list').dataset.found) renderSea(shownList); return; }
-  const { total, items } = Q.search([...D.libs(), ...X.all()], q, f, limit);
+  const { total, items: found } = Q.search([...D.libs(), ...X.all()], q, f, limit), items = found.filter((x) => !gone.has(x.lib + x.path));
   $('sea-list').dataset.found = '1';
   $('sea-up').hidden = true;
   $('sea-gate').hidden = $('sea-pick').hidden = true;
