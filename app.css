@@ -2,21 +2,21 @@
 :root {
   color-scheme: light dark;
   --bg: #e8edf3; --panel: #fff; --ink: #16202b; --soft: #566474; --line: #dbe2ea;
-  --accent: #2b4bd6; --on-accent: #fff; --late: #b8321a; --pin: #a85d00; --pin-bg: #ffe9c4;
+  --accent: #2b4bd6; --on-accent: #fff; --late: #b8321a; --pin: #a85d00; --pin-bg: #ffe9c4; --tone: 40%; --tone-soft: 48%;
   --top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
   --bot: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme=light]) {
     --bg: #10161d; --panel: #1a232d; --ink: #e9eef4; --soft: #9dabba; --line: #2b3743;
-    --accent: #93a8ff; --on-accent: #101a45; --late: #ff9a83; --pin: #ffc561; --pin-bg: #43320f;
+    --accent: #93a8ff; --on-accent: #101a45; --late: #ff9a83; --pin: #ffc561; --pin-bg: #43320f; --tone: 66%; --tone-soft: 62%;
   }
 }
 :root[data-theme=light] { color-scheme: light; }
 :root[data-theme=dark] {
     color-scheme: dark;
     --bg: #10161d; --panel: #1a232d; --ink: #e9eef4; --soft: #9dabba; --line: #2b3743;
-    --accent: #93a8ff; --on-accent: #101a45; --late: #ff9a83; --pin: #ffc561; --pin-bg: #43320f;
+    --accent: #93a8ff; --on-accent: #101a45; --late: #ff9a83; --pin: #ffc561; --pin-bg: #43320f; --tone: 66%; --tone-soft: 62%;
 }
 *, *::before, *::after { box-sizing: border-box; }
 * { margin: 0; }
@@ -202,12 +202,11 @@ form > .actions { position: sticky; bottom: 0; z-index: 1; background: var(--pan
 .cal-day { min-width: 0; height: 50px; padding: 0; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
 .cal-day.out { color: var(--soft); opacity: .55; }
 .cal-day.today { color: var(--accent); font-weight: 800; }
-.cal-day[aria-pressed=true] { background: var(--accent); color: var(--on-accent); opacity: 1; }
+.cal-day.late > span:first-child { color: var(--late); }
+.cal-day[aria-pressed=true] { background: var(--panel); box-shadow: inset 0 0 0 2px var(--accent); font-weight: 800; opacity: 1; }
 .dots { display: flex; gap: 3px; height: 6px; margin-top: 2px; }
-.dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.dots .late { background: var(--late); }
+.dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--c, var(--soft)); }
 .dots .was { background: var(--line); }
-.cal-day[aria-pressed=true] i { background: currentColor; }
 p.none { color: var(--soft); padding: 0 .25rem; margin-top: .5rem; }
 
 .card { background: var(--panel); border-radius: 16px; padding: 1rem; display: grid; gap: .75rem; justify-items: start; }
@@ -274,7 +273,7 @@ img.ext { object-fit: cover; }
 #p-delete.sure { padding-left: .75rem; background: var(--late); color: var(--panel); border-radius: 12px; }
 #p-links:empty, #p-rel-list:empty { display: none; }
 a.chip { display: inline-flex; align-items: center; text-decoration: none; overflow-wrap: anywhere; }
-.dots .again { background: none; border: 1.5px solid var(--accent); }
+.dots .again { background: none; border: 1.5px solid var(--c, var(--soft)); }
 .primary:disabled { opacity: .5; }
 #rep-custom { margin-top: .75rem; }
 fieldset > .field { margin-top: .5rem; }
@@ -306,3 +305,13 @@ html { scroll-padding-top: var(--top); }
 #peek-name { font-weight: 700; overflow-wrap: anywhere; }
 #peek-note:empty { display: none; }
 .file-main, .sea-file { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.row.tinted { box-shadow: inset 4px 0 var(--c); }
+.row.tinted:first-child { border-top-left-radius: inherit; }
+.title.tinted::before, h1.tinted::before { content: ''; display: inline-block; width: .7em; height: .7em; margin-right: .5em; border-radius: 50%; background: var(--c); }
+h1.tinted::before { width: .55em; height: .55em; margin-right: .35em; vertical-align: .06em; }
+.swatch { flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--c); border: 6px solid var(--panel); }
+.swatch[aria-pressed=true] { box-shadow: 0 0 0 3px var(--ink); }
+.swatch.taken::after { content: ''; display: block; width: 8px; height: 8px; margin: auto; border-radius: 50%; background: var(--panel); }
+#color-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: .5rem; justify-items: center; margin: .5rem 0 1rem; }
+.pair:has(> #d-person) { margin-bottom: .75rem; }
+.pair > #d-person, .pair > #d-color { margin: 0; }

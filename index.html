@@ -95,7 +95,7 @@
 </div>
 <div id="dossier-one" hidden>
   <button id="d-back" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg>Tutte le relazioni</button>
-  <button id="d-person" class="chip" type="button"></button>
+  <div class="pair"><button id="d-person" class="chip" type="button"></button><button id="d-color" class="chip" type="button">Colore</button></div>
   <div id="d-parts" class="segments" role="group" aria-label="Parti della relazione">
     <button id="p-todo" type="button"></button>
     <button id="p-file" type="button"></button>
@@ -374,6 +374,14 @@
     <p id="sea-busy" class="small" role="status"></p>
     <p id="sea-error" class="error" role="alert" hidden></p>
     <div class="actions"><button id="sea-close" class="text" type="button">Chiudi</button><button id="sea-ok" class="primary" type="submit"></button></div>
+  </form>
+</dialog>
+<dialog id="colors" aria-labelledby="colors-title">
+  <form method="dialog">
+    <h2 id="colors-title" tabindex="-1"></h2>
+    <div id="color-list"></div>
+    <p class="small">I colori con il punto sono già usati: se ne scegli uno, le due relazioni se lo scambiano.</p>
+    <div class="actions"><button id="close-colors" class="text" type="button">Chiudi</button></div>
   </form>
 </dialog>
 <dialog id="viewer" aria-label="Immagine">
