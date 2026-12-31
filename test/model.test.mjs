@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as M from '../src/model.js';
 import { serverUrl } from '../src/seafile.js';
 import * as Q from '../src/search.js';
+import { decode, kindOf } from '../src/peek.js';
 const now = new Date(2026, 11, 29, 15, 0).getTime();
 const T = (o) => ({ ...M.newTodo({ title: 'x' }, now), ...o });
 
@@ -195,4 +196,8 @@ test('ricerca nei file', () => {
   const [hit] = Q.search([lib], Q.parse('nota')).items; assert.deepEqual([hit.path, hit.folder, hit.size, hit.dir], ['/Città/nota fattura 2025.docx', '/Città/', 30, false]);
   assert.equal(Q.active(Q.parse('  '), {}), false); assert.equal(Q.active(Q.parse('-'), {}), false);
   assert.deepEqual(Q.marks('Così è', ['cosi']), [['Così', true], [' è', false]]);
+});
+test('anteprima: tipo e lettere accentate', () => {
+  assert.deepEqual(['a.PDF', 'b.jpeg', 'c.txt', 'd.docx', 'e'].map((name) => kindOf({ name })), ['pdf', 'image', 'text', null, null]); assert.equal(kindOf({ name: 'x', type: 'text/x' }), 'text');
+  const b = new TextEncoder().encode('perché'); assert.equal(decode(b), 'perché'); assert.equal(decode(b.slice(0, -1), true), 'perch'); assert.equal(decode(Uint8Array.of(0xe9, 0x20)), 'é ');
 });

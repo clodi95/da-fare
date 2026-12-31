@@ -11,6 +11,7 @@ import * as P from './people.js';
 import * as S from './seafile.js';
 import * as X from './seaindex.js';
 import * as Q from './search.js';
+import * as K from './peek.js';
 import * as B from './backup.js';
 import * as F from './folders.js';
 import { wheel } from './wheel.js';
@@ -52,11 +53,12 @@ const save = async (t, images = [], metas = [], blobs = []) => {
   return saved;
 };
 const putFiles = (list) => { files = [...files.filter((f) => !list.some((n) => n.id === f.id)), ...list]; };
-const filesOf = (t) => files.filter((f) => f.todo === t.id);
+const attached = (t) => files.filter((f) => f.todo === t.id);
+const filesOf = (t) => attached(t).filter((f) => !f.shot); // le immagini il todo le mostra a parte
 // I file restano nel dossier e ricordano da quale todo vengono.
 const left = (f, t) => ({ ...f, folder: t.folder ?? null, title: t.title });
 const remove = (t) => serial(async () => {
-  const kept = filesOf(t).map((f) => left(f, t));
+  const kept = attached(t).map((f) => left(f, t));
   await db.del(t.id, kept);
   putFiles(kept);
   todos = todos.filter((x) => x.id !== t.id);
@@ -103,6 +105,17 @@ async function takeInbox() {
 async function load() {
   [todos, folders, files, people] = await Promise.all([db.all(), db.folders(), db.files(), db.people()]);
   files = files.filter((f) => !f.gone);
+  // Le immagini aggiunte prima della 1.13, o riprese da una copia, non sono ancora tra i file.
+  const have = new Set(files.map((f) => f.id));
+  for (const t of todos) for (const id of t.images ?? []) {
+    if (have.has(id)) continue;
+    const i = await db.image(id);
+    if (!i) continue;
+    const f = { ...left(A.ofImage(i, t.createdAt), t), todo: t.id };
+    await db.putFile(f);
+    files.push(f);
+    have.add(id);
+  }
   if (filter && !folders.some((f) => f.id === filter)) filter = null;
   if (inside && inside !== F.NONE && !folders.some((f) => f.id === inside)) inside = null;
 }
@@ -328,6 +341,7 @@ function renderDossier() {
   if (list.length) {
     const ul = el('ul');
     ul.append(...list.map(fileRow));
+    if (list.some((f) => K.kindOf(f) === 'pdf')) K.warm();
     $('d-list').append(ul);
   } else {
     const e = el('div', 'empty');
@@ -519,8 +533,15 @@ function fileMain(f, meta) {
   b.type = 'button';
   const text = el('span', 'file-text');
   text.append(el('span', 'title', f.name), ...meta.filter(Boolean).map((m) => el('span', 'due', m)));
-  b.append(el('span', 'ext', A.ext(f.name)), text);
+  let mark = el('span', 'ext', A.ext(f.name));
+  if (f.shot) {
+    mark = el('img', 'ext');
+    mark.alt = '';
+    img.thumbUrl(f.id).then((u) => { if (u) mark.src = u; }).catch(console.warn);
+  }
+  b.append(mark, text);
   b.onclick = () => openFile(f);
+  if (K.kindOf(f)) peeks.set(b, localSource(f));
   return b;
 }
 const iconButton = (name, label, act) => {
@@ -539,17 +560,53 @@ function fileRow(f) {
     from && `Dal todo: ${from}`, place && place !== inside && F.pathOf(folders, place)]),
   iconButton('down', `${isNative ? 'Salva o invia' : 'Scarica'}: ${f.name}`, () => sendFile(f)),
   iconButton('trash', `Elimina: ${f.name}`, () => {
-    serial(async () => { await db.putFile({ ...f, gone: true }); files = files.filter((x) => x.id !== f.id); render(); });
-    toast('File eliminato', () => serial(async () => { await db.putFile(f); putFiles([f]); render(); }));
+    // Un'immagine sparisce anche dal suo todo, al suo posto se si annulla.
+    const at = f.shot && f.todo ? byId(f.todo)?.images?.indexOf(f.id) ?? -1 : -1;
+    const change = (meta, edit) => serial(async () => {
+      const now = at >= 0 && byId(f.todo), next = now && { ...now, images: edit(now.images ?? []) };
+      if (next) { await db.put(next, [], [meta]); todos = todos.map((x) => (x.id === next.id ? next : x)); } else await db.putFile(meta);
+      files = files.filter((x) => x.id !== f.id);
+      if (!meta.gone) putFiles([meta]);
+      render();
+    });
+    change({ ...f, gone: true }, (l) => l.filter((x) => x !== f.id));
+    toast('File eliminato', () => change(f, (l) => l.toSpliced(at, 0, f.id)));
   }));
   return li;
 }
-async function contentOf(f) {
-  leaving();
+async function blobOf(f) {
   const b = freshFiles.find((x) => x.meta.id === f.id)?.blob ?? await db.blob(f.id);
   if (!b) throw new Error('contenuto mancante');
   return b;
 }
+const contentOf = (f) => { leaving(); return blobOf(f); };
+
+/* ---------- anteprima tenendo premuto ---------- */
+const peek = $('peek'), peeks = new WeakMap(); // riga o tasto -> da dove leggere il file
+const localSource = (f) => ({ key: f.id, name: f.name, type: f.type, size: f.size, all: () => blobOf(f), head: async (n) => (await blobOf(f)).slice(0, n) });
+const peekWidth = () => Math.round(Math.min(innerWidth, 640) * Math.min(devicePixelRatio, 2));
+let peekRun = 0;
+async function showPeek(src) {
+  const run = ++peekRun;
+  $('peek-name').textContent = src.name;
+  $('peek-note').textContent = 'Carico…';
+  $('peek-body').replaceChildren();
+  if (!peek.open) peek.showModal();
+  try {
+    const { node, note } = await K.load(src, peekWidth());
+    if (run !== peekRun) return;
+    $('peek-body').replaceChildren(node);
+    $('peek-note').textContent = note;
+  } catch (e) {
+    console.warn(e);
+    if (run !== peekRun) return;
+    $('peek-note').textContent = e.name === 'PasswordException' ? 'Questo PDF è protetto da una password.' : e.code === 'format' ? 'Questo formato non si può mostrare qui.'
+      : e.code ? seaText(e) : 'Non riesco a mostrare questo file.';
+  }
+}
+K.holdable(document.body, (at) => peeks.get(at.closest?.('.file-main, .sea-file')), (src) => K.load(src, peekWidth()).catch(() => {}), showPeek);
+peek.onclick = () => peek.close();
+peek.onclose = () => { peekRun++; $('peek-body').replaceChildren(); };
 const fileFailed = (e) => { console.error(e); const m = 'Non riesco ad aprire questo file.'; if (sheet.open) sheetError(m); else toast(m); };
 async function sendFile(f) {
   try {
@@ -794,7 +851,7 @@ $('notify-on').onclick = async () => {
 $('export').onclick = () => serial(async () => {
   leaving();
   const metas = (await db.files()).filter((f) => !f.gone);
-  const contents = (await Promise.all(metas.map(async (f) => ({ ...f, blob: await db.blob(f.id) })))).filter((f) => f.blob);
+  const contents = (await Promise.all(metas.map(async (f) => ({ ...f, blob: f.shot ? new Blob([]) : await db.blob(f.id) })))).filter((f) => f.blob);
   const data = B.pack(await db.all(), await db.folders(), await db.images(), contents, await db.people());
   const name = `da-fare-${M.toDateInput(Date.now())}.dafare`;
   if (isNative) return A.share(data, name, 'Salva la copia');
@@ -1051,7 +1108,7 @@ function renderShots() {
     x.type = 'button';
     x.setAttribute('aria-label', `Togli immagine ${i + 1}`);
     x.append(icon('close'));
-    x.onclick = () => { shots = shots.filter((s) => s !== id); renderShots(); };
+    x.onclick = () => { shots = shots.filter((s) => s !== id); renderShots(); renderAtts(); };
     w.append(open, x);
     return w;
   }));
@@ -1067,9 +1124,10 @@ function addFiles(files) {
         const i = await img.fromFile(f);
         if (forSheet !== fresh) return; // scheda chiusa nel frattempo
         img.remember(i);
-        fresh.push(i);
+        fresh.push({ ...i, name: f.name });
         shots.push(i.id);
         renderShots();
+        renderAtts();
       } catch (e) {
         console.warn(e);
         sheetError('Non riesco ad aprire questa immagine. Prova con un’altra.');
@@ -1083,11 +1141,11 @@ function renderAtts() {
     li.append(fileMain(f, [A.fmtSize(f.size)]), iconButton('close', `Togli dal todo: ${f.name}`, () => { atts = atts.filter((x) => x.id !== f.id); renderAtts(); }));
     return li;
   }));
-  const gone = editing && filesOf(editing).some((f) => !atts.some((x) => x.id === f.id));
+  const gone = editing && attached(editing).some((f) => !(f.shot ? shots.includes(f.id) : atts.some((x) => x.id === f.id)));
   const where = $('f-folder').value ? 'nella sezione File della relazione' : 'in Relazioni, alla voce "Senza relazione",';
-  $('att-note').hidden = !atts.length && !gone;
-  $('att-note').textContent = gone ? `Il file tolto resta ${where}. Da lì puoi eliminarlo.`
-    : `I file restano ${where} anche quando il todo è concluso o eliminato.`;
+  $('att-note').hidden = !atts.length && !shots.length && !gone;
+  $('att-note').textContent = gone ? `Ciò che hai tolto resta ${where}. Da lì puoi eliminarlo.`
+    : `Immagini e file restano ${where} anche quando il todo è concluso o eliminato.`;
 }
 $('f-folder').addEventListener('change', renderAtts);
 // Dove finiscono i file scelti: nella scheda aperta, o direttamente nella relazione. add risponde false se non servono più.
@@ -1171,6 +1229,7 @@ function openSea(to) {
   path = '/';
   shownList = [];
   sea.showModal();
+  K.warm();
   if (S.account()) { X.load(); browse(); } else seaLogin();
 }
 function seaPage(name) {
@@ -1241,7 +1300,7 @@ function seaDir(name, sub, to) {
   return li;
 }
 function seaFile(at, full, x, name, where) {
-  const li = el('li'), l = el('label', 'switch'), i = el('input'), t = el('span', 'pick-text');
+  const li = el('li'), l = el('label', 'switch sea-file'), i = el('input'), t = el('span', 'pick-text');
   const key = `${at.id}${full}`, max = S.maxSize(at, A.MAX), big = x.size > max;
   i.type = 'checkbox';
   i.dataset.key = key;
@@ -1251,6 +1310,7 @@ function seaFile(at, full, x, name, where) {
   const about = [x.time && new Date(x.time * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' }), big ? `${A.fmtSize(x.size)}, troppo grande: il massimo è ${max / 2 ** 20} MB` : A.fmtSize(x.size)];
   t.append(name, el('span', 'due', about.filter(Boolean).join(' · ')));
   if (where) t.append(el('span', 'due', where));
+  if (K.kindOf(x)) peeks.set(l, S.source(at, full, x));
   l.append(t, i);
   li.append(l);
   return li;
@@ -1617,8 +1677,9 @@ $('form').onsubmit = async (e) => {
       : { ...M.newTodo({ title, due, pinned }), repeat, images, folder };
     const added = freshFiles.filter((n) => atts.some((f) => f.id === n.meta.id));
     const metas = [...added.map((n) => ({ ...left(n.meta, t), todo: t.id })),
-      ...filesOf(t).filter((f) => !atts.some((x) => x.id === f.id)).map((f) => ({ ...left(f, t), todo: null }))];
-    if (await save(t, extra, metas, added.map((n) => ({ id: n.meta.id, blob: n.blob })))) sheet.close();
+      ...extra.map((i) => ({ ...left(A.ofImage(i, Date.now(), i.name), t), todo: t.id })),
+      ...attached(t).filter((f) => !(f.shot ? images.includes(f.id) : atts.some((x) => x.id === f.id))).map((f) => ({ ...left(f, t), todo: null }))];
+    if (await save(t, extra.map(({ id, full, thumb }) => ({ id, full, thumb })), metas, added.map((n) => ({ id: n.meta.id, blob: n.blob })))) sheet.close();
     else sheetError('Non salvato: forse lo spazio sul telefono è finito. Togli un allegato e riprova.');
   } finally { busy = false; }
 };

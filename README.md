@@ -38,6 +38,9 @@ deve accettare richieste da altri siti (CORS) e Seafile di suo non lo fa; l'app 
 La ricerca su Seafile lavora su un indice di nomi, percorsi, date e dimensioni tenuto sul dispositivo (`src/seaindex.js`, `src/search.js`).
 Si aggiorna quando apri Seafile e rilegge solo le cartelle cambiate. Le librerie cifrate restano fuori; scollegando Seafile l'indice si cancella.
 
+Tenendo premuto un file si apre un'anteprima (`src/peek.js`): immagini, testo e prima pagina dei PDF (pdf.js, caricato solo quando serve).
+Da Seafile si scaricano solo la miniatura o i pezzi necessari.
+
 ## Percorso
 
 Ogni todo va da inizio a concluso, con in mezzo gli stati intermedi: tappe raggiunte e cambi di scopo, con data e ora. Il nuovo scopo diventa il titolo

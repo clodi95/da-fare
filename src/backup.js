@@ -80,7 +80,10 @@ export async function unpack(file) {
       from: str(t.mail.from, 300), ...(str(t.mail.app, 100) && { app: str(t.mail.app, 100) }), text: str(t.mail.text, 4000) ?? '', link: FAIRMAIL.test(t.mail.link) ? t.mail.link : null,
     } }),
   }));
-  const files = arr(d.files).map((f) => ({
+  // Le immagini dei todo compaiono anche tra i file: il contenuto è quello dell'immagine.
+  const fulls = new Map(images.map((i) => [i.id, i.full]));
+  const files = arr(d.files).filter((f) => f.shot !== true || fulls.has(f.id)).map((f) => (f.shot === true ? { ...f, blob: fulls.get(f.id) } : f)).map((f) => ({
+    ...(f.shot === true && { shot: true }),
     id: f.id, name: cleanName(f.name), type: /^[\w.+-]+\/[\w.+-]+$/.test(f.type) ? f.type : 'application/octet-stream', size: f.blob.size,
     addedAt: num(f.addedAt) ?? Date.now(), todo: str(f.todo, 100), title: str(f.title, 300), folder: folderIds.has(f.folder) ? f.folder : null, blob: f.blob,
   }));

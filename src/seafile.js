@@ -106,45 +106,88 @@ export async function unlock(repo, password) {
 
 const TYPES = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', txt: 'text/plain', csv: 'text/csv', md: 'text/markdown', mp3: 'audio/mpeg', mp4: 'video/mp4', zip: 'application/zip',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
-async function webGet(url) {
-  const r = await fetch(url, { credentials: 'omit' }).catch(() => { throw new SeaError('net'); });
-  if (!r.ok) throw new SeaError('server', r.status);
-  return r.blob().catch(() => { throw new SeaError('net'); });
+// Un pezzo del file, [da, a). Se il server manda tutto il file (librerie cifrate) lo dice whole.
+async function part(url, from, to) {
+  const Range = `bytes=${from}-${to - 1}`;
+  if (!isNative) {
+    const r = await fetch(url, { credentials: 'omit', headers: { Range } }).catch(() => { throw new SeaError('net'); });
+    if (!r.ok) throw new SeaError(r.status === 404 ? 'gone' : 'server', r.status);
+    return { blob: await r.blob().catch(() => { throw new SeaError('net'); }), whole: r.status === 200 };
+  }
+  const r = await CapacitorHttp.request({ url, method: 'GET', responseType: 'blob', headers: { 'Accept-Encoding': 'identity', Range }, connectTimeout: 12000, readTimeout: 60000 })
+    .catch((e) => { console.warn(e); throw new SeaError('net'); });
+  if (![200, 206].includes(r.status) || typeof r.data !== 'string') throw new SeaError('server', r.status);
+  return { blob: await bytes(r.data), whole: r.status === 200 };
 }
+const bytes = async (base64) => (await fetch(`data:application/octet-stream;base64,${base64.replace(/\s/g, '')}`)).blob();
 // Il telefono passa i dati come testo base64: a pezzi, per non riempire la memoria.
 const PART = 4 * 2 ** 20;
-async function nativeGet(url, size) {
+async function getAll(url, size) {
   const parts = [];
   for (let from = 0; from < size;) {
-    const r = await CapacitorHttp.request({ url, method: 'GET', responseType: 'blob', headers: { 'Accept-Encoding': 'identity', Range: `bytes=${from}-${Math.min(from + PART, size) - 1}` }, connectTimeout: 12000, readTimeout: 60000 })
-      .catch((e) => { console.warn(e); throw new SeaError('net'); });
-    if (!(r.status === 206 || (r.status === 200 && !from)) || typeof r.data !== 'string') throw new SeaError('server', r.status);
-    const b = await (await fetch(`data:application/octet-stream;base64,${r.data.replace(/\s/g, '')}`)).blob();
-    if (!b.size) throw new SeaError('server');
-    parts.push(b);
-    from += b.size;
-    if (r.status === 200) break; // librerie cifrate: il server manda sempre il file intero
+    const { blob, whole } = await part(url, from, Math.min(from + PART, size));
+    if (whole && blob.size === size) return blob;
+    if (whole || !blob.size) throw new SeaError('server');
+    parts.push(blob);
+    from += blob.size;
   }
   return new Blob(parts);
 }
 // I file delle librerie cifrate arrivano in un colpo solo, quindi nell'app il limite è più basso.
 export const maxSize = (repo, max) => (isNative && repo.encrypted ? Math.min(max, 20 * 2 ** 20) : max);
-export async function download(repo, path, size) {
+const links = new Map(); // gli indirizzi per scaricare valgono circa un'ora
+async function linkOf(repo, path) {
+  const key = repo + path, had = links.get(key);
+  if (had && Date.now() - had.at < 6e5) return had.link;
   let link = await api(`repos/${repo}/file/?p=${encodeURIComponent(path)}&reuse=1`);
   if (typeof link !== 'string') throw new SeaError('server');
   if (link.includes('\\')) try { link = JSON.parse(`"${link}"`); } catch { /* già a posto */ }
   if (!/^https?:\/\//.test(link)) throw new SeaError('server');
   const { server } = account();
   if (server.startsWith('https:') && new URL(link).host === new URL(server).host) link = link.replace(/^http:/, 'https:');
-  const name = path.slice(path.lastIndexOf('/') + 1), type = TYPES[name.split('.').pop().toLowerCase()] ?? 'application/octet-stream';
-  const fetchAll = (url) => (isNative ? nativeGet(url, size) : webGet(url));
-  let blob;
-  try { blob = await fetchAll(link); } catch (e) {
-    // Il server può dare un indirizzo che da qui non si raggiunge: si riprova con quello scritto dall'utente.
-    const u = new URL(link), other = new URL(server).origin + u.pathname + u.search;
-    if (e.code !== 'net' || other === link) throw e;
-    blob = await fetchAll(other);
+  links.set(key, { link, at: Date.now() });
+  return link;
+}
+let rebase = false; // il server dà un indirizzo che da qui non si raggiunge: si usa quello scritto dall'utente
+async function fromServer(repo, path, get) {
+  const link = await linkOf(repo, path), u = new URL(link), other = new URL(account().server).origin + u.pathname + u.search;
+  if (rebase) return get(other);
+  try { return await get(link); } catch (e) {
+    if (e.code !== 'net' || other === link) { links.delete(repo + path); throw e; }
+    const r = await get(other);
+    rebase = true;
+    return r;
   }
+}
+export async function download(repo, path, size) {
+  const name = path.slice(path.lastIndexOf('/') + 1), type = TYPES[name.split('.').pop().toLowerCase()] ?? 'application/octet-stream';
+  const blob = size ? await fromServer(repo, path, (url) => getAll(url, size)) : new Blob([]);
   if (blob.size !== size) throw new SeaError('server');
   return new File([blob], name, { type });
+}
+
+// Per l'anteprima (vedi peek.js): miniatura fatta dal server, o solo i pezzi che servono.
+export function source(lib, path, x) {
+  let whole = null; // promessa del file intero, se il server non sa mandarne un pezzo
+  const all = () => (whole ??= download(lib.id, path, x.size).catch((e) => { whole = null; throw e; }));
+  const range = async (from, to) => {
+    if (whole || lib.encrypted) return (await all()).slice(from, to);
+    const r = await fromServer(lib.id, path, (url) => part(url, from, to));
+    return r.whole ? r.blob.slice(from, to) : r.blob;
+  };
+  return {
+    key: `${lib.id}${path} ${x.time}`, name: x.name, size: x.size, all, range, head: (n) => range(0, Math.min(n, x.size)),
+    ...(!lib.encrypted && { thumb: () => thumbnail(lib.id, path) }),
+  };
+}
+async function thumbnail(repo, path) {
+  const { server, token } = account(), url = `${server}/api2/repos/${repo}/thumbnail/?p=${encodeURIComponent(path)}&size=1024`, headers = { Authorization: `Token ${token}` };
+  if (!isNative) {
+    const r = await fetch(url, { headers, credentials: 'omit' });
+    if (!r.ok) throw new SeaError('server', r.status);
+    return r.blob();
+  }
+  const r = await CapacitorHttp.request({ url, method: 'GET', responseType: 'blob', headers, connectTimeout: 12000, readTimeout: 30000 });
+  if (r.status !== 200 || typeof r.data !== 'string') throw new SeaError('server', r.status);
+  return bytes(r.data);
 }

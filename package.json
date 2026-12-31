@@ -1,7 +1,7 @@
 {
   "name": "da-fare",
-  "version": "1.12.0",
-  "build": 13,
+  "version": "1.13.0",
+  "build": 14,
   "minNative": 10,
   "scripts": {
     "test": "node --test test/model.test.mjs && node test/native.mjs && node test/seafile.mjs",
@@ -23,6 +23,7 @@
     "@capacitor/cli": "^9.2.1",
     "@fontsource-variable/atkinson-hyperlegible-next": "^6.0.0",
     "esbuild": "^0.28.2",
+    "pdfjs-dist": "^6.5.438",
     "playwright": "^1.66.1"
   },
   "type": "module",

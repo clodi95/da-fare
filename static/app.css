@@ -238,6 +238,7 @@ p.none { color: var(--soft); padding: 0 .25rem; margin-top: .5rem; }
 .file-text { min-width: 0; }
 .file-text .title { display: block; overflow-wrap: anywhere; }
 .ext { flex: none; width: 46px; height: 46px; display: grid; place-items: center; border-radius: 10px; background: var(--bg); color: var(--accent); font-size: .72rem; font-weight: 700; }
+img.ext { object-fit: cover; }
 #atts { background: none; border-radius: 0; }
 #atts .file-main { padding-left: 0; }
 #atts:not(:empty) { margin-bottom: .5rem; }
@@ -298,3 +299,10 @@ mark { background: none; color: var(--accent); font-weight: 700; }
 /* La barra di stato del telefono è trasparente: sotto resta sempre lo sfondo, non la pagina che scorre. */
 body::before { content: ''; position: fixed; inset: 0 0 auto; height: var(--top); background: var(--bg); z-index: 2; }
 html { scroll-padding-top: var(--top); }
+#peek { margin: auto; width: fit-content; min-width: min(16rem, 80vw); max-width: min(94vw, 40rem); max-height: calc(100dvh - var(--top) - var(--bot) - 1.5rem); border-radius: 16px; padding: .75rem; touch-action: manipulation; }
+#peek-body > * { display: block; max-width: 100%; margin: 0 auto .5rem; border-radius: 8px; }
+#peek-body > img, #peek-body > canvas { max-height: calc(100dvh - var(--top) - var(--bot) - 8rem); background: #fff; }
+#peek-body > pre { font: .85rem/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+#peek-name { font-weight: 700; overflow-wrap: anywhere; }
+#peek-note:empty { display: none; }
+.file-main, .sea-file { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }

@@ -14,6 +14,13 @@ export function cleanName(name) {
   return base + ext || 'file';
 }
 export const ext = (name) => (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? 'file').toUpperCase();
+// Un'immagine di un todo vista come file: stesso id, contenuto in "images".
+export function ofImage(i, addedAt, original = '') {
+  const kind = { 'image/png': 'png', 'image/jpeg': 'jpg' }[i.full.type] ?? 'webp', base = original.replace(/\.[a-z0-9]{1,5}$/i, '');
+  const day = new Date(addedAt).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' });
+  // "image" è il nome che il browser dà a ciò che si incolla.
+  return { id: i.id, name: cleanName(`${!base || base === 'image' ? `Immagine del ${day}` : base}.${kind}`), type: i.full.type, size: i.full.size, addedAt, shot: true };
+}
 export function fmtSize(n) {
   if (n < 1024) return `${n} byte`;
   const mb = n / 2 ** 20;

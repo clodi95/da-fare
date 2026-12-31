@@ -35,8 +35,8 @@ const fake = createServer(async (q, r) => {
     const { data, enc } = links.get(u.pathname) ?? {}, m = /bytes=(\d+)-(\d+)/.exec(q.headers.range ?? '');
     if (!data) { r.writeHead(404); return r.end(); }
     r.setHeader('content-type', 'application/octet-stream');
-    if (!m || enc) return r.end(data);
-    r.writeHead(206); return r.end(data.subarray(+m[1], +m[2] + 1));
+    if (!m || enc) { sentBytes += data.length; return r.end(data); }
+    const cut = data.subarray(+m[1], +m[2] + 1); sentBytes += cut.length; r.writeHead(206); return r.end(cut);
   }
   if (u.pathname === '/api2/auth-token/') {
     if (form.get('username') !== USER || form.get('password') !== PASS) return json(r, 400, { non_field_errors: ['Unable to login with provided credentials.'] });
@@ -51,6 +51,7 @@ const fake = createServer(async (q, r) => {
   if (!what && q.method === 'GET') return json(r, 200, { file_count: lib.count ?? 9, root: idOf(lib, '/') });
   if (!what) { opened = form.get('password') === LOCK; return opened ? json(r, 200, 'success') : json(r, 400, { error_msg: 'Incorrect password' }); }
   if (lib.encrypted && !opened) return json(r, 440, { error_msg: 'Library password is needed.' });
+  if (what === 'thumbnail') { if (!path.endsWith('vera.jpg')) return json(r, 400, {}); r.writeHead(200, { 'content-type': 'image/jpeg' }); return r.end(photo); }
   if (what === 'dir' && u.searchParams.get('recursive')) return json(r, 200, Object.keys(lib.dirs).flatMap((p) => entries(lib, p).map((x) => ({ ...x, parent_dir: p === '/' ? p : p.slice(0, -1) }))));
   if (what === 'dir') return lib.dirs[path] ? json(r, 200, entries(lib, path)) : json(r, 404, {});
   const cut = path.lastIndexOf('/') + 1, name = path.slice(cut), at = `/seafhttp/files/${links.size}/${encodeURIComponent(name)}`;
@@ -69,6 +70,17 @@ const http = async ({ url, method, headers, data, responseType }) => {
 };
 
 const browser = await chromium.launch({ executablePath: process.env.PW_EXE }), out = process.argv[2];
+// Un PDF di più pagine con immagini pesanti e una foto grande, per l'anteprima.
+let pdf, photo;
+{
+  const p = await browser.newPage();
+  const noise = (w, h) => p.evaluate(async ([w, h]) => { const c = Object.assign(document.createElement('canvas'), { width: w, height: h }), x = c.getContext('2d'), d = x.createImageData(w, h); for (let i = 0; i < d.data.length; i++) d.data[i] = i % 4 === 3 ? 255 : Math.random() * 255; x.putImageData(d, 0, 0); return c.toDataURL('image/jpeg', 0.9); }, [w, h]);
+  photo = Buffer.from((await noise(1600, 1200)).split(',')[1], 'base64');
+  const pages = []; for (let i = 0; i < 8; i++) pages.push(`<div style="break-after:page"><h1>Contratto, pagina ${i + 1}</h1><p>Le parti concordano quanto segue.</p>${i ? `<img width=400 src="${await noise(900, 900)}">` : ''}</div>`);
+  await p.setContent(pages.join('')); pdf = await p.pdf(); await p.close();
+}
+Object.assign(tree.casa.dirs['/'], real ? {} : { 'contratto.pdf': pdf, 'vera.jpg': photo });
+let sentBytes = 0;
 async function open(native) {
   const c = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'it-IT', colorScheme: native ? 'dark' : 'light' }), p = await c.newPage();
   p.setDefaultTimeout(15000);
@@ -141,25 +153,45 @@ await a.evaluate(() => { document.documentElement.style.removeProperty('--safe-a
 // ricerca
 const names = () => a.locator('#sea-list .pick-text > span:first-child').allTextContents(), ready = (n) => a.waitForSelector(`#sea-index:has-text("copre ${n} file")`);
 const seek = async (t, n) => { await a.fill('#sea-find', t); await a.waitForTimeout(150); await a.waitForFunction((n) => document.querySelectorAll('#sea-list > li').length === n && document.getElementById('sea-list').dataset.found, n); };
-await a.click('#d-sea'); await ready(real ? 5 : '2045'); assert.match(await a.textContent('#sea-index'), /escluse le librerie cifrate/);
+await a.click('#d-sea'); await ready(real ? 7 : 2047); assert.match(await a.textContent('#sea-index'), /escluse le librerie cifrate/);
 await seek('COSI nota', 1); assert.deepEqual(await names(), ['nota è #1 100%.txt']); assert.equal(await a.textContent('#sea-list mark'), 'nota'); assert.match(await a.textContent('#sea-list'), /Casa & lavoro \/ Così è & 100%/); await a.shot('seafile-cerca');
 await a.press('#sea-find', 'Enter'); assert.equal(await a.isVisible('#sea'), true);
 await a.click('#sea-list label'); await seek('dati*', 1); await a.click('#sea-list label'); await a.fill('#sea-find', ''); await a.waitForSelector('#sea-list li:has-text("Segreta")'); assert.equal(await a.textContent('#sea-ok'), 'Aggiungi 2');
 await a.click('#q-more summary'); await a.selectOption('#q-kind', 'dir'); await a.waitForSelector('#sea-list li:has-text("Così")'); await a.click('#q-reset');
-await a.selectOption('#q-lib', { label: 'Casa & lavoro' }); await a.selectOption('#q-size', 'b'); await a.selectOption('#q-sort', 'size'); await a.waitForFunction(() => document.querySelectorAll('#sea-list > li').length === 1); assert.deepEqual(await names(), ['foto grande.jpg']); await a.shot('seafile-filtri');
+await a.selectOption('#q-lib', { label: 'Casa & lavoro' }); await a.selectOption('#q-size', 'b'); await a.fill('#sea-find', 'foto'); await a.selectOption('#q-sort', 'size'); await a.waitForFunction(() => document.querySelectorAll('#sea-list > li').length === 1); assert.deepEqual(await names(), ['foto grande.jpg']); await a.shot('seafile-filtri');
 await a.click('#q-reset'); await seek('segreto', 0); await a.waitForSelector('#sea-empty:text("Nessun file trovato")');
 await seek('cosi -nota', 1); await a.click('.sea-dir'); await a.waitForSelector('#sea-list li:has-text("nota è")'); assert.equal(await a.inputValue('#sea-find'), ''); await a.click('#sea-up'); await a.click('#sea-up');
 if (!real) {
   assert.ok(asked.length > 80); await a.click('.sea-dir:has-text("Grande")'); await a.click('#sea-up'); await a.waitForSelector('#sea-list li:has-text("Segreta")');
   // cambia un file: si rileggono solo le cartelle sopra di lui
   asked = []; tree.grande.dirs['/anno 7/mese/']['nuovo contratto.pdf'] = 5; delete tree.grande.dirs['/'].vuota; delete tree.casa.dirs['/']['vuoto.txt'];
-  await a.click('#sea-close'); await a.click('#d-sea'); await ready(2045); await seek('contratto', 1); assert.deepEqual(asked.map(decodeURIComponent), ['casa/', 'casa/dir/?p=/', 'grande/', 'grande/dir/?p=/', 'grande/dir/?p=/anno 7/', 'grande/dir/?p=/anno 7/mese/']);
+  await a.click('#sea-close'); await a.click('#d-sea'); await ready(2047); await seek('"nuovo contratto"', 1); assert.deepEqual(asked.map(decodeURIComponent), ['casa/', 'casa/dir/?p=/', 'grande/', 'grande/dir/?p=/', 'grande/dir/?p=/anno 7/', 'grande/dir/?p=/anno 7/mese/']);
   await seek('foto', 100); assert.match(await a.textContent('#sea-found'), /2001 risultati|2\.001 risultati/); await a.click('#sea-more'); await a.waitForFunction(() => document.querySelectorAll('#sea-list > li').length === 300);
   tree.casa.dirs['/']['vuoto.txt'] = '';
   // senza rete l'indice salvato funziona ancora
-  await a.click('#sea-close'); await a.reload(); await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); lan = false; await a.click('#d-sea'); await err(a, 'non risponde'); await seek('contratto', 1); lan = true;
+  await a.click('#sea-close'); await a.reload(); await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); lan = false; await a.click('#d-sea'); await err(a, 'non risponde'); await seek('"nuovo contratto"', 1); lan = true;
 }
+await a.fill('#sea-find', ''); if (!real) { await a.click('#sea-close'); await a.click('#d-sea'); }
+// anteprima tenendo premuto
+const hold = async (sel, what) => {
+  const b = await a.locator(sel).first().boundingBox(); await a.mouse.move(b.x + 60, b.y + b.height / 2); const t = Date.now(); await a.mouse.down();
+  await a.waitForFunction((w) => document.querySelector(`#peek[open] #peek-body > ${w}`), what); const ms = Date.now() - t; await a.mouse.up(); await a.waitForTimeout(60);
+  assert.equal(await a.isVisible('#peek'), true); console.log(`anteprima ${sel.slice(-24)}: ${ms} ms`); return ms;
+};
+const shut = async () => { await a.mouse.click(5, 5); await a.waitForSelector('#peek', { state: 'hidden' }); assert.equal(await a.isVisible('#viewer'), false); };
+await a.click('.sea-dir:has-text("Casa")'); await a.waitForSelector('#sea-list li:has-text("contratto")'); sentBytes = 0;
+await hold('#sea-list label:has-text("contratto.pdf")', 'canvas'); assert.match(await a.textContent('#peek-note'), /Pagina 1 di/); await a.shot('anteprima-pdf'); if (!real) assert.ok(sentBytes < pdf.length / 2, `scaricati ${sentBytes} di ${pdf.length}`); await shut(); assert.equal(await a.isChecked('#sea-list li:has-text("contratto") input'), false);
+await hold('#sea-list label:has-text("vera.jpg")', 'img'); await a.shot('anteprima-foto'); await shut(); await hold('#sea-list label:has-text("dati.json")', 'pre'); assert.match(await a.textContent('#peek pre'), /"è"/); await shut();
+assert.ok(await hold('#sea-list label:has-text("contratto.pdf")', 'canvas') < 600); await shut();
 await a.click('#sea-close');
+// tra i file dell'app, anche con il dito
+[pick] = await Promise.all([a.waitForEvent('filechooser'), a.click('#d-file')]); await pick.setFiles([{ name: 'locale.pdf', mimeType: 'application/pdf', buffer: pdf }, { name: 'locale.png', mimeType: 'image/png', buffer: await readFile('www/icons/icon-192.png') }, { name: 'latin.txt', mimeType: 'text/plain', buffer: Buffer.from('perch\xe9', 'latin1') }, { name: 'finto.pdf', mimeType: 'application/pdf', buffer: Buffer.from('niente') }]);
+await a.waitForSelector('.file-main:has-text("finto.pdf")'); await a.evaluate(() => scrollTo(0, 0));
+await hold('.file-main:has-text("locale.pdf")', 'canvas'); await shut(); await hold('.file-main:has-text("locale.png")', 'img'); await shut(); await hold('.file-main:has-text("latin.txt")', 'pre'); assert.equal(await a.textContent('#peek pre'), 'perché'); await a.shot('anteprima-testo'); await shut();
+{ const cdp = await a.context().newCDPSession(a), b = await a.locator('.file-main:has-text("finto.pdf")').boundingBox(), at = { x: b.x + 60, y: b.y + 20 };
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] }); await a.waitForSelector('#peek-note:has-text("Non riesco")'); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await a.waitForTimeout(100); assert.equal(await a.isVisible('#peek'), true); await shut();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] }); await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: at.x, y: at.y - 40 }] }); await a.waitForTimeout(400); assert.equal(await a.isVisible('#peek'), false); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
+for (const n of ['locale.pdf', 'locale.png', 'latin.txt', 'finto.pdf']) { await a.click(`[aria-label="Elimina: ${n}"]`); await a.waitForSelector(`.file-main:has-text("${n}")`, { state: 'detached' }); }
 // nella scheda di un todo
 await a.click('#p-todo'); await a.click('#add'); await a.fill('#f-title', 'Con allegato'); await a.click('#add-sea'); await a.click('.sea-dir:has-text("Casa")'); await a.click('#sea-list label:has-text("dati.json")'); await a.click('#sea-ok');
 await a.waitForSelector('#sea', { state: 'hidden' }); await a.waitForSelector('#atts li:has-text("dati.json")'); await a.shot('scheda-seafile'); await a.click('#save'); await a.click('#p-file'); await a.waitForSelector('#d-list .file:has-text("Dal todo: Con allegato")');

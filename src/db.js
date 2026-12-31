@@ -32,7 +32,8 @@ export const del = (id, files = []) => run('readwrite', ['todos', 'files'], (s, 
   s.delete(id);
 });
 export const files = () => run('readonly', ['files'], (s) => s.getAll());
-export const blob = async (id) => (await run('readonly', ['blobs'], (s) => s.get(id)))?.blob;
+// Le immagini dei todo (shot) hanno il contenuto in "images", senza doppioni.
+export const blob = async (id) => (await run('readonly', ['blobs'], (s) => s.get(id)))?.blob ?? (await image(id))?.full;
 export const addFile = (f, blob) => run('readwrite', ['files', 'blobs'], (fi, bl) => { fi.put(f); bl.put({ id: f.id, blob }); });
 export const putFile = (f) => run('readwrite', ['files'], (s) => s.put(f));
 // I file eliminati (gone) restano fino al prossimo avvio, così "Annulla" li ritrova.
@@ -47,11 +48,14 @@ export const put = (t, images = [], files = [], blobs = []) => run('readwrite', 
   blobs.forEach((b) => bl.put(b));
   return s.put(t);
 });
-// Le immagini di un todo eliminato restano fino al prossimo avvio, così "Annulla" le ritrova.
-export const cleanImages = () => run('readwrite', ['todos', 'images'], (s, im) => {
+// Restano le immagini di un todo o della parte File. Le altre vanno via al prossimo avvio, così "Annulla" le ritrova.
+export const cleanImages = () => run('readwrite', ['todos', 'files', 'images'], (s, fi, im) => {
   s.getAll().onsuccess = (e) => {
     const used = new Set(e.target.result.flatMap((t) => t.images ?? []));
-    im.getAllKeys().onsuccess = (k) => k.target.result.forEach((id) => used.has(id) || im.delete(id));
+    fi.getAll().onsuccess = (f) => {
+      f.target.result.forEach((x) => x.shot && !x.gone && used.add(x.id));
+      im.getAllKeys().onsuccess = (k) => k.target.result.forEach((id) => used.has(id) || im.delete(id));
+    };
   };
 });
 export const folders = () => run('readonly', ['folders'], (s) => s.getAll());
@@ -70,7 +74,7 @@ export const restore = (todos, folders, images, files, people) => run('readwrite
   todos.forEach((t) => td.put(t));
   folders.forEach((f) => fo.put(f));
   images.forEach((i) => im.put(i));
-  files.forEach(({ blob, ...f }) => { fi.put(f); bl.put({ id: f.id, blob }); });
+  files.forEach(({ blob, ...f }) => { fi.put(f); if (!f.shot) bl.put({ id: f.id, blob }); });
 });
 export const people = () => run('readonly', ['people'], (s) => s.getAll());
 export const putPeople = (list) => run('readwrite', ['people'], (s) => { list.forEach((p) => s.put(p)); });
