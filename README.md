@@ -31,6 +31,10 @@ Completare un todo ricorrente lo riporta alla scadenza successiva, contata dalla
 A un todo si allegano file di ogni tipo, fino a 50 MB l'uno. Ogni relazione li raccoglie nella parte File, dove restano anche
 quando il todo è concluso o eliminato, finché non li elimini da lì. Quelli dei todo senza relazione stanno in "Senza relazione".
 
+I file si aggiungono anche direttamente a una relazione, dal dispositivo o da un server Seafile: vengono copiati nell'app e
+restano disponibili offline. Dell'accesso a Seafile si salva il token, mai la password (`src/seafile.js`). Nel browser il server
+deve accettare richieste da altri siti (CORS) e Seafile di suo non lo fa; l'app Android non ha questo limite.
+
 ## Percorso
 
 Ogni todo va da inizio a concluso, con in mezzo gli stati intermedi: tappe raggiunte e cambi di scopo, con data e ora. Il nuovo scopo diventa il titolo

@@ -33,6 +33,7 @@ export const del = (id, files = []) => run('readwrite', ['todos', 'files'], (s, 
 });
 export const files = () => run('readonly', ['files'], (s) => s.getAll());
 export const blob = async (id) => (await run('readonly', ['blobs'], (s) => s.get(id)))?.blob;
+export const addFile = (f, blob) => run('readwrite', ['files', 'blobs'], (fi, bl) => { fi.put(f); bl.put({ id: f.id, blob }); });
 export const putFile = (f) => run('readwrite', ['files'], (s) => s.put(f));
 // I file eliminati (gone) restano fino al prossimo avvio, così "Annulla" li ritrova.
 export const cleanFiles = () => run('readwrite', ['files', 'blobs'], (fi, bl) => {

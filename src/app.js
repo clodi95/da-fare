@@ -8,6 +8,7 @@ import * as img from './images.js';
 import { renderCalendar, selectedDay, goToday } from './calendar.js';
 import * as A from './files.js';
 import * as P from './people.js';
+import * as S from './seafile.js';
 import * as B from './backup.js';
 import * as F from './folders.js';
 import { wheel } from './wheel.js';
@@ -320,6 +321,7 @@ function renderDossier() {
   $('p-todo').textContent = open ? `Todo (${open})` : 'Todo';
   $('p-file').textContent = list.length ? `File (${list.length})` : 'File';
   for (const p of ['todo', 'file']) $(`p-${p}`).setAttribute('aria-pressed', p === part);
+  $('d-add').hidden = part !== 'file' && !none;
   if (part === 'todo') return todoSections($('d-list'), inside);
   if (list.length) {
     const ul = el('ul');
@@ -327,7 +329,7 @@ function renderDossier() {
     $('d-list').append(ul);
   } else {
     const e = el('div', 'empty');
-    e.append(el('p', 'big', 'Ancora nessun file.'), el('p', '', 'Apri un todo di questa relazione e tocca Aggiungi file. I file restano qui anche quando il todo è concluso o eliminato.'));
+    e.append(el('p', 'big', 'Ancora nessun file.'), el('p', '', 'Aggiungili da qui, oppure da un todo di questa relazione. Restano anche quando il todo è concluso o eliminato.'));
     $('d-list').append(e);
   }
 }
@@ -776,6 +778,7 @@ async function renderSettings() {
   $('web-note').hidden = isNative;
   $('about').textContent = isNative ? 'I dati restano sul telefono. Se usi il backup di Google, Android può includere i todo.' : 'I tuoi dati restano su questo dispositivo.';
   renderReading();
+  renderSeaState();
   const ok = await allowed();
   $('notify-state').textContent = ok ? 'Attive' : 'Disattivate: non vedrai né scadenze né todo fissati.';
   $('notify-on').hidden = ok;
@@ -1085,25 +1088,237 @@ function renderAtts() {
     : `I file restano ${where} anche quando il todo è concluso o eliminato.`;
 }
 $('f-folder').addEventListener('change', renderAtts);
-$('add-file').onclick = () => $('f-any').click();
-$('f-any').onchange = () => {
-  const list = [...$('f-any').files], mine = freshFiles;
-  $('f-any').value = '';
+// Dove finiscono i file scelti: nella scheda aperta, o direttamente nella relazione. add risponde false se non servono più.
+function sheetSink() {
+  const mine = freshFiles;
   sheetError('');
-  adding = adding.then(async () => {
-    for (const file of list) {
-      try {
-        const n = await A.fromFile(file);
-        if (mine !== freshFiles) return; // scheda chiusa nel frattempo
-        freshFiles.push(n);
-        atts.push(n.meta);
-        renderAtts();
-      } catch (e) {
-        console.warn(e);
-        sheetError(e instanceof RangeError ? `"${A.cleanName(file.name)}" è troppo grande: il massimo è 50 MB.` : 'Non riesco a leggere questo file. Prova con un altro.');
+  return {
+    add: async (n) => {
+      if (mine !== freshFiles) return false; // scheda chiusa nel frattempo
+      freshFiles.push(n);
+      atts.push(n.meta);
+      renderAtts();
+      return true;
+    },
+    fail: sheetError,
+  };
+}
+function relationSink() {
+  const folder = inside === F.NONE ? null : inside;
+  let n = 0;
+  return {
+    add: async ({ meta, blob }) => {
+      const f = { ...meta, todo: null, title: null, folder };
+      await db.addFile(f, blob);
+      putFiles([f]);
+      render();
+      toast(++n === 1 ? 'File aggiunto' : `${n} file aggiunti`);
+      return true;
+    },
+    fail: toast,
+  };
+}
+async function takeFiles(list, sink) {
+  for (const file of list) {
+    let n;
+    try { n = await A.fromFile(file); } catch (e) {
+      console.warn(e);
+      sink.fail(e instanceof RangeError ? `"${A.cleanName(file.name)}" è troppo grande: il massimo è 50 MB.` : 'Non riesco a leggere questo file. Prova con un altro.');
+      continue;
+    }
+    try { if (!(await sink.add(n))) return; } catch (e) {
+      console.error(e);
+      return sink.fail('Non salvato: forse lo spazio è finito.');
+    }
+  }
+}
+let sink = null;
+const chooseFiles = (to) => { sink = to; leaving(); $('f-any').click(); };
+$('f-any').onchange = () => {
+  const list = [...$('f-any').files], to = sink;
+  $('f-any').value = '';
+  if (to) adding = adding.then(() => takeFiles(list, to));
+};
+$('add-file').onclick = () => chooseFiles(sheetSink());
+$('add-sea').onclick = () => openSea(sheetSink());
+$('d-file').onclick = () => chooseFiles(relationSink());
+$('d-sea').onclick = () => openSea(relationSink());
+
+/* ---------- Seafile ---------- */
+const sea = $('sea');
+let seaSink = null, repo = null, path = '/', picked = new Map(), seaRun = 0; // seaRun: scarta le risposte di una finestra chiusa
+const SEA_ERRORS = {
+  login: 'Accesso rifiutato. Controlla nome utente e password.',
+  otp: 'Il tuo accesso chiede anche il codice a due fattori: scrivilo qui sotto.',
+  password: 'La password della libreria non è giusta.',
+  denied: 'Il server non dà il permesso di aprire questa cartella o questo file.',
+  gone: 'Non trovo questa cartella o questo server. Controlla l’indirizzo.',
+  server: 'Il server ha risposto in modo inatteso. Controlla l’indirizzo e riprova.',
+};
+const seaText = (e) => (e?.code === 'net'
+  ? isNative
+    ? `Il server non risponde. Controlla l’indirizzo e la rete${Capacitor.isPluginAvailable('LocalNet') ? ' o la VPN.' : '. Se il server è nella rete di casa o usa http, serve l’APK 1.11.'}`
+    : 'Il server non risponde, o non accetta richieste dal browser. Nell’app Android questo limite non c’è.'
+  : SEA_ERRORS[e?.code] ?? SEA_ERRORS.server);
+const seaError = (text) => { $('sea-error').textContent = text; $('sea-error').hidden = !text; };
+function openSea(to) {
+  seaSink = to;
+  picked = new Map();
+  repo = null;
+  path = '/';
+  sea.showModal();
+  if (S.account()) browse(); else seaLogin();
+}
+function seaPage(name) {
+  for (const p of ['login', 'browse', 'lock']) $(`sea-${p}`).hidden = p !== name;
+  $('sea-ok').hidden = false;
+  $('sea-ok').disabled = false;
+  $('sea-ok').textContent = name === 'login' ? 'Collega' : name === 'lock' ? 'Apri' : 'Aggiungi';
+  seaError('');
+}
+function seaLogin() {
+  seaPage('login');
+  $('sea-title').textContent = 'Collega Seafile';
+  $('s-password').value = $('s-otp').value = $('s-token').value = '';
+  $('sea-title').focus();
+}
+async function seaBusy(text, fn) {
+  const run = seaRun;
+  seaError('');
+  $('sea-busy').textContent = text;
+  $('sea-ok').disabled = true;
+  try { return await fn(() => run === seaRun); } finally {
+    if (run === seaRun) { $('sea-busy').textContent = ''; $('sea-ok').disabled = !$('sea-browse').hidden && !picked.size; }
+  }
+}
+// where: { repo, path } da aprire; null = elenco delle librerie. Si cambia posto solo se la risposta arriva.
+async function browse(where = null) {
+  seaPage('browse');
+  await seaBusy('Carico…', async (live) => {
+    try {
+      const list = where ? await S.folder(where.repo.id, where.path) : await S.libraries();
+      if (!live()) return;
+      repo = where?.repo ?? null;
+      path = where?.path ?? '/';
+      renderSea(list);
+    } catch (e) {
+      if (!live()) return;
+      if (e.code === 'password' && where) {
+        repo = where.repo;
+        path = where.path;
+        seaPage('lock');
+        $('sea-title').textContent = where.repo.name;
+        $('s-lock').value = '';
+        return $('s-lock').focus();
       }
+      if (e.code === 'login') {
+        S.forget();
+        seaLogin();
+        return seaError('L’accesso a Seafile non è più valido. Collegati di nuovo.');
+      }
+      seaError(seaText(e));
     }
   });
+}
+const up = (p) => p.slice(0, p.lastIndexOf('/', p.length - 2) + 1);
+function renderSea(list) {
+  $('sea-title').textContent = !repo ? 'Librerie Seafile' : path === '/' ? repo.name : path.split('/').at(-2);
+  $('sea-up').hidden = !repo;
+  $('sea-up-text').textContent = path === '/' ? 'Librerie' : up(path) === '/' ? repo?.name : up(path).split('/').at(-2);
+  $('sea-empty').hidden = list.length > 0;
+  $('sea-list').replaceChildren(...list.map((x) => {
+    const li = el('li');
+    if (!repo || x.dir) {
+      const b = el('button', 'sea-dir'), t = el('span', 'pick-text', x.name), here = repo, to = repo ? { repo: here, path: `${path}${x.name}/` } : { repo: x, path: '/' };
+      b.type = 'button';
+      if (x.encrypted) t.append(el('span', 'due', 'Cifrata'));
+      b.append(icon('dossier'), t, icon('right'));
+      b.onclick = () => browse(to);
+      li.append(b);
+      return li;
+    }
+    const full = path + x.name, key = `${repo.id}${full}`, max = S.maxSize(repo, A.MAX), big = x.size > max;
+    const l = el('label', 'switch'), i = el('input'), t = el('span', 'pick-text');
+    i.type = 'checkbox';
+    i.checked = picked.has(key);
+    i.disabled = big;
+    const at = repo;
+    i.onchange = () => { if (i.checked) picked.set(key, { repo: at.id, path: full, size: x.size, name: x.name }); else picked.delete(key); countSea(); };
+    t.append(el('span', '', x.name), el('span', 'due', big ? `${A.fmtSize(x.size)}, troppo grande: il massimo è ${max / 2 ** 20} MB` : A.fmtSize(x.size)));
+    l.append(t, i);
+    li.append(l);
+    return li;
+  }));
+  countSea();
+  $('sea-ok').hidden = !seaSink;
+  sea.scrollTop = 0;
+  $('sea-title').focus({ preventScroll: true });
+}
+function countSea() {
+  $('sea-ok').textContent = picked.size ? `Aggiungi ${picked.size}` : 'Aggiungi';
+  $('sea-ok').disabled = !picked.size;
+}
+$('sea-up').onclick = () => browse(path === '/' ? null : { repo, path: up(path) });
+$('sea-form').onsubmit = async (e) => {
+  e.preventDefault();
+  if ($('sea-ok').disabled) return;
+  if (!$('sea-login').hidden) {
+    const server = S.serverUrl($('s-server').value), user = $('s-user').value.trim(), password = $('s-password').value, token = $('s-token').value.trim();
+    if (!server) { seaError('Scrivi l’indirizzo del server, per esempio https://seafile.example.com.'); return $('s-server').focus(); }
+    if (!token && !(user && password)) { seaError('Scrivi nome utente e password.'); return (user ? $('s-password') : $('s-user')).focus(); }
+    return seaBusy('Mi collego…', async (live) => {
+      try {
+        await S.connect({ server, user, password, token, otp: $('s-otp').value.trim() });
+        if (!live()) return;
+        $('s-password').value = '';
+        render();
+        browse();
+      } catch (err) {
+        if (!live()) return;
+        seaError(seaText(err));
+        if (err.code === 'otp') { $('s-more').open = true; $('s-otp').focus(); }
+      }
+    });
+  }
+  if (!$('sea-lock').hidden) {
+    const at = { repo, path };
+    return seaBusy('Apro…', async (live) => {
+      try { await S.unlock(repo.id, $('s-lock').value); if (live()) browse(at); } catch (err) { if (live()) seaError(seaText(err)); }
+    });
+  }
+  const to = seaSink, list = [...picked.values()];
+  seaBusy('', async (live) => {
+    for (const [n, f] of list.entries()) {
+      $('sea-busy').textContent = `Scarico ${n + 1} di ${list.length}: ${f.name}`;
+      try {
+        const file = await S.download(f.repo, f.path, f.size);
+        if (!live()) return;
+        await takeFiles([file], to);
+        picked.delete(`${f.repo}${f.path}`);
+      } catch (err) {
+        console.warn(err);
+        if (live()) { seaError(`"${f.name}": ${seaText(err)}`); countSea(); browseKeep(); }
+        return;
+      }
+    }
+    if (live()) sea.close();
+  });
+};
+// Dopo un errore le spunte rispecchiano i file ancora da scaricare.
+const browseKeep = () => { for (const i of $('sea-list').querySelectorAll('input')) i.checked = picked.has(`${repo.id}${path}${i.closest('label').querySelector('.pick-text > span').textContent}`); };
+$('sea-close').onclick = () => sea.close();
+sea.onclick = (e) => { if (e.target === sea) sea.close(); };
+sea.onclose = () => { seaRun++; $('s-password').value = ''; $('s-lock').value = ''; $('sea-busy').textContent = ''; $('sea-list').replaceChildren(); };
+function renderSeaState() {
+  const a = S.account();
+  $('sea-state').textContent = a ? `Collegato a ${a.server.replace(/^https?:\/\//, '')}${a.user ? ` come ${a.user}` : ''}.` : 'Collega il tuo server per copiare i suoi file nelle relazioni e nei todo. Le copie restano disponibili anche senza rete.';
+  $('sea-set').textContent = a ? 'Scollega' : 'Collega';
+}
+$('sea-set').onclick = () => {
+  if (!S.account()) return openSea(null);
+  S.forget();
+  render();
+  toast('Seafile scollegato. I file già aggiunti restano.');
 };
 $('add-shot').onclick = () => $('f-file').click();
 $('f-file').onchange = () => { addFiles($('f-file').files); $('f-file').value = ''; };

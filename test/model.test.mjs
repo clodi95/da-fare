@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as M from '../src/model.js';
+import { serverUrl } from '../src/seafile.js';
 const now = new Date(2026, 11, 29, 15, 0).getTime();
 const T = (o) => ({ ...M.newTodo({ title: 'x' }, now), ...o });
 
@@ -169,4 +170,7 @@ test('rubrica: unione e vCard', () => {
   const [a, b, c] = P.parseVcards('BEGIN:VCARD\nVERSION:2.1\nFN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Nic=C3=\n=B2 Rossi\nTEL;CELL:1\nEND:VCARD\nBEGIN:VCARD\nVERSION:4.0\nN:Verdi\\, jr;Ugo;;;\nTEL;VALUE=uri:tel:+41 1\nEMAIL:u@x.\n ch\nPHOTO:data:xx\nEND:VCARD\nBEGIN:VCARD\nORG:Ditta;Uff\nTEL:3\nEND:VCARD');
   assert.deepEqual([a.name, b.name, b.phones, b.emails, c.name], ['Nicò Rossi', 'Ugo Verdi, jr', ['+41 1'], ['u@x.ch'], 'Ditta']);
   assert.equal(P.find([anna], 'BIAN').length + P.find([anna], '1234').length, 2);
+});
+test('indirizzo del server Seafile', () => {
+  for (const [a, b] of [[' cloud.example.com ', 'https://cloud.example.com'], ['http://192.168.1.5:8000/', 'http://192.168.1.5:8000'], ['https://example.com/seafile/library/ab-1/Casa/', 'https://example.com/seafile'], ['https://example.com/accounts/login/?next=/', 'https://example.com'], ['ftp://x', null], ['https://a:b@x.ch', null], ['', null], ['https://', null]]) assert.equal(serverUrl(a), b, a);
 });

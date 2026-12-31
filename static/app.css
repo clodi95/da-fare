@@ -141,7 +141,7 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 legend { font-weight: 700; padding: 0 0 .5rem; }
 .field { display: block; min-width: 0; }
 .field span { display: block; font-size: .9rem; color: var(--soft); margin-bottom: .25rem; }
-textarea, select, input[type=text], input[type=number], input[type=date], input[type=time] { width: 100%; min-height: 52px; border: 1.5px solid var(--line); border-radius: 12px; padding: .7rem .7rem; background: var(--bg); }
+textarea, select, input[type=text], input[type=password], input[type=number], input[type=date], input[type=time] { width: 100%; min-height: 52px; border: 1.5px solid var(--line); border-radius: 12px; padding: .7rem .7rem; background: var(--bg); }
 textarea { resize: none; field-sizing: content; max-height: 30vh; display: block; }
 .wheels { display: flex; align-items: center; gap: .5rem; position: relative; padding: 0 1rem; margin-bottom: 1rem; border: 1.5px solid var(--line); border-radius: 12px; background: var(--bg); }
 .wheels::before { content: ''; position: absolute; inset: 2.75rem .375rem; border-radius: 9px; background: var(--panel); border: 1.5px solid var(--line); }
@@ -280,3 +280,11 @@ fieldset > .field { margin-top: .5rem; }
 #undo { flex: none; white-space: nowrap; }
 a.chip { color: var(--ink); }
 #p-new-rel { padding-left: 0; }
+#d-add { margin-top: 1rem; }
+.sea-page { display: grid; gap: 1rem; }
+#s-more > .field { margin-top: .75rem; }
+.sea-dir { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 56px; padding: 0; text-align: left; }
+.sea-dir .pick-text { flex: 1; }
+.sea-dir svg { flex: none; width: 24px; height: 24px; color: var(--soft); }
+#sea-busy:empty { display: none; }
+#sea-list input:disabled { opacity: .4; }

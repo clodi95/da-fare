@@ -16,6 +16,7 @@ const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console',
 const shot = (n) => out && p.screenshot({ path: `${out}/${n}.png` });
 const notes = () => p.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => ({ tag: n.tag.slice(0, 3), title: n.title, body: n.body })));
 const until = async (f, m) => { for (let i = 0; i < 60; i++) { if (await f()) return; await p.waitForTimeout(150); } assert.fail(m); };
+const attach = async (files) => { const [c] = await Promise.all([p.waitForEvent('filechooser'), p.click('#add-file')]); await c.setFiles(files); };
 const spin = async (n, unit) => { for (const [id, i] of [['w-num', n], ['w-unit', unit]]) { await p.evaluate(([id, i]) => { const w = document.getElementById(id); w.scrollTop = i * w.firstChild.offsetHeight; }, [id, i]); await p.waitForFunction(([id, i]) => document.getElementById(id).getAttribute('aria-valuenow') === String(i), [id, i]); } };
 const add = async (title, { tra, date, time, pin } = {}) => {
   await p.click('#add'); await p.fill('#f-title', title);
@@ -109,7 +110,7 @@ await tab('dossier'); await p.click('#manage-folders'); await p.fill('#folder-na
 await p.click('.open-folder:has-text("Auto")'); await p.click('#p-file'); await p.waitForSelector('.empty:has-text("nessun file")'); assert.equal(await p.isVisible('#add'), false); await p.click('#p-todo');
 await p.click('#add'); await p.fill('#f-title', 'Cambiare le gomme'); assert.equal(await p.evaluate(() => document.getElementById('f-folder').selectedOptions[0].text), 'Auto');
 const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.from(Array.from({ length: 9e4 }, (_, i) => i % 256))]);
-await p.setInputFiles('#f-any', [{ name: 'Preventivo gomme.pdf', mimeType: 'application/pdf', buffer: pdf }, { name: 'nota.html', mimeType: 'text/html', buffer: Buffer.from('<script>1</script>') }, { name: 'sbagliato.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
+await attach([{ name: 'Preventivo gomme.pdf', mimeType: 'application/pdf', buffer: pdf }, { name: 'nota.html', mimeType: 'text/html', buffer: Buffer.from('<script>1</script>') }, { name: 'sbagliato.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
 await p.waitForSelector('#atts li:nth-child(3)'); await p.click('[aria-label="Togli dal todo: sbagliato.txt"]'); await p.locator('#add-file').scrollIntoViewIfNeeded(); await shot('file-scheda');
 await p.click('#save'); await p.waitForSelector('#d-list .clip:has-text("2 file")'); await shot('file-todo'); await p.click('#p-file'); assert.equal(await p.locator('#d-list .file').count(), 2); assert.equal(await p.textContent('#p-file'), 'File (2)');
 await p.reload(); await tab('dossier'); await p.click('.open-folder:has-text("Auto")'); await p.click('#p-file'); await shot('file-dossier');
@@ -126,11 +127,11 @@ await p.click('[aria-label="Elimina: nota.html"]'); await p.waitForSelector('#d-
 await tab('dossier'); await p.click('#manage-folders'); const del = p.locator('#folder-list li:has(input[aria-label$=Auto]) .danger'); await del.click(); await del.click(); await p.waitForSelector('#folder-list input[aria-label$=Auto]', { state: 'detached' }); await p.click('#close-folders');
 await p.click('.open-folder:has-text("Senza relazione")'); assert.equal(await p.locator('#d-list .file').count(), 1); assert.equal(await p.isVisible('#d-parts'), false); await shot('file-senza');
 // foto come file: si apre nell'app
-await tab('todo'); await add('Foto', {}); await p.click('.title:text-is("Foto")'); await p.setInputFiles('#f-any', { name: 'foto.png', mimeType: 'image/png', buffer: await readFile('www/icons/maskable-512.png') }); await p.click('#atts .file-main'); await p.waitForSelector('#slides img'); await p.click('#close-viewer'); await p.click('#save');
+await tab('todo'); await add('Foto', {}); await p.click('.title:text-is("Foto")'); await attach({ name: 'foto.png', mimeType: 'image/png', buffer: await readFile('www/icons/maskable-512.png') }); await p.click('#atts .file-main'); await p.waitForSelector('#slides img'); await p.click('#close-viewer'); await p.click('#save');
 await p.waitForSelector('#list .clip'); await p.click('[aria-label="Completa: Foto"]'); assert.equal(await p.locator('.row').count(), nPin + 1); console.log('ok file');
 // ricorrente
 await p.click('#add'); await p.fill('#f-title', 'Annaffiare'); await p.selectOption('#f-repeat', 'x'); await p.fill('#f-rep-n', '2'); await p.selectOption('#f-rep-unit', '3'); await p.fill('#f-date', '2026-12-01'); await p.fill('#f-time', '09:00'); await p.locator('#f-repeat').scrollIntoViewIfNeeded(); await shot('ricorrente-scheda'); await p.click('#save');
-await p.waitForSelector('.late .row:has-text("Ogni 2 settimane")'); await p.click('[aria-label="Completa: Annaffiare"]'); await p.waitForSelector('#toast-text:text("Fatto. Prossima volta")'); assert.equal(await p.locator('.late .row:has-text("Annaffiare")').count(), 0); await shot('ricorrente-elenco');
+await p.waitForSelector('.late .row:has-text("Ogni 2 settimane")'); await p.click('[aria-label="Completa: Annaffiare"]'); await p.waitForSelector('#toast-text:text("Fatto. Prossima volta")'); await p.waitForSelector('.late .row:has-text("Annaffiare")', { state: 'detached' }); await shot('ricorrente-elenco');
 await p.click('.title:text-is("Annaffiare")'); const again = new Date(await p.inputValue('#f-date')); assert.equal((again - new Date('2026-12-01')) % (14 * 864e5), 0); assert.ok(again > Date.now()); assert.equal(await p.inputValue('#f-repeat'), 'x'); assert.equal(await p.locator('#steps .done').count(), 1); await p.click('#cancel');
 await tab('calendario'); await p.click('[aria-label="Mese successivo"]'); assert.ok(await p.locator('.dots .again').count() >= 1); await p.click('.cal-day:has(.again) >> nth=0'); await p.waitForSelector('.cal-list:has-text("Si ripete: Annaffiare (09:00)")'); await shot('ricorrente-calendario');
 await tab('todo'); await p.click('.title:text-is("Annaffiare")'); await p.click('#delete'); console.log('ok ricorrente');

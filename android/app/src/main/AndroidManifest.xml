@@ -5,6 +5,7 @@
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
@@ -80,6 +81,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Chiesto solo quando si completa la rubrica coi contatti. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Chiesto solo per un server Seafile nella rete di casa (Android 17). -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Avvisi all'ora esatta senza chiedere un permesso a parte (Android 13+). -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 </manifest>

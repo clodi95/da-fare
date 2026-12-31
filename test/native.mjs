@@ -49,6 +49,7 @@ await p.addInitScript(() => {
     },
   };
 });
+const attach = async (files) => { const [c] = await Promise.all([p.waitForEvent('filechooser'), p.click('#add-file')]); await c.setFiles(files); };
 const spin = async (n, unit) => { for (const [id, i] of [['w-num', n], ['w-unit', unit]]) { await p.evaluate(([id, i]) => { const w = document.getElementById(id); w.scrollTop = i * w.firstChild.offsetHeight; }, [id, i]); await p.waitForFunction(([id, i]) => document.getElementById(id).getAttribute('aria-valuenow') === String(i), [id, i]); } };
 const st = () => p.evaluate(() => ({ shown: [...shown.values()], pending: [...pending.values()], pins: JSON.parse(calls.filter((c) => c.m === 'set').at(-1)?.o.value ?? '[]') }));
 const until = async (f, m) => { for (let i = 0; i < 40; i++) { const s = await st(); if (f(s)) return s; await p.waitForTimeout(100); } assert.fail(m + JSON.stringify(await st())); };
@@ -100,7 +101,7 @@ await p.click('#tabs [data-view=calendario]'); const tap = await p.evaluate(() =
 // allegato grande: passa a pezzi, arriva intero, si apre con un'altra app o si condivide
 assert.deepEqual(await p.evaluate(() => calls.filter((c) => c.m === 'rmdir').map((c) => c.o.path)), ['aperti/vecchio']);
 const big = Buffer.from(Array.from({ length: 7e6 }, (_, i) => (i * 7) % 251));
-await p.click('.title:text-is("Altra")'); await p.setInputFiles('#f-any', { name: 'grande.pdf', mimeType: 'application/pdf', buffer: big }); await p.waitForSelector('#atts .file'); await p.click('#save');
+await p.click('.title:text-is("Altra")'); await attach({ name: 'grande.pdf', mimeType: 'application/pdf', buffer: big }); await p.waitForSelector('#atts .file'); await p.click('#save');
 await p.click('#tabs [data-view=dossier]'); await p.click('.open-folder:has-text("Senza relazione")');
 const from = await p.evaluate(() => calls.length); await p.click('.file-main'); await p.waitForFunction(() => calls.some((c) => c.m === 'open'));
 const parts = await p.evaluate((n) => calls.slice(n).filter((c) => /writeFile|appendFile/.test(c.m)).map((c) => c.o), from);

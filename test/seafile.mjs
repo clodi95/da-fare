@@ -1,0 +1,145 @@
+// File aggiunti alle relazioni, a mano e da Seafile, nel browser e con un finto ponte Android.
+// Uso: node test/seafile.mjs [cartella screenshot]. Con SEAFILE=http://… usa un server vero,
+// con le stesse librerie del finto (utente me@example.com, vedi tree).
+import { chromium } from 'playwright';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import assert from 'node:assert/strict';
+const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png' };
+const site = createServer(async (q, r) => {
+  const f = q.url === '/' ? '/index.html' : q.url;
+  try { const b = await readFile('www' + f); r.setHeader('content-type', mime[f.split('.').pop()] ?? 'application/octet-stream'); r.end(b); } catch { r.statusCode = 404; r.end(); }
+}).listen(0);
+const USER = 'me@example.com', PASS = process.env.SEAFILE_PASS ?? 'segreta1', LOCK = 'apriti1', real = process.env.SEAFILE;
+
+// Le risposte ricalcano quelle di Seafile 12.
+const tree = {
+  casa: { name: 'Casa & lavoro', dirs: { '/': { 'Così è & 100%': null, 'dati.json': '{"a": "è"}\n', 'foto grande.jpg': randomBytes(9e6), 'vuoto.txt': '', 'enorme.zip': 53e6 }, '/Così è & 100%/': { 'nota è #1 100%.txt': 'Ciao è\n' } } },
+  segreta: { name: 'Segreta', encrypted: true, dirs: { '/': { 'segreto.txt': 'segreto\n', 'cifrato.pdf': randomBytes(7e6) } } },
+};
+let cors = false, opened = false, token = 'tok1', otp = null;
+const links = new Map(), json = (r, s, o, h = {}) => { r.writeHead(s, { 'content-type': 'application/json', ...h }); r.end(JSON.stringify(o)); };
+const fake = createServer(async (q, r) => {
+  const u = new URL(q.url, 'http://x'), form = new URLSearchParams(Buffer.concat(await Array.fromAsync(q)).toString());
+  r.setHeader('access-control-allow-origin', '*');
+  if (q.method === 'OPTIONS') { if (cors) r.setHeader('access-control-allow-headers', '*, authorization'); r.writeHead(cors ? 200 : 403); return r.end(); }
+  if (u.pathname.startsWith('/seafhttp/')) {
+    const { data, enc } = links.get(u.pathname) ?? {}, m = /bytes=(\d+)-(\d+)/.exec(q.headers.range ?? '');
+    if (!data) { r.writeHead(404); return r.end(); }
+    r.setHeader('content-type', 'application/octet-stream');
+    if (!m || enc) return r.end(data);
+    r.writeHead(206); return r.end(data.subarray(+m[1], +m[2] + 1));
+  }
+  if (u.pathname === '/api2/auth-token/') {
+    if (form.get('username') !== USER || form.get('password') !== PASS) return json(r, 400, { non_field_errors: ['Unable to login with provided credentials.'] });
+    if (otp && q.headers['x-seafile-otp'] !== otp) return json(r, 400, { non_field_errors: ['Two factor auth token is missing.'] }, { 'X-Seafile-OTP': 'required' });
+    return json(r, 200, { token });
+  }
+  if (q.headers.authorization !== `Token ${token}`) return json(r, 401, { detail: 'Invalid token' });
+  if (u.pathname === '/api2/auth/ping/') return json(r, 200, 'pong');
+  if (u.pathname === '/api2/repos/') return json(r, 200, Object.entries(tree).map(([id, l]) => ({ id, name: l.name, encrypted: !!l.encrypted })));
+  const [, , , id, what] = u.pathname.split('/'), lib = tree[id], path = u.searchParams.get('p');
+  if (!what) { opened = form.get('password') === LOCK; return opened ? json(r, 200, 'success') : json(r, 400, { error_msg: 'Incorrect password' }); }
+  if (lib.encrypted && !opened) return json(r, 440, { error_msg: 'Library password is needed.' });
+  const size = (d) => (typeof d === 'number' ? d : Buffer.byteLength(d));
+  if (what === 'dir') return lib.dirs[path] ? json(r, 200, Object.entries(lib.dirs[path]).map(([name, d]) => ({ name, type: d === null ? 'dir' : 'file', ...(d !== null && { size: size(d) }) }))) : json(r, 404, {});
+  const cut = path.lastIndexOf('/') + 1, name = path.slice(cut), at = `/seafhttp/files/${links.size}/${encodeURIComponent(name)}`;
+  links.set(at, { data: Buffer.from(lib.dirs[path.slice(0, cut)][name]), enc: lib.encrypted });
+  json(r, 200, `http://seafile.invalid${at}`);
+}).listen(0);
+const server = real ?? `http://localhost:${fake.address().port}`;
+
+// Come risponde CapacitorHttp su Android.
+let lan = true;
+const http = async ({ url, method, headers, data, responseType }) => {
+  if (!lan) throw new Error('timeout');
+  const r = await fetch(url, { method, headers, body: data }), b = Buffer.from(await r.arrayBuffer()), type = r.headers.get('content-type') ?? '', s = b.toString();
+  const parse = () => { if (/^".*"$/.test(s.trim())) return s.trim().slice(1, -1); try { return JSON.parse(s); } catch { return s; } };
+  return { status: r.status, headers: Object.fromEntries(r.headers), data: type.includes('application/json') ? parse() : !r.ok ? s : responseType === 'blob' ? b.toString('base64').replace(/.{76}/g, '$&\n') : s };
+};
+
+const browser = await chromium.launch({ executablePath: process.env.PW_EXE }), out = process.argv[2];
+async function open(native) {
+  const c = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'it-IT', colorScheme: native ? 'dark' : 'light' }), p = await c.newPage();
+  p.setDefaultTimeout(15000);
+  p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
+  if (native) {
+    await p.exposeFunction('http', async (o) => { try { return { ok: await http(o) }; } catch (e) { return { ko: e.message }; } });
+    await p.exposeFunction('askLan', () => { const asked = !lan; lan = true; return { asked }; });
+    await p.addInitScript(() => {
+      const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['readdir'], LocalNet: ['ask'], Arrivals: ['state', 'list'], Update: ['check', 'apply', 'ready'], CapacitorHttp: ['request'], SystemBars: ['setStyle'] };
+      window.androidBridge = {}; window.sent = [];
+      window.Capacitor = {
+        PluginHeaders: Object.entries(P).map(([name, ms]) => ({ name, methods: [...ms.map((n) => ({ name: n, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }, { name: 'removeListener' }] })),
+        nativeCallback: () => 'x',
+        nativePromise: async (pl, m, o) => {
+          if (pl === 'CapacitorHttp') { const r = await window.http(o); if (r.ko) throw new Error(r.ko); return r.ok; }
+          if (pl === 'LocalNet') return window.askLan();
+          return { keys: [], value: null, display: 'granted', notifications: [], files: [], items: [], except: [], on: false, granted: false, status: 'none' };
+        },
+      };
+    });
+  }
+  await p.goto(`http://localhost:${site.address().port}/`); await p.waitForSelector('.empty');
+  p.shot = (n) => out && p.screenshot({ path: `${out}/${n}.png` });
+  p.stored = () => p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('dafare'); r.onsuccess = () => { const t = r.result.transaction(['files', 'blobs']), f = t.objectStore('files').getAll(), b = t.objectStore('blobs').getAll(); t.oncomplete = async () => { r.result.close(); ok(await Promise.all(f.result.map(async (x) => { const bl = b.result.find((y) => y.id === x.id)?.blob; return { ...x, hash: bl && [...new Uint8Array(await crypto.subtle.digest('SHA-256', await bl.arrayBuffer()))].join() }; }))); }; }; }));
+  await p.click('#tabs [data-view=dossier]'); await p.click('#manage-folders'); await p.fill('#folder-name', 'Lavoro'); await p.press('#folder-name', 'Enter'); await p.waitForSelector('#folder-list li'); await p.click('#close-folders');
+  await p.click('.open-folder:has-text("Lavoro")'); await p.click('#p-file'); await p.waitForSelector('#d-list .empty');
+  return p;
+}
+const sha = async (b) => new Uint8Array(await crypto.subtle.digest('SHA-256', Buffer.from(b))).join();
+const login = async (p, pass = PASS) => { await p.fill('#s-server', `${server}/library/abc/Casa/`); await p.fill('#s-user', USER); await p.fill('#s-password', pass); await p.click('#sea-ok'); };
+const err = (p, t) => p.waitForSelector(`#sea-error:has-text("${t}")`);
+
+/* ---------- Android ---------- */
+const a = await open(true); await a.shot('file-vuota');
+// a mano
+let [pick] = await Promise.all([a.waitForEvent('filechooser'), a.click('#d-file')]);
+await pick.setFiles([{ name: 'uno.txt', mimeType: 'text/plain', buffer: Buffer.from('uno') }, { name: 'due.txt', mimeType: 'text/plain', buffer: Buffer.from('due') }]);
+await a.waitForSelector('#d-list .file:nth-child(2)'); await a.waitForSelector('#toast-text:text("2 file aggiunti")');
+await a.click('[aria-label="Elimina: uno.txt"]'); await a.click('#undo'); await a.waitForSelector('#d-list .file:nth-child(2)');
+// accesso
+await a.click('#d-sea'); await a.click('#sea-ok'); await err(a, 'indirizzo del server'); await a.shot('seafile-accesso');
+await login(a, 'sbagliata'); await err(a, 'Accesso rifiutato');
+if (!real) { otp = '123456'; await login(a); await err(a, 'due fattori'); await a.fill('#s-otp', '123456'); }
+lan = false; await a.fill('#s-password', PASS); await a.click('#sea-ok'); // permesso per la rete di casa, poi riprova
+await a.waitForSelector('#sea-list li:has-text("Casa & lavoro")'); assert.equal(lan, true); await a.shot('seafile-librerie');
+assert.ok(!(await a.evaluate(() => JSON.stringify(localStorage))).includes(PASS));
+// cartelle e scelta in più cartelle
+await a.click('.sea-dir:has-text("Casa")'); await a.waitForSelector('#sea-list li:has-text("enorme.zip")'); assert.equal(await a.isDisabled('#sea-list li:has-text("enorme") input'), true);
+for (const n of ['dati.json', 'foto grande.jpg', 'vuoto.txt']) await a.click(`#sea-list label:has-text("${n}")`); await a.shot('seafile-file');
+await a.click('.sea-dir:has-text("Così")'); await a.click('#sea-list label:has-text("nota")'); assert.equal(await a.textContent('#sea-ok'), 'Aggiungi 4');
+await a.click('#sea-up'); await a.waitForSelector('#sea-list li:has-text("dati.json")'); assert.equal(await a.isChecked('#sea-list li:has-text("dati") input'), true); await a.click('#sea-ok');
+await a.waitForSelector('#sea', { state: 'hidden' }); assert.equal(await a.locator('#d-list .file').count(), 6); await a.shot('file-piena');
+// libreria cifrata
+await a.click('#d-sea'); await a.click('.sea-dir:has-text("Segreta")');
+if (await Promise.race([a.waitForSelector('#sea-lock:not([hidden])').then(() => true), a.waitForSelector('#sea-list li:has-text("segreto.txt")').then(() => false)])) {
+  await a.fill('#s-lock', 'no'); await a.click('#sea-ok'); await err(a, 'password della libreria'); await a.fill('#s-lock', LOCK); await a.click('#sea-ok');
+}
+for (const n of ['segreto.txt', 'cifrato.pdf']) await a.click(`#sea-list label:has-text("${n}")`); await a.click('#sea-ok');
+await a.waitForSelector('#sea', { state: 'hidden' }); assert.equal(await a.locator('#d-list .file').count(), 8);
+const all = await a.stored(), get = (n) => all.find((f) => f.name === n);
+const folder = get('uno.txt').folder; assert.ok(folder && all.every((f) => f.folder === folder && f.todo === null && f.hash));
+assert.equal(get('dati.json').hash, await sha('{"a": "è"}\n')); assert.equal(get('nota è #1 100%.txt').hash, await sha('Ciao è\n')); assert.equal(get('vuoto.txt').size, 0);
+const big = async (n, l) => sha(process.env.SEAFILE_FILES ? await readFile(`${process.env.SEAFILE_FILES}/${n}`) : tree[l].dirs['/'][n]);
+assert.equal(get('foto grande.jpg').hash, await big('foto grande.jpg', 'casa')); assert.equal(get('cifrato.pdf').hash, await big('cifrato.pdf', 'segreta'));
+// nella scheda di un todo
+await a.click('#p-todo'); await a.click('#add'); await a.fill('#f-title', 'Con allegato'); await a.click('#add-sea'); await a.click('.sea-dir:has-text("Casa")'); await a.click('#sea-list label:has-text("dati.json")'); await a.click('#sea-ok');
+await a.waitForSelector('#sea', { state: 'hidden' }); await a.waitForSelector('#atts li:has-text("dati.json")'); await a.shot('scheda-seafile'); await a.click('#save'); await a.click('#p-file'); await a.waitForSelector('#d-list .file:has-text("Dal todo: Con allegato")');
+await a.reload(); await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); await a.waitForSelector('#d-list .file:nth-child(9)');
+// accesso revocato, impostazioni
+await a.click('#tabs [data-view=impostazioni]'); await a.waitForSelector(`#sea-state:has-text("come ${USER}")`); await a.locator('#sea-set').scrollIntoViewIfNeeded(); await a.shot('seafile-impostazioni');
+if (!real) { token = 'tok2'; await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); await a.click('#d-sea'); await err(a, 'non è più valido'); await a.click('#sea-close'); otp = null; await a.click('#tabs [data-view=impostazioni]'); } else await a.click('#sea-set');
+await a.click('#sea-set:text("Collega")'); await a.click('#s-more summary'); await a.fill('#s-server', server); await a.fill('#s-token', process.env.SEAFILE_TOKEN ?? 'tok2'); await a.click('#sea-ok');
+await a.click('.sea-dir:has-text("Casa")'); await a.waitForSelector('#sea-list li:has-text("dati.json")'); assert.equal(await a.isVisible('#sea-ok'), false); await a.click('#sea-close');
+assert.deepEqual(a.errs, []); console.log('ok Android');
+
+/* ---------- browser ---------- */
+const w = await open(false); await w.click('#d-sea'); await login(w); await err(w, 'non accetta richieste dal browser'); await w.shot('seafile-browser');
+if (!real) {
+  cors = true; await w.click('#sea-ok'); await w.click('.sea-dir:has-text("Casa")'); await w.click('#sea-list label:has-text("dati.json")'); await w.click('#sea-ok');
+  await w.waitForSelector('#sea', { state: 'hidden' }); assert.equal((await w.stored())[0].hash, await sha('{"a": "è"}\n'));
+}
+assert.deepEqual(w.errs, []); console.log('ok browser');
+await browser.close(); site.close(); fake.close(); fake.closeAllConnections();

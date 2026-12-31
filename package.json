@@ -1,10 +1,10 @@
 {
   "name": "da-fare",
-  "version": "1.10.0",
-  "build": 11,
+  "version": "1.11.0",
+  "build": 12,
   "minNative": 10,
   "scripts": {
-    "test": "node --test test/model.test.mjs && node test/native.mjs",
+    "test": "node --test test/model.test.mjs && node test/native.mjs && node test/seafile.mjs",
     "build": "node build.mjs",
     "e2e": "node test/e2e.mjs",
     "apk": "node build.mjs && cap sync android && cd android && ./gradlew assembleRelease",

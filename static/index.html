@@ -100,6 +100,10 @@
     <button id="p-todo" type="button"></button>
     <button id="p-file" type="button"></button>
   </div>
+  <div id="d-add" class="pair" hidden>
+    <button id="d-file" class="chip" type="button">Aggiungi file</button>
+    <button id="d-sea" class="chip" type="button">Da Seafile</button>
+  </div>
   <div id="d-list"></div>
 </div>
 </div>
@@ -141,6 +145,13 @@
     <div class="card" id="reading-web"><p>Con l’app Android puoi trasformare in todo le notifiche delle altre app. Un browser non può leggerle.</p></div>
   </section>
   <section>
+    <h2>Seafile</h2>
+    <div class="card">
+      <p id="sea-state"></p>
+      <button id="sea-set" class="chip" type="button"></button>
+    </div>
+  </section>
+  <section>
     <h2>Copia dei dati</h2>
     <div class="card">
       <p>Un file con todo, relazioni, rubrica, immagini e file allegati. Serve per cambiare telefono o passare tra PWA e app Android.</p>
@@ -175,6 +186,7 @@
   <button type="button" data-view="impostazioni"><svg aria-hidden="true"><use href="#i-impostazioni"/></svg>Impostazioni</button>
 </nav>
 
+<input id="f-any" type="file" multiple hidden>
 <dialog id="sheet" aria-labelledby="sheet-title">
   <form id="form" novalidate>
     <h2 id="sheet-title" tabindex="-1"></h2>
@@ -233,8 +245,7 @@
     </div>
     <div class="files">
       <ul id="atts"></ul>
-      <button id="add-file" class="chip" type="button">Aggiungi file</button>
-      <input id="f-any" type="file" multiple hidden>
+      <div class="pair"><button id="add-file" class="chip" type="button">Aggiungi file</button><button id="add-sea" class="chip" type="button">Da Seafile</button></div>
       <p id="att-note" class="small" hidden></p>
     </div>
     <label class="switch"><span>Tieni tra le notifiche</span><input id="f-pin" type="checkbox" role="switch"></label>
@@ -315,6 +326,35 @@
     <label class="field"><span>Cerca o scrivi un nome nuovo</span><input id="who-find" type="text" maxlength="100" autocomplete="off"></label>
     <ul id="who-list" class="plain-list"></ul>
     <div class="actions"><button id="close-who" class="text" type="button">Annulla</button></div>
+  </form>
+</dialog>
+<dialog id="sea" aria-labelledby="sea-title">
+  <form id="sea-form" novalidate>
+    <h2 id="sea-title" tabindex="-1"></h2>
+    <div id="sea-login" class="sea-page">
+      <label class="field"><span>Indirizzo del server</span><input id="s-server" type="text" inputmode="url" autocapitalize="none" autocomplete="off" placeholder="https://"></label>
+      <label class="field"><span>Email o nome utente</span><input id="s-user" type="text" inputmode="email" autocapitalize="none" autocomplete="username"></label>
+      <label class="field"><span>Password</span><input id="s-password" type="password" autocomplete="current-password"></label>
+      <details id="s-more">
+        <summary>Codice a due fattori o token</summary>
+        <label class="field"><span>Codice a due fattori</span><input id="s-otp" type="text" inputmode="numeric" autocomplete="one-time-code"></label>
+        <label class="field"><span>Token, al posto della password</span><input id="s-token" type="text" autocapitalize="none" autocomplete="off"></label>
+        <p class="small">Il token si crea nelle impostazioni del tuo profilo su Seafile. Serve se accedi con un altro servizio.</p>
+      </details>
+      <p class="small">La password non viene salvata. Resta un accesso che puoi revocare da Seafile.</p>
+    </div>
+    <div id="sea-lock" class="sea-page" hidden>
+      <label class="field"><span>Password della libreria cifrata</span><input id="s-lock" type="password" autocomplete="off"></label>
+      <p class="small">Viene mandata al server per aprire la libreria. Qui non viene salvata.</p>
+    </div>
+    <div id="sea-browse" class="sea-page" hidden>
+      <button id="sea-up" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg><span id="sea-up-text"></span></button>
+      <ul id="sea-list" class="plain-list"></ul>
+      <p id="sea-empty" class="none" hidden>Qui non c’è niente.</p>
+    </div>
+    <p id="sea-busy" class="small" role="status"></p>
+    <p id="sea-error" class="error" role="alert" hidden></p>
+    <div class="actions"><button id="sea-close" class="text" type="button">Chiudi</button><button id="sea-ok" class="primary" type="submit"></button></div>
   </form>
 </dialog>
 <dialog id="viewer" aria-label="Immagine">

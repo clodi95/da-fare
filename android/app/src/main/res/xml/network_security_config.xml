@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Un server Seafile in casa spesso usa http, o un certificato installato dall'utente. Gli aggiornamenti dell'app sono firmati. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">clodi95.github.io</domain>
+    </domain-config>
+</network-security-config>

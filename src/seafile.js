@@ -1,0 +1,131 @@
+// File da un server Seafile. Si salva solo il token di accesso, mai la password.
+// Nell'app Android le richieste le fa il telefono; nel browser il server deve permetterle (CORS).
+import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
+
+const isNative = Capacitor.isNativePlatform();
+const KEY = 'seafile';
+export const account = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
+export const forget = () => localStorage.removeItem(KEY);
+
+// code: 'net' (nessuna risposta), 'login', 'denied', 'otp', 'password' (libreria cifrata), 'gone', 'server'
+export class SeaError extends Error { constructor(code, status) { super(`${code} ${status ?? ''}`); this.code = code; } }
+
+export function serverUrl(text) {
+  let s = text.trim();
+  if (!s) return null;
+  if (!/^[a-z]+:\/\//i.test(s)) s = `https://${s}`;
+  let u;
+  try { u = new URL(s); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password) return null;
+  // Chi copia l'indirizzo dal browser porta con sé la pagina che stava guardando.
+  const path = u.pathname.replace(/\/(accounts|library|libraries|my-libs|shared-libs|published|profile|sso|dashboard|starred|groups?|api2)(\/.*)?$/, '').replace(/\/+$/, '');
+  return u.origin + path;
+}
+
+async function call(url, { form, token, otp } = {}) {
+  const headers = { Accept: 'application/json', ...(token && { Authorization: `Token ${token}` }), ...(otp && { 'X-SEAFILE-OTP': otp }),
+    ...(form && { 'Content-Type': 'application/x-www-form-urlencoded' }) };
+  const data = form && new URLSearchParams(form).toString(), method = form ? 'POST' : 'GET';
+  let status, body, need;
+  try {
+    if (isNative) {
+      const r = await CapacitorHttp.request({ url, method, headers, data, connectTimeout: 12000, readTimeout: 30000 });
+      ({ status, data: body } = r);
+      need = Object.entries(r.headers ?? {}).some(([k, v]) => k.toLowerCase() === 'x-seafile-otp' && v === 'required');
+    } else {
+      const r = await fetch(url, { method, headers, body: data, credentials: 'omit' });
+      status = r.status;
+      need = r.headers.get('x-seafile-otp') === 'required';
+      body = await r.text();
+      try { body = JSON.parse(body); } catch { /* testo */ }
+    }
+  } catch (e) { console.warn(e); throw new SeaError('net'); }
+  if (status >= 200 && status < 300) return body;
+  if (need) throw new SeaError('otp', status);
+  throw new SeaError(status === 401 ? 'login' : status === 403 ? 'denied' : status === 440 ? 'password' : status === 404 ? 'gone' : 'server', status);
+}
+
+export async function connect({ server, user, password, otp, token }) {
+  const go = async () => {
+    if (!token) {
+      let r;
+      try { r = await call(`${server}/api2/auth-token/`, { form: { username: user, password }, otp }); } catch (e) {
+        throw e.code === 'server' && /400/.test(e.message) ? new SeaError('login') : e;
+      }
+      token = r?.token;
+      if (typeof token !== 'string') throw new SeaError('server');
+    }
+    if ((await call(`${server}/api2/auth/ping/`, { token })) !== 'pong') throw new SeaError('server');
+  };
+  try { await go(); } catch (e) {
+    // Da Android 17 un server nella rete di casa richiede un permesso, che c'è dall'APK 1.11.
+    if (e.code !== 'net' || !isNative || !Capacitor.isPluginAvailable('LocalNet')) throw e;
+    if (!(await registerPlugin('LocalNet').ask()).asked) throw e;
+    await go();
+  }
+  localStorage.setItem(KEY, JSON.stringify({ server, token, user: user || null }));
+}
+
+const api = (path, opts) => { const a = account(); return call(`${a.server}/api2/${path}`, { token: a.token, ...opts }); };
+const byName = (a, b) => a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' });
+
+export async function libraries() {
+  const all = await api('repos/');
+  if (!Array.isArray(all)) throw new SeaError('server');
+  // Una libreria condivisa in più modi compare più volte.
+  return [...new Map(all.map((r) => [r.id, { id: r.id, name: String(r.name), encrypted: !!r.encrypted }])).values()].sort(byName);
+}
+export async function folder(repo, path) {
+  const all = await api(`repos/${repo}/dir/?p=${encodeURIComponent(path)}`);
+  if (!Array.isArray(all)) throw new SeaError('server');
+  const items = all.map((x) => ({ name: String(x.name), dir: x.type === 'dir', size: Number(x.size) || 0 }));
+  return items.sort((a, b) => b.dir - a.dir || byName(a, b));
+}
+export async function unlock(repo, password) {
+  try { await api(`repos/${repo}/`, { form: { password } }); } catch (e) { throw e.code === 'server' && /400/.test(e.message) ? new SeaError('password') : e; }
+}
+
+const TYPES = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', txt: 'text/plain', csv: 'text/csv', md: 'text/markdown', mp3: 'audio/mpeg', mp4: 'video/mp4', zip: 'application/zip',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
+async function webGet(url) {
+  const r = await fetch(url, { credentials: 'omit' }).catch(() => { throw new SeaError('net'); });
+  if (!r.ok) throw new SeaError('server', r.status);
+  return r.blob().catch(() => { throw new SeaError('net'); });
+}
+// Il telefono passa i dati come testo base64: a pezzi, per non riempire la memoria.
+const PART = 4 * 2 ** 20;
+async function nativeGet(url, size) {
+  const parts = [];
+  for (let from = 0; from < size;) {
+    const r = await CapacitorHttp.request({ url, method: 'GET', responseType: 'blob', headers: { 'Accept-Encoding': 'identity', Range: `bytes=${from}-${Math.min(from + PART, size) - 1}` }, connectTimeout: 12000, readTimeout: 60000 })
+      .catch((e) => { console.warn(e); throw new SeaError('net'); });
+    if (!(r.status === 206 || (r.status === 200 && !from)) || typeof r.data !== 'string') throw new SeaError('server', r.status);
+    const b = await (await fetch(`data:application/octet-stream;base64,${r.data.replace(/\s/g, '')}`)).blob();
+    if (!b.size) throw new SeaError('server');
+    parts.push(b);
+    from += b.size;
+    if (r.status === 200) break; // librerie cifrate: il server manda sempre il file intero
+  }
+  return new Blob(parts);
+}
+// I file delle librerie cifrate arrivano in un colpo solo, quindi nell'app il limite è più basso.
+export const maxSize = (repo, max) => (isNative && repo.encrypted ? Math.min(max, 20 * 2 ** 20) : max);
+export async function download(repo, path, size) {
+  let link = await api(`repos/${repo}/file/?p=${encodeURIComponent(path)}&reuse=1`);
+  if (typeof link !== 'string') throw new SeaError('server');
+  if (link.includes('\\')) try { link = JSON.parse(`"${link}"`); } catch { /* già a posto */ }
+  if (!/^https?:\/\//.test(link)) throw new SeaError('server');
+  const { server } = account();
+  if (server.startsWith('https:') && new URL(link).host === new URL(server).host) link = link.replace(/^http:/, 'https:');
+  const name = path.slice(path.lastIndexOf('/') + 1), type = TYPES[name.split('.').pop().toLowerCase()] ?? 'application/octet-stream';
+  const fetchAll = (url) => (isNative ? nativeGet(url, size) : webGet(url));
+  let blob;
+  try { blob = await fetchAll(link); } catch (e) {
+    // Il server può dare un indirizzo che da qui non si raggiunge: si riprova con quello scritto dall'utente.
+    const u = new URL(link), other = new URL(server).origin + u.pathname + u.search;
+    if (e.code !== 'net' || other === link) throw e;
+    blob = await fetchAll(other);
+  }
+  if (blob.size !== size) throw new SeaError('server');
+  return new File([blob], name, { type });
+}
