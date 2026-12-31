@@ -315,3 +315,5 @@ h1.tinted::before { width: .55em; height: .55em; margin-right: .35em; vertical-a
 #color-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: .5rem; justify-items: center; margin: .5rem 0 1rem; }
 .pair:has(> #d-person) { margin-bottom: .75rem; }
 .pair > #d-person, .pair > #d-color { margin: 0; }
+#sea-places { background: var(--bg); }
+.sea-file .pick-text { flex: 1; }
