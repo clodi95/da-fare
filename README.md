@@ -43,7 +43,7 @@ Ogni relazione ha un colore tutto suo, che si può cambiare (`src/colors.js`); l
 "Aggiungi file" apre una sola schermata per il telefono e Seafile, con ricerca su entrambi (`src/device.js`, `DeviceFilesPlugin.java`).
 Per elencare i file del telefono serve l'accesso a tutti i file di Android, chiesto solo da lì; senza, e nel browser, resta il selettore di sistema.
 
-Tenendo premuto un file si apre un'anteprima (`src/peek.js`): immagini, testo e prima pagina dei PDF (pdf.js, caricato solo quando serve).
+Tenendo premuto un file si apre un'anteprima (`src/peek.js`): immagini, testo e pagine dei PDF (pdf.js, caricato solo quando serve).
 Da Seafile si scaricano solo la miniatura o i pezzi necessari.
 
 ## Percorso

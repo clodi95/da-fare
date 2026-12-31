@@ -178,7 +178,7 @@ export function source(lib, path, x) {
     return r.whole ? r.blob.slice(from, to) : r.blob;
   };
   return {
-    key: `${lib.id}${path} ${x.time}`, name: x.name, size: x.size, all, range, head: (n) => range(0, Math.min(n, x.size)),
+    key: `${lib.id}${path} ${x.time}`, name: x.name, size: x.size, slow: lib.encrypted || (/\.(jpe?g|png|gif|webp|bmp|heic|tiff?|svg)$/i.test(x.name) && x.size > 5 * 2 ** 20), all, range, head: (n) => range(0, Math.min(n, x.size)),
     ...(!lib.encrypted && { thumb: () => thumbnail(lib.id, path) }),
   };
 }

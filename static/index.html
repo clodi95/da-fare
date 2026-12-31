@@ -397,9 +397,19 @@
   <button id="close-viewer" type="button" aria-label="Chiudi"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
 </dialog>
 <dialog id="peek" aria-labelledby="peek-name">
-  <div id="peek-body"></div>
-  <p id="peek-name"></p>
-  <p id="peek-note" class="small" role="status"></p>
+  <div class="peek-top">
+    <p id="peek-name"></p>
+    <form id="peek-rename" hidden><input id="peek-new" type="text" maxlength="60" autocomplete="off" enterkeyhint="done" aria-label="Nuovo nome"><span id="peek-ext"></span><button class="chip" type="submit">Salva</button></form>
+    <button id="peek-close" class="round" type="button" aria-label="Chiudi l'anteprima"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+  </div>
+  <div id="peek-body" tabindex="-1"></div>
+  <div class="peek-foot small"><span id="peek-note" role="status"></span><button id="peek-undo" class="text" type="button" hidden>Annulla eliminazione</button><span id="peek-count"></span></div>
+  <div class="peek-bar">
+    <button id="peek-prev" class="round" type="button" aria-label="File precedente"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
+    <button id="peek-edit" class="text" type="button">Rinomina</button>
+    <button id="peek-delete" class="text danger" type="button">Elimina</button>
+    <button id="peek-next" class="round" type="button" aria-label="File successivo"><svg aria-hidden="true"><use href="#i-right"/></svg></button>
+  </div>
 </dialog>
 <script src="app.js" type="module"></script>
 </body>

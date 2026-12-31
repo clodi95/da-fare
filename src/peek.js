@@ -30,21 +30,70 @@ async function pdf(src, width) {
   broken.catch(() => {});
   if (!src.range || src.size <= WHOLE) opts.data = new Uint8Array(await (await src.all()).arrayBuffer());
   else {
-    const t = new m.PDFDataRangeTransport(src.size, null);
-    t.requestDataRange = (from, to) => { src.range(from, Math.min(to, src.size)).then((b) => b.arrayBuffer()).then((b) => t.onDataRange(from, new Uint8Array(b))).catch(failed); };
+    const t = new m.PDFDataRangeTransport(src.size, null), again = () => new Promise((ok) => setTimeout(ok, 1500));
+    t.requestDataRange = (from, to) => {
+      const get = () => src.range(from, Math.min(to, src.size));
+      get().catch(() => again().then(get)).then((b) => b.arrayBuffer()).then((b) => t.onDataRange(from, new Uint8Array(b))).catch(failed);
+    };
     opts.range = t;
   }
-  const task = m.getDocument(opts);
+  const task = m.getDocument(opts), free = () => { task.destroy().catch(() => {}); };
+  const node = document.createElement('div');
+  node.className = 'pages';
+  let doc, slots = [];
+  const draw = async (i) => {
+    const page = await doc.getPage(i + 1), base = page.getViewport({ scale: 1 }), view = page.getViewport({ scale: Math.min(width / base.width, 3200 / base.height) });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(view.width);
+    canvas.height = Math.round(view.height);
+    slots[i].style.aspectRatio = `${canvas.width} / ${canvas.height}`;
+    await page.render({ canvas, viewport: view }).promise;
+    slots[i].replaceChildren(canvas);
+  };
   try {
-    return await Promise.race([broken, (async () => {
-      const doc = await task.promise, page = await doc.getPage(1), base = page.getViewport({ scale: 1 });
-      const canvas = document.createElement('canvas'), view = page.getViewport({ scale: Math.min(width / base.width, 2400 / base.height) });
-      canvas.width = Math.round(view.width);
-      canvas.height = Math.round(view.height);
-      await page.render({ canvas, viewport: view }).promise;
-      return { node: canvas, note: doc.numPages > 1 ? `Pagina 1 di ${doc.numPages}` : '' };
+    await Promise.race([broken, (async () => {
+      doc = await task.promise;
+      slots = Array.from({ length: doc.numPages }, () => document.createElement('div'));
+      node.append(...slots);
+      await draw(0); // le altre pagine si disegnano scorrendo
+      for (const s of slots) s.style.aspectRatio = slots[0].style.aspectRatio;
     })()]);
-  } finally { task.destroy().catch(() => {}); }
+  } catch (e) { free(); throw e; }
+  // Disegna le pagine vicine a quella che si guarda e libera la memoria delle altre. Risponde con la funzione per smettere.
+  const watch = (root, onPage) => {
+    const near = new Set();
+    let at = 0, busy = false, on = true;
+    const pump = async () => {
+      if (busy) return;
+      busy = true;
+      while (on) {
+        const next = [...near].filter((i) => !slots[i].firstChild && !slots[i].dataset.bad).sort((a, b) => Math.abs(a - at) - Math.abs(b - at))[0];
+        if (next === undefined) break;
+        try { await Promise.race([broken, draw(next)]); } catch (e) { console.warn(e); slots[next].dataset.bad = '1'; }
+        if (!near.has(next) && next) slots[next].replaceChildren();
+      }
+      busy = false;
+    };
+    const eye = new IntersectionObserver((list) => {
+      for (const { target, isIntersecting } of list) {
+        const i = slots.indexOf(target);
+        if (isIntersecting) near.add(i); else { near.delete(i); if (i) target.replaceChildren(); }
+      }
+      pump();
+    }, { root, rootMargin: '120% 0px' });
+    slots.forEach((s) => { delete s.dataset.bad; eye.observe(s); });
+    const move = () => {
+      const line = root.getBoundingClientRect().top + root.clientHeight / 3;
+      let lo = 0, hi = slots.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (slots[mid].getBoundingClientRect().top <= line) lo = mid; else hi = mid - 1; }
+      at = root.scrollTop + root.clientHeight >= root.scrollHeight - 2 ? slots.length - 1 : lo;
+      onPage(slots.length > 1 ? `Pagina ${at + 1} di ${slots.length}` : '');
+    };
+    root.addEventListener('scroll', move, { passive: true });
+    move();
+    return () => { on = false; eye.disconnect(); root.removeEventListener('scroll', move); };
+  };
+  return { node, note: '', watch, free };
 }
 async function image(src) {
   const i = new Image();
@@ -52,7 +101,7 @@ async function image(src) {
   const url = URL.createObjectURL(await (src.thumb ? src.thumb().catch(() => src.all()) : src.all()));
   i.src = url;
   try { await i.decode(); } catch { URL.revokeObjectURL(url); throw Object.assign(new Error('formato'), { code: 'format' }); }
-  return { node: i, note: '' };
+  return { node: i, note: '', free: () => URL.revokeObjectURL(url) };
 }
 async function text(src) {
   const pre = document.createElement('pre'), b = src.size ? await src.head(HEAD) : new Blob([]);
@@ -60,17 +109,23 @@ async function text(src) {
   return { node: pre, note: src.size > b.size ? 'Solo l’inizio del file' : '' };
 }
 
+async function none(src) {
+  const d = document.createElement('div');
+  d.className = 'no-peek';
+  d.textContent = (/\.([a-z0-9]{1,5})$/i.exec(src.name)?.[1] ?? 'file').toUpperCase();
+  return { node: d, note: src.big ? 'Troppo grande per l’anteprima' : 'Questo tipo di file non ha un’anteprima' };
+}
 const kept = new Map(); // le ultime anteprime: riaprirle è immediato
 export function load(src, width) {
   const had = kept.get(src.key);
   if (had) { kept.delete(src.key); kept.set(src.key, had); return had; }
-  const kind = kindOf(src), p = kind === 'pdf' ? pdf(src, width) : kind === 'image' ? image(src) : text(src);
+  const kind = src.big ? null : kindOf(src), p = kind === 'pdf' ? pdf(src, width) : kind === 'image' ? image(src) : kind === 'text' ? text(src) : none(src);
   kept.set(src.key, p);
   p.catch(() => kept.delete(src.key));
-  if (kept.size > 24) {
+  if (kept.size > 12) {
     const [old, q] = kept.entries().next().value;
     kept.delete(old);
-    q.then(({ node }) => { if (node.src) URL.revokeObjectURL(node.src); }, () => {});
+    q.then(({ free }) => free?.(), () => {});
   }
   return p;
 }

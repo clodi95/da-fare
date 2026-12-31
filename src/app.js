@@ -557,7 +557,7 @@ function fileMain(f, meta) {
   }
   b.append(mark, text);
   b.onclick = () => openFile(f);
-  if (K.kindOf(f)) peeks.set(b, localSource(f));
+  peeks.set(b, localSource(f));
   return b;
 }
 const iconButton = (name, label, act) => {
@@ -568,6 +568,20 @@ const iconButton = (name, label, act) => {
   b.onclick = act;
   return b;
 };
+// Risponde con la funzione che annulla.
+function deleteFile(f) {
+  // Un'immagine sparisce anche dal suo todo, al suo posto se si annulla.
+  const at = f.shot && f.todo ? byId(f.todo)?.images?.indexOf(f.id) ?? -1 : -1;
+  const change = (meta, edit) => serial(async () => {
+    const now = at >= 0 && byId(f.todo), next = now && { ...now, images: edit(now.images ?? []) };
+    if (next) { await db.put(next, [], [meta]); todos = todos.map((x) => (x.id === next.id ? next : x)); } else await db.putFile(meta);
+    files = files.filter((x) => x.id !== f.id);
+    if (!meta.gone) putFiles([meta]);
+    render();
+  });
+  change({ ...f, gone: true }, (l) => l.filter((x) => x !== f.id));
+  return () => change(f, (l) => l.toSpliced(at, 0, f.id));
+}
 function fileRow(f) {
   const li = el('li', 'file');
   const t = f.todo && byId(f.todo), from = t?.title ?? f.title;
@@ -575,19 +589,7 @@ function fileRow(f) {
   li.append(fileMain(f, [`${A.fmtSize(f.size)} · ${new Date(f.addedAt).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })}`,
     from && `Dal todo: ${from}`, place && place !== inside && F.pathOf(folders, place)]),
   iconButton('down', `${isNative ? 'Salva o invia' : 'Scarica'}: ${f.name}`, () => sendFile(f)),
-  iconButton('trash', `Elimina: ${f.name}`, () => {
-    // Un'immagine sparisce anche dal suo todo, al suo posto se si annulla.
-    const at = f.shot && f.todo ? byId(f.todo)?.images?.indexOf(f.id) ?? -1 : -1;
-    const change = (meta, edit) => serial(async () => {
-      const now = at >= 0 && byId(f.todo), next = now && { ...now, images: edit(now.images ?? []) };
-      if (next) { await db.put(next, [], [meta]); todos = todos.map((x) => (x.id === next.id ? next : x)); } else await db.putFile(meta);
-      files = files.filter((x) => x.id !== f.id);
-      if (!meta.gone) putFiles([meta]);
-      render();
-    });
-    change({ ...f, gone: true }, (l) => l.filter((x) => x !== f.id));
-    toast('File eliminato', () => change(f, (l) => l.toSpliced(at, 0, f.id)));
-  }));
+  iconButton('trash', `Elimina: ${f.name}`, () => { const back = deleteFile(f); toast('File eliminato', back); }));
   return li;
 }
 async function blobOf(f) {
@@ -599,20 +601,45 @@ const contentOf = (f) => { leaving(); return blobOf(f); };
 
 /* ---------- anteprima tenendo premuto ---------- */
 const peek = $('peek'), peeks = new WeakMap(); // riga o tasto -> da dove leggere il file
-const localSource = (f) => ({ key: f.id, name: f.name, type: f.type, size: f.size, all: () => blobOf(f), head: async (n) => (await blobOf(f)).slice(0, n) });
+// file: solo per i file dell'app, che si possono rinominare ed eliminare. Quelli del telefono e di Seafile si guardano soltanto.
+const localSource = (f) => ({ key: f.id, file: f, name: f.name, type: f.type, size: f.size, all: () => blobOf(f), head: async (n) => (await blobOf(f)).slice(0, n) });
 const peekWidth = () => Math.round(Math.min(innerWidth, 640) * Math.min(devicePixelRatio, 2));
-let peekRun = 0;
-async function showPeek(src) {
-  const run = ++peekRun;
-  $('peek-name').textContent = src.name;
-  $('peek-note').textContent = 'Carico…';
+let peekRun = 0, peekList = [], peekAt = 0, unwatch = null; // peekList: i file dello stesso elenco, per andare avanti e indietro
+function openPeek({ src, row }) {
+  peekList = [...(row.closest('ul') ?? row).querySelectorAll('.file-main, .sea-file')].map((n) => peeks.get(n)).filter(Boolean);
+  peekAt = peekList.indexOf(src);
+  if (peekAt < 0) { peekList = [src]; peekAt = 0; }
+  $('peek-undo').hidden = true;
+  showPeek();
+}
+function clearPeek() {
+  peekRun++;
+  unwatch?.();
+  unwatch = null;
   $('peek-body').replaceChildren();
-  if (!peek.open) peek.showModal();
+  $('peek-body').scrollTop = 0;
+}
+async function showPeek() {
+  const src = peekList[peekAt];
+  clearPeek();
+  const run = peekRun;
+  $('peek-name').textContent = src.name;
+  $('peek-rename').hidden = true;
+  $('peek-name').hidden = false;
+  $('peek-note').textContent = 'Carico…';
+  $('peek-count').textContent = peekList.length > 1 ? `File ${peekAt + 1} di ${peekList.length}` : '';
+  $('peek-prev').disabled = peekAt === 0;
+  $('peek-next').disabled = peekAt === peekList.length - 1;
+  $('peek-edit').hidden = $('peek-delete').hidden = !src.file;
+  if (!peek.open) { peek.showModal(); $('peek-body').focus({ preventScroll: true }); }
   try {
-    const { node, note } = await K.load(src, peekWidth());
+    const { node, note, watch } = await K.load(src, peekWidth());
     if (run !== peekRun) return;
     $('peek-body').replaceChildren(node);
     $('peek-note').textContent = note;
+    unwatch = watch?.($('peek-body'), (t) => { $('peek-note').textContent = t; });
+    // I vicini si preparano ora, così passare al prossimo è immediato.
+    for (const x of [peekList[peekAt + 1], peekList[peekAt - 1]]) if (x && !x.slow) K.load(x, peekWidth()).catch(() => {});
   } catch (e) {
     console.warn(e);
     if (run !== peekRun) return;
@@ -620,9 +647,92 @@ async function showPeek(src) {
       : e.code ? seaText(e) : 'Non riesco a mostrare questo file.';
   }
 }
-K.holdable(document.body, (at) => peeks.get(at.closest?.('.file-main, .sea-file')), (src) => K.load(src, peekWidth()).catch(() => {}), showPeek);
-peek.onclick = () => peek.close();
-peek.onclose = () => { peekRun++; $('peek-body').replaceChildren(); };
+function stepPeek(by) {
+  if (!peekList[peekAt + by]) return;
+  peekAt += by;
+  $('peek-undo').hidden = true;
+  showPeek();
+}
+K.holdable(document.body, (at) => { const row = at.closest?.('.file-main, .sea-file'), src = row && peeks.get(row); return src && { src, row }; }, ({ src }) => K.load(src, peekWidth()).catch(() => {}), openPeek);
+$('peek-prev').onclick = () => stepPeek(-1);
+$('peek-next').onclick = () => stepPeek(1);
+$('peek-close').onclick = () => peek.close();
+peek.onclick = (e) => { if (e.target === peek) peek.close(); };
+peek.onclose = () => { clearPeek(); peekList = []; };
+peek.onkeydown = (e) => {
+  if (e.target.matches('input') || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+  e.preventDefault();
+  stepPeek(e.key === 'ArrowLeft' ? -1 : 1);
+};
+let swipe = null; // dito di lato: file precedente o successivo
+$('peek-body').onpointerdown = (e) => { swipe = e.isPrimary ? [e.clientX, e.clientY] : null; };
+$('peek-body').onpointerup = (e) => {
+  if (!swipe) return;
+  const x = e.clientX - swipe[0], y = e.clientY - swipe[1];
+  swipe = null;
+  if (Math.abs(x) > 50 && Math.abs(x) > 2 * Math.abs(y)) stepPeek(x < 0 ? 1 : -1);
+};
+$('peek-body').onpointercancel = () => { swipe = null; };
+
+const extension = (name) => { const i = name.lastIndexOf('.'); return i > 0 && name.length - i <= 12 ? name.slice(i) : ''; };
+$('peek-edit').onclick = () => {
+  const { name } = peekList[peekAt], on = $('peek-rename').hidden;
+  $('peek-rename').hidden = !on;
+  $('peek-name').hidden = on;
+  if (!on) return;
+  $('peek-ext').textContent = extension(name); // il tipo non si tocca: senza, il file non si aprirebbe più
+  $('peek-new').value = name.slice(0, name.length - extension(name).length);
+  $('peek-new').focus();
+  $('peek-new').select();
+};
+$('peek-rename').onsubmit = (e) => {
+  e.preventDefault();
+  const src = peekList[peekAt], base = $('peek-new').value.trim();
+  if (!base) return $('peek-new').focus();
+  const name = A.cleanName(base + extension(src.name)), f = { ...currentFile(src.file), name }, at = peekAt;
+  $('peek-rename').hidden = true;
+  $('peek-name').hidden = false;
+  if (name === src.name) return;
+  serial(async () => {
+    if (!swapFresh(f)) { await db.putFile(f); putFiles([f]); }
+    atts = atts.map((x) => (x.id === f.id ? f : x));
+    if (peekList[at] === src) peekList[at] = localSource(f);
+    if (peekList[peekAt]?.file === f) $('peek-name').textContent = name;
+    render();
+    if (sheet.open) renderAtts();
+  });
+};
+const currentFile = (f) => files.find((x) => x.id === f.id) ?? f;
+// Un file appena aggiunto a un todo non ancora salvato esiste solo nella scheda aperta.
+function swapFresh(f) {
+  const n = freshFiles.find((x) => x.meta.id === f.id);
+  if (n) n.meta = f;
+  return !!n;
+}
+$('peek-delete').onclick = () => {
+  const src = peekList[peekAt], at = peekAt, f = currentFile(src.file), n = freshFiles.findIndex((x) => x.meta.id === f.id), a = atts.findIndex((x) => x.id === f.id), mine = freshFiles, kept = freshFiles[n];
+  if (n >= 0) freshFiles.splice(n, 1);
+  const back = n >= 0 ? () => { if (mine === freshFiles) freshFiles.push(kept); } : deleteFile(f);
+  atts = atts.filter((x) => x.id !== f.id);
+  if (sheet.open) renderAtts();
+  peekList.splice(at, 1);
+  const undo = () => {
+    $('toast').hidden = $('peek-undo').hidden = true;
+    back();
+    if (a >= 0 && mine === freshFiles) { atts = atts.toSpliced(a, 0, f); if (sheet.open) renderAtts(); }
+    if (!peek.open) return;
+    peekList.splice(at, 0, src);
+    peekAt = at;
+    showPeek();
+  };
+  toast('File eliminato', undo);
+  if (!peekList.length) return peek.close();
+  peekAt = Math.min(at, peekList.length - 1);
+  showPeek();
+  // L'avviso in basso resta coperto dall'anteprima: "Annulla" sta anche qui.
+  $('peek-undo').hidden = false;
+  $('peek-undo').onclick = undo;
+};
 const fileFailed = (e) => { console.error(e); const m = 'Non riesco ad aprire questo file.'; if (sheet.open) sheetError(m); else toast(m); };
 async function sendFile(f) {
   try {
@@ -1400,7 +1510,7 @@ function seaFile(at, full, x, name, where) {
   t.append(name, el('span', 'due', about.filter(Boolean).join(' · ')));
   if (where) t.append(el('span', 'due', where));
   const device = at.id === D.ID, kind = K.kindOf(x);
-  if (kind && (!device || kind === 'text' || x.size < 150 * 2 ** 20)) peeks.set(l, device ? D.source({ ...x, path: full }) : S.source(at, full, x));
+  peeks.set(l, { ...(device ? D.source({ ...x, path: full }) : S.source(at, full, x)), ...(device && kind !== 'text' && x.size > 150 * 2 ** 20 && { big: true }) });
   const mark = el('span', 'ext', A.ext(x.name));
   if (kind === 'image' && !at.encrypted) seen.observe(Object.assign(mark, { thumb: { key: `${key} ${x.time}`, get: () => (device ? D.thumb(full) : S.icon96(at.id, full).then((b) => URL.createObjectURL(b))) } }));
   l.append(mark, t, i);
