@@ -29,6 +29,7 @@
   <symbol id="i-clip" viewBox="0 0 24 24"><path d="M19 11.5l-7.2 7.2a4.4 4.4 0 0 1-6.2-6.2l7.6-7.6a3 3 0 0 1 4.2 4.2l-7.5 7.5a1.5 1.5 0 0 1-2.1-2.1l6.7-6.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4.5v10.5M7.5 10.8L12 15.2l4.5-4.4M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10.2 10.5v5.5M13.8 10.5v5.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M5 11V9.5a3 3 0 0 1 3-3h10M15 3.5l3 3-3 3M19 13v1.5a3 3 0 0 1-3 3H6M9 20.5l-3-3 3-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path class="fill" d="M6 10a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 15 6 10z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M10 19.5a2.2 2.2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
 </svg>
 
@@ -46,8 +47,8 @@
   <button id="open-arrivals" class="go" type="button" hidden>
     <b>In arrivo</b><span id="n-arrivals" class="due"></span><svg aria-hidden="true"><use href="#i-right"/></svg>
   </button>
-  <div id="dossiers" class="bar" role="group" aria-label="Filtra per dossier" hidden></div>
-  <div id="subs" class="bar" role="group" aria-label="Filtra per subdossier" hidden></div>
+  <div id="dossiers" class="bar" role="group" aria-label="Filtra per relazione" hidden></div>
+  <div id="subs" class="bar" role="group" aria-label="Filtra per sottorelazione" hidden></div>
   <div id="list"></div>
 </div>
 
@@ -61,16 +62,41 @@
 
 <div id="v-dossier" hidden>
 <div id="dossier-all">
+<div class="segments" role="group" aria-label="Relazioni e rubrica">
+  <button id="a-rel" type="button">Relazioni</button>
+  <button id="a-people" type="button">Rubrica</button>
+</div>
+<div id="area-people" hidden>
+  <label id="find-field" class="field"><span>Cerca in rubrica</span><input id="find-person" type="text" autocomplete="off" enterkeyhint="search"></label>
+  <ul id="people-list"></ul>
+  <p id="find-none" class="none" hidden>Nessuna persona trovata.</p>
+  <div id="no-people" class="empty">
+    <p class="big">La rubrica è vuota.</p>
+    <p>Aggiungi le persone una a una, o prendile dai contatti del telefono.</p>
+  </div>
+  <div class="card">
+    <p>Completa la rubrica coi contatti del telefono. Chi c’è già viene completato, non sostituito.</p>
+    <div class="pair">
+      <button id="from-phone" class="chip" type="button">Contatti del telefono</button>
+      <button id="from-file" class="chip" type="button">Da file .vcf</button>
+    </div>
+    <p id="vcf-help" class="small">Per creare il file, apri l’app Contatti del telefono e cerca "Esporta" nelle sue impostazioni.</p>
+    <input id="f-vcf" type="file" hidden>
+  </div>
+</div>
+<div id="area-rel">
   <div id="dossier-tree"></div>
   <div id="no-dossier" class="empty">
-    <p class="big">Ancora nessun dossier.</p>
-    <p>Un dossier raccoglie i todo dello stesso argomento, e può avere dei subdossier.</p>
+    <p class="big">Ancora nessuna relazione.</p>
+    <p>Una relazione raccoglie todo e file, può essere associata a una persona e avere delle sottorelazioni.</p>
   </div>
   <button id="manage-folders" class="chip wide" type="button"></button>
 </div>
+</div>
 <div id="dossier-one" hidden>
-  <button id="d-back" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg>Tutti i dossier</button>
-  <div id="d-parts" class="segments" role="group" aria-label="Parti del dossier">
+  <button id="d-back" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg>Tutte le relazioni</button>
+  <button id="d-person" class="chip" type="button"></button>
+  <div id="d-parts" class="segments" role="group" aria-label="Parti della relazione">
     <button id="p-todo" type="button"></button>
     <button id="p-file" type="button"></button>
   </div>
@@ -117,7 +143,7 @@
   <section>
     <h2>Copia dei dati</h2>
     <div class="card">
-      <p>Un file con todo, dossier, immagini e file allegati. Serve per cambiare telefono o passare tra PWA e app Android.</p>
+      <p>Un file con todo, relazioni, rubrica, immagini e file allegati. Serve per cambiare telefono o passare tra PWA e app Android.</p>
       <div class="pair">
         <button id="export" class="chip" type="button">Salva copia</button>
         <button id="import" class="chip" type="button">Riprendi da copia</button>
@@ -144,7 +170,7 @@
 </div>
 <nav id="tabs" aria-label="Sezioni">
   <button type="button" data-view="todo"><svg aria-hidden="true"><use href="#i-todo"/></svg>Todo</button>
-  <button type="button" data-view="dossier"><svg aria-hidden="true"><use href="#i-dossier"/></svg>Dossier</button>
+  <button type="button" data-view="dossier"><svg aria-hidden="true"><use href="#i-dossier"/></svg>Relazioni</button>
   <button type="button" data-view="calendario"><svg aria-hidden="true"><use href="#i-calendario"/></svg>Calendario</button>
   <button type="button" data-view="impostazioni"><svg aria-hidden="true"><use href="#i-impostazioni"/></svg>Impostazioni</button>
 </nav>
@@ -155,8 +181,8 @@
     <label class="field"><span>Cosa devi fare?</span>
       <textarea id="f-title" rows="2" maxlength="300" enterkeyhint="done"></textarea></label>
     <div class="folder">
-      <label class="field"><span>Dossier</span><select id="f-folder"></select></label>
-      <button id="new-folder" class="chip" type="button">Nuovo</button>
+      <label class="field"><span>Relazione</span><select id="f-folder"></select></label>
+      <button id="new-folder" class="chip" type="button">Nuova</button>
     </div>
     <section id="path" aria-labelledby="path-title" hidden>
       <h3 id="path-title">Percorso</h3>
@@ -191,6 +217,14 @@
         <label class="field"><span>Ora</span><input id="f-time" type="time"></label>
       </div>
       <p class="hintrow"><span id="hint" aria-live="polite"></span><button id="clear-due" class="text" type="button">Togli scadenza</button></p>
+      <label class="field"><span>Ripeti</span><select id="f-repeat">
+        <option value="">Mai</option><option value="1-2">Ogni giorno</option><option value="1-3">Ogni settimana</option>
+        <option value="1-4">Ogni mese</option><option value="1-5">Ogni anno</option><option value="x">Altra frequenza</option>
+      </select></label>
+      <div id="rep-custom" class="when" hidden>
+        <label class="field"><span>Ogni</span><input id="f-rep-n" type="number" inputmode="numeric" min="1" max="999"></label>
+        <label class="field"><span>Unità</span><select id="f-rep-unit"></select></label>
+      </div>
     </fieldset>
     <div class="images">
       <div id="shots"></div>
@@ -214,9 +248,10 @@
 </dialog>
 <dialog id="folders" aria-labelledby="folders-title">
   <form id="folder-form" novalidate>
-    <h2 id="folders-title" tabindex="-1">Dossier</h2>
-    <label class="field"><span>Nome del nuovo dossier</span><input id="folder-name" type="text" maxlength="60" enterkeyhint="done"></label>
+    <h2 id="folders-title" tabindex="-1">Relazioni</h2>
+    <label class="field"><span>Nome della nuova relazione</span><input id="folder-name" type="text" maxlength="60" enterkeyhint="done"></label>
     <label class="field"><span>Dentro a</span><select id="folder-parent"></select></label>
+    <div class="field"><span id="fp-label">Persona</span><button id="folder-person" class="choose" type="button" aria-describedby="fp-label"></button></div>
     <button class="primary" type="submit">Crea</button>
     <p id="folder-error" class="error" role="alert" hidden></p>
     <ul id="folder-list"></ul>
@@ -240,9 +275,46 @@
     <label class="field"><span>App</span><select id="rule-app"></select></label>
     <label class="field"><span>Se contiene (più parole: separale con la virgola)</span><input id="rule-words" type="text" maxlength="200" enterkeyhint="done" autocapitalize="none"></label>
     <p id="rule-error" class="error" role="alert" hidden>Scegli un’app o scrivi una parola.</p>
-    <label class="field"><span>Dossier</span><select id="rule-folder"></select></label>
+    <label class="field"><span>Relazione</span><select id="rule-folder"></select></label>
     <button class="chip" type="submit">Aggiungi regola</button>
     <div class="actions"><button id="close-rules" class="primary" type="button">Fine</button></div>
+  </form>
+</dialog>
+<dialog id="person" aria-labelledby="person-title">
+  <form id="person-form" novalidate>
+    <h2 id="person-title" tabindex="-1"></h2>
+    <div id="p-links" class="pair"></div>
+    <label class="field"><span>Nome</span><input id="p-name" type="text" maxlength="100" autocomplete="off"></label>
+    <label class="field"><span>Telefono (uno per riga)</span><textarea id="p-phones" rows="2" inputmode="tel"></textarea></label>
+    <label class="field"><span>Email (una per riga)</span><textarea id="p-emails" rows="2" inputmode="email" autocapitalize="none"></textarea></label>
+    <label class="field"><span>Note</span><textarea id="p-note" rows="2" maxlength="2000"></textarea></label>
+    <div id="p-relations">
+      <h3>Relazioni</h3>
+      <div class="pair"><span id="p-rel-list" class="pair"></span><button id="p-new-rel" class="text" type="button">Crea relazione</button></div>
+    </div>
+    <p id="person-error" class="error" role="alert" hidden></p>
+    <div class="actions">
+      <button id="p-delete" class="text danger" type="button">Elimina</button>
+      <button id="p-cancel" class="text" type="button">Annulla</button>
+      <button class="primary" type="submit">Salva</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="pick" aria-labelledby="pick-title">
+  <form id="pick-form" novalidate>
+    <h2 id="pick-title" tabindex="-1">Contatti da aggiungere</h2>
+    <label class="field"><span>Cerca</span><input id="pick-find" type="text" autocomplete="off" enterkeyhint="search"></label>
+    <div class="pair"><button id="pick-all" class="chip" type="button">Tutti</button><button id="pick-none" class="chip" type="button">Nessuno</button></div>
+    <ul id="pick-list" class="plain-list"></ul>
+    <div class="actions"><button id="close-pick" class="text" type="button">Annulla</button><button id="pick-save" class="primary" type="submit">Aggiungi</button></div>
+  </form>
+</dialog>
+<dialog id="who" aria-labelledby="who-title">
+  <form method="dialog">
+    <h2 id="who-title" tabindex="-1">Scegli una persona</h2>
+    <label class="field"><span>Cerca o scrivi un nome nuovo</span><input id="who-find" type="text" maxlength="100" autocomplete="off"></label>
+    <ul id="who-list" class="plain-list"></ul>
+    <div class="actions"><button id="close-who" class="text" type="button">Annulla</button></div>
   </form>
 </dialog>
 <dialog id="viewer" aria-label="Immagine">
