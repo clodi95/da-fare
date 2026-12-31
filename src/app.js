@@ -1,4 +1,4 @@
-import { Capacitor, SystemBars } from '@capacitor/core';
+import { Capacitor, SystemBars, registerPlugin } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import * as M from './model.js';
 import * as db from './db.js';
@@ -10,11 +10,13 @@ import * as A from './files.js';
 import * as B from './backup.js';
 import * as F from './folders.js';
 import { wheel } from './wheel.js';
-import { fromShare, senderName } from './mail.js';
+import { fromShare, sourceOf } from './mail.js';
+import * as N from './arrivals.js';
 
 const isNative = Capacitor.isNativePlatform();
 const $ = (id) => document.getElementById(id);
 let folders = [], filter = null; // filter: id del dossier mostrato, null = tutti
+let arrivals = [], reading = null; // notifiche delle altre app, e stato della lettura (solo Android)
 let files = []; // dati degli allegati; il contenuto si legge con db.blob
 let todos = [], editing = null, reg = null, showDone = false;
 
@@ -37,6 +39,7 @@ const save = async (t, images = [], metas = [], blobs = []) => {
     await db.put(t, images, metas, blobs);
     saved = true;
     putFiles(metas);
+    if (arrivals.some((a) => a.id === t.id)) await dropArrivals([t.id]);
     todos = [...todos.filter((x) => x.id !== t.id), t];
     render();
     await syncOne(t);
@@ -98,11 +101,12 @@ async function load() {
   if (filter && !folders.some((f) => f.id === filter)) filter = null;
   if (inside && inside !== F.NONE && !folders.some((f) => f.id === inside)) inside = null;
 }
-const reload = () => serial(async () => { await takeInbox(); await load(); render(); await syncAll(); });
+const reload = () => serial(async () => { await takeInbox(); await load(); await takeArrivals(); render(); await syncAll(); });
 
 async function ensurePermission() {
   if (await allowed()) return true;
   let res = 'denied';
+  leaving();
   if (isNative) res = await native.ask();
   else if ('Notification' in window) res = await Notification.requestPermission();
   renderNotice();
@@ -147,7 +151,7 @@ function proposal(t) {
   const main = el('button', 'main');
   main.type = 'button';
   main.append(el('span', 'title', t.title));
-  if (t.mail.from) main.append(el('span', 'due', `Email da ${senderName(t.mail.from)}`));
+  if (sourceOf(t.mail)) main.append(el('span', 'due', sourceOf(t.mail)));
   if (t.mail.text) main.append(el('span', 'preview', t.mail.text.slice(0, 300)));
   main.onclick = () => openSheet(t);
   const yes = el('button', 'chip yes', 'Conferma'), no = el('button', 'text', 'Scarta');
@@ -188,7 +192,7 @@ function row(t) {
     main.append(meta);
   }
   if (t.snooze > Date.now()) main.append(el('span', 'due', `Rimandato alle ${M.fmtTime(t.snooze)}`));
-  if (t.mail?.from && !t.done) main.append(el('span', 'due', `Email da ${senderName(t.mail.from)}`));
+  if (sourceOf(t.mail) && !t.done) main.append(el('span', 'due', sourceOf(t.mail)));
   const nFiles = t.done ? 0 : filesOf(t).length;
   if (nFiles) {
     const c = el('span', 'due clip');
@@ -221,7 +225,7 @@ function row(t) {
   return li;
 }
 
-const VIEWS = { todo: 'Da fare', dossier: 'Dossier', calendario: 'Calendario', impostazioni: 'Impostazioni' };
+const VIEWS = { todo: 'Da fare', dossier: 'Dossier', calendario: 'Calendario', impostazioni: 'Impostazioni', arrivi: 'In arrivo' };
 let view = 'todo';
 let inside = null, part = 'todo'; // sezione Dossier: il dossier aperto e la parte mostrata, 'todo' o 'file'
 const shownFolder = () => (view === 'todo' ? filter : view === 'dossier' && inside !== F.NONE ? inside : null);
@@ -239,13 +243,15 @@ for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => set
 function render() {
   for (const v in VIEWS) $(`v-${v}`).hidden = v !== view;
   for (const b of document.querySelectorAll('#tabs button')) {
-    if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    if (b.dataset.view === (view === 'arrivi' ? 'todo' : view)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
   $('heading').textContent = VIEWS[view];
   $('subtitle').hidden = view !== 'todo';
-  $('add').hidden = view === 'impostazioni' || (view === 'dossier' && (!inside || inside === F.NONE || part === 'file'));
+  $('add').hidden = view === 'impostazioni' || view === 'arrivi' || (view === 'dossier' && (!inside || inside === F.NONE || part === 'file'));
   $('list').replaceChildren();
   $('calendar').replaceChildren();
+  $('a-list').replaceChildren();
+  if (view === 'arrivi') renderArrivals();
   if (view === 'todo') renderList();
   if (view === 'dossier') renderDossiers();
   if (view === 'calendario') renderCalendar($('calendar'), todos, { el, icon, row, refresh: render });
@@ -340,6 +346,7 @@ function fileRow(f) {
   return li;
 }
 async function contentOf(f) {
+  leaving();
   const b = freshFiles.find((x) => x.meta.id === f.id)?.blob ?? await db.blob(f.id);
   if (!b) throw new Error('contenuto mancante');
   return b;
@@ -358,6 +365,198 @@ async function openFile(f) {
     if (isNative) return await A.openNative(b, f);
     A.download(b, f.name, f.type === 'application/pdf');
   } catch (e) { fileFailed(e); }
+}
+
+/* ---------- notifiche delle altre app ---------- */
+async function takeArrivals() {
+  if (!isNative) return;
+  try {
+    reading = await N.reader.state();
+    arrivals = (await N.reader.list()).items.reverse();
+  } catch (e) { console.warn(e); return; }
+  const rules = N.loadRules();
+  let made = 0;
+  for (const a of rules.length ? [...arrivals] : []) {
+    const rule = rules.find((r) => N.matches(r, a));
+    if (!rule) continue;
+    const t = { ...N.toTodo(a), proposed: false, folder: folders.some((f) => f.id === rule.folder) ? rule.folder : null };
+    // La stessa cosa già da fare non si ripete.
+    if (!byId(t.id) && !todos.some((x) => !x.done && x.mail?.app === a.app && x.title === t.title)) {
+      await db.put(t);
+      todos = [...todos, t];
+      made++;
+    }
+    await dropArrivals([a.id]);
+  }
+  if (made) toast(made === 1 ? 'Creato 1 todo da una notifica' : `Creati ${made} todo dalle notifiche`);
+}
+async function dropArrivals(ids) {
+  await N.reader.remove({ ids });
+  arrivals = arrivals.filter((a) => !ids.includes(a.id));
+}
+const discard = (list) => {
+  serial(async () => { await dropArrivals(list.map((a) => a.id)); render(); });
+  toast(list.length === 1 ? 'Tolta' : 'Elenco svuotato', () => putBack(list));
+};
+const putBack = (list) => serial(async () => { await N.reader.putBack({ items: list }); await takeArrivals(); render(); });
+
+function renderArrivals() {
+  $('a-clear').hidden = !arrivals.length;
+  if (!arrivals.length) {
+    const e = el('div', 'empty');
+    e.append(el('p', 'big', 'Nessuna notifica in arrivo.'), el('p', '', 'Quelle nuove compaiono qui e ci restano 7 giorni.'));
+    $('a-list').append(e);
+    return;
+  }
+  const ul = el('ul');
+  ul.append(...arrivals.map((a) => {
+    const li = el('li', 'row proposal'), main = el('button', 'main'), acts = el('div', 'choices');
+    main.type = 'button';
+    main.append(el('span', 'due', `${a.app} · ${M.fmtDue(a.at)}`), el('span', 'title', a.title ?? N.titleOf(a)));
+    if (a.text && a.title) main.append(el('span', 'preview', a.text.slice(0, 300)));
+    main.onclick = () => openSheet(N.toTodo(a));
+    const yes = el('button', 'chip yes', 'Crea todo'), no = el('button', 'text', 'Togli');
+    yes.type = no.type = 'button';
+    yes.setAttribute('aria-label', `Crea todo: ${N.titleOf(a)}`);
+    no.setAttribute('aria-label', `Togli: ${N.titleOf(a)}`);
+    yes.onclick = () => {
+      const t = confirmed(N.toTodo(a));
+      save(t);
+      toast('Aggiunto ai todo', () => { remove(t); putBack([a]); });
+    };
+    no.onclick = () => discard([a]);
+    acts.append(yes, no);
+    li.append(main, acts);
+    return li;
+  }));
+  $('a-list').append(ul);
+}
+$('open-arrivals').onclick = () => setView('arrivi');
+$('a-back').onclick = () => setView('todo');
+$('a-clear').onclick = () => discard(arrivals);
+
+function renderReading() {
+  $('reading').hidden = !isNative;
+  $('reading-web').hidden = isNative;
+  if (!reading) return;
+  const { on, granted, all, except } = reading, n = except.length, active = on && granted;
+  $('r-state').textContent = !on ? 'Trasforma in todo le notifiche delle altre app. Il testo resta sul telefono e non va a nessun servizio online.'
+    : !granted ? 'Manca il permesso di Android: "Accesso alle notifiche" per Da fare.'
+    : all ? (n ? `Attiva per tutte le app, tranne ${n}.` : 'Attiva per tutte le app.')
+    : n ? `Attiva per ${n === 1 ? '1 app' : `${n} app`}.` : 'Attiva, ma nessuna app è scelta.';
+  $('r-on').hidden = active;
+  $('r-on').textContent = on ? 'Dai il permesso' : 'Attiva';
+  $('r-help').hidden = !on || granted;
+  $('r-tools').hidden = !active;
+  $('r-off').hidden = !on;
+}
+const configure = (next) => serial(async () => {
+  reading = { ...reading, ...next };
+  await N.reader.configure({ on: reading.on, all: reading.all, except: reading.except });
+  reading = await N.reader.state();
+  renderReading();
+});
+$('r-on').onclick = async () => {
+  await configure({ on: true });
+  if (reading?.granted) return reload();
+  leaving();
+  serial(() => N.reader.openAccess());
+};
+$('r-info').onclick = () => { leaving(); serial(() => N.reader.openInfo()); };
+$('r-off').onclick = () => { configure({ on: false }); toast('Le notifiche delle altre app non vengono più lette'); };
+
+const appsDialog = $('apps'), rulesDialog = $('rules');
+let phoneApps = [];
+const loadApps = async () => {
+  phoneApps = (await N.reader.apps()).apps.sort((a, b) => a.name.localeCompare(b.name, 'it', { sensitivity: 'base' }));
+};
+function renderApps() {
+  const { all, except } = reading, find = $('app-find').value.trim().toLocaleLowerCase('it');
+  $('app-list').replaceChildren(...phoneApps.filter((a) => a.name.toLocaleLowerCase('it').includes(find)).map((a) => {
+    const li = el('li'), l = el('label', 'switch'), i = el('input');
+    i.type = 'checkbox';
+    i.setAttribute('role', 'switch');
+    i.checked = all !== except.includes(a.pkg);
+    i.onchange = () => configure({ except: i.checked === reading.all ? reading.except.filter((p) => p !== a.pkg) : [...new Set([...reading.except, a.pkg])] });
+    l.append(el('span', '', a.name), i);
+    li.append(l);
+    return li;
+  }));
+}
+$('r-apps').onclick = () => serial(async () => { await loadApps(); $('app-find').value = ''; renderApps(); appsDialog.showModal(); $('apps-title').focus(); });
+$('app-find').oninput = renderApps;
+$('app-all').onclick = () => configure({ all: true, except: [] }).then(renderApps);
+$('app-none').onclick = () => configure({ all: false, except: [] }).then(renderApps);
+$('close-apps').onclick = () => appsDialog.close();
+
+function renderRules() {
+  $('rule-list').replaceChildren(...N.loadRules().map((r) => {
+    const li = el('li', 'file'), text = el('div', 'rule');
+    const place = F.pathOf(folders, r.folder);
+    text.append(el('b', '', r.pkg ? r.app : 'Qualunque app'), el('span', 'due', N.ruleText(r)), el('span', 'due', place ? `Todo in ${place}` : 'Todo senza dossier'));
+    li.append(text, iconButton('trash', `Elimina la regola: ${r.pkg ? r.app : 'Qualunque app'}, ${N.ruleText(r)}`, () => {
+      N.saveRules(N.loadRules().filter((x) => x.id !== r.id));
+      renderRules();
+    }));
+    return li;
+  }));
+}
+$('r-rules').onclick = () => serial(async () => {
+  await loadApps();
+  $('rule-app').replaceChildren(new Option('Qualunque app', ''), ...phoneApps.map((a) => new Option(a.name, a.pkg)));
+  options($('rule-folder'), 'Nessuno', F.tree(folders), (f) => F.pathOf(folders, f.id), null);
+  $('rule-words').value = '';
+  $('rule-error').hidden = true;
+  renderRules();
+  rulesDialog.showModal();
+  $('rules-title').focus();
+});
+$('rule-form').onsubmit = (e) => {
+  e.preventDefault();
+  const pkg = $('rule-app').value || null, words = N.wordsOf($('rule-words').value).join(', ');
+  $('rule-error').hidden = !!(pkg || words);
+  if (!pkg && !words) return $('rule-words').focus();
+  N.saveRules([...N.loadRules(), { id: crypto.randomUUID(), pkg, app: pkg && $('rule-app').selectedOptions[0].text, words, folder: $('rule-folder').value || null }]);
+  $('rule-words').value = '';
+  renderRules();
+  reload(); // vale anche per le notifiche già in arrivo
+};
+$('close-rules').onclick = () => rulesDialog.close();
+for (const d of [appsDialog, rulesDialog]) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+
+/* ---------- aggiornamenti (solo Android: la PWA li riceve dal service worker) ---------- */
+const Update = registerPlugin('Update');
+const autoUpdate = () => localStorage.getItem('aggiorna') !== 'no';
+let outside = false, checkedAt = 0; // outside: si sta scegliendo un file o un'impostazione fuori dall'app
+const leaving = () => { outside = true; };
+const applyUpdate = async () => (await Update.apply({ running: __BUILD__ })).applied;
+async function checkUpdate(byHand) {
+  if (!byHand && (!autoUpdate() || Date.now() - checkedAt < 36e5)) return;
+  checkedAt = Date.now();
+  if (byHand) $('u-state').textContent = 'Cerco…';
+  let text = 'Hai già l’ultima versione.';
+  try {
+    const r = await Update.check();
+    if (r.status === 'native') text = `La versione ${r.version} richiede un nuovo APK.`;
+    // Da sola cambia quando esci dall'app, per non interrompere.
+    else if (r.status === 'ready') text = byHand && (await applyUpdate()) ? 'Aggiorno…' : `La versione ${r.version} si attiva quando esci dall’app.`;
+    if (!byHand && r.status === 'none') return;
+  } catch (e) {
+    console.warn(e);
+    checkedAt = 0;
+    if (!byHand && e?.code !== 'REFUSED') return;
+    text = e?.code === 'REFUSED' ? 'L’aggiornamento trovato non è valido e non è stato installato.' : 'Non riesco a collegarmi. Riprova quando hai rete.';
+  }
+  $('u-state').textContent = text;
+}
+$('u-check').onclick = () => checkUpdate(true);
+$('u-auto').checked = autoUpdate();
+$('u-auto').onchange = () => localStorage.setItem('aggiorna', $('u-auto').checked ? 'si' : 'no');
+$('updates').hidden = !isNative;
+function sayUpdated() {
+  const before = localStorage.getItem('versione');
+  localStorage.setItem('versione', __APP_VERSION__);
+  if (before && before !== __APP_VERSION__) toast(`App aggiornata alla versione ${__APP_VERSION__}`);
 }
 
 /* ---------- sezione Impostazioni ---------- */
@@ -380,6 +579,8 @@ applyTheme();
 async function renderSettings() {
   $('version').textContent = `Versione ${__APP_VERSION__}`;
   $('web-note').hidden = isNative;
+  $('about').textContent = isNative ? 'I dati restano sul telefono. Se usi il backup di Google, Android può includere i todo.' : 'I tuoi dati restano su questo dispositivo.';
+  renderReading();
   const ok = await allowed();
   $('notify-state').textContent = ok ? 'Attive' : 'Disattivate: non vedrai né scadenze né todo fissati.';
   $('notify-on').hidden = ok;
@@ -391,6 +592,7 @@ $('notify-on').onclick = async () => {
 };
 
 $('export').onclick = () => serial(async () => {
+  leaving();
   const metas = (await db.files()).filter((f) => !f.gone);
   const contents = (await Promise.all(metas.map(async (f) => ({ ...f, blob: await db.blob(f.id) })))).filter((f) => f.blob);
   const data = B.pack(await db.all(), await db.folders(), await db.images(), contents);
@@ -399,7 +601,7 @@ $('export').onclick = () => serial(async () => {
   A.download(data, name);
   toast('Copia salvata tra i download');
 });
-$('import').onclick = () => $('f-import').click();
+$('import').onclick = () => { leaving(); $('f-import').click(); };
 $('f-import').onchange = async () => {
   const file = $('f-import').files[0];
   if (!file) return;
@@ -422,6 +624,8 @@ function renderList() {
   $('summary').textContent = new Date().toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
   $('count').textContent = open === 1 ? '1 da fare' : `${open} da fare`;
   $('count').hidden = !open;
+  $('open-arrivals').hidden = !arrivals.length;
+  $('n-arrivals').textContent = arrivals.length === 1 ? '1 notifica da guardare' : `${arrivals.length} notifiche da guardare`;
   renderFilter();
   renderNotice();
 }
@@ -536,7 +740,7 @@ function openSheet(t = null) {
   $('mail').hidden = !t?.mail;
   $('mail').open = !!t?.proposed;
   if (t?.mail) {
-    $('mail-from').textContent = t.mail.from ? `Email da ${t.mail.from}` : 'Testo condiviso';
+    $('mail-from').textContent = sourceOf(t.mail) ?? 'Testo condiviso';
     $('mail-text').textContent = t.mail.text || 'Nessun testo.';
     $('mail-link').hidden = !t.mail.link;
     if (t.mail.link) $('mail-link').href = t.mail.link;
@@ -901,6 +1105,8 @@ sheet.onclose = () => { fresh = []; freshFiles = []; };
 $('delete').onclick = () => {
   const t = byId(editing.id) ?? editing;
   sheet.close();
+  const a = arrivals.find((x) => x.id === t.id);
+  if (a) return discard([a]);
   remove(t);
   toast(t.proposed ? 'Scartato' : 'Eliminato', () => save(t));
 };
@@ -937,13 +1143,18 @@ async function start() {
   if (isNative) A.cleanCache().catch(console.warn);
   await takeInbox().catch(console.warn);
   await load();
+  await takeArrivals();
   render();
+  sayUpdated();
   navigator.storage?.persist?.();
   if (isNative) {
+    Update.ready({ build: __BUILD__ }).catch(console.warn);
     await native.init(onAction);
-    App.addListener('resume', reload);
+    N.reader.addListener('change', () => serial(async () => { await takeArrivals(); render(); }));
+    App.addListener('resume', () => { outside = false; reload(); checkUpdate(); });
+    App.addListener('pause', () => { if (!outside && !document.querySelector('dialog[open]')) applyUpdate().catch(console.warn); });
     App.addListener('backButton', () =>
-      (viewer.open ? viewer.close() : dossierDialog.open ? dossierDialog.close() : sheet.open ? sheet.close() : view === 'dossier' && inside ? $('d-back').click() : view !== 'todo' ? setView('todo') : App.minimizeApp()));
+      (viewer.open ? viewer.close() : appsDialog.open ? appsDialog.close() : rulesDialog.open ? rulesDialog.close() : dossierDialog.open ? dossierDialog.close() : sheet.open ? sheet.close() : view === 'dossier' && inside ? $('d-back').click() : view !== 'todo' ? setView('todo') : App.minimizeApp()));
   } else {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
     if ('serviceWorker' in navigator) {
@@ -961,3 +1172,5 @@ async function start() {
   setInterval(render, 30000);
 }
 start().catch((e) => { console.error(e); toast('Non riesco ad aprire i dati salvati.'); });
+// A parte: se l'avvio non riesce, un aggiornamento può rimediare.
+if (isNative) setTimeout(checkUpdate, 3000);

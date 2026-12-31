@@ -43,9 +43,20 @@
     <p>Le notifiche sono disattivate: non vedrai né scadenze né todo fissati.</p>
     <button id="enable" type="button">Attiva</button>
   </div>
+  <button id="open-arrivals" class="go" type="button" hidden>
+    <b>In arrivo</b><span id="n-arrivals" class="due"></span><svg aria-hidden="true"><use href="#i-right"/></svg>
+  </button>
   <div id="dossiers" class="bar" role="group" aria-label="Filtra per dossier" hidden></div>
   <div id="subs" class="bar" role="group" aria-label="Filtra per subdossier" hidden></div>
   <div id="list"></div>
+</div>
+
+<div id="v-arrivi" hidden>
+  <div class="a-head">
+    <button id="a-back" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg>Todo</button>
+    <button id="a-clear" class="text" type="button">Svuota</button>
+  </div>
+  <div id="a-list"></div>
 </div>
 
 <div id="v-dossier" hidden>
@@ -58,7 +69,7 @@
   <button id="manage-folders" class="chip wide" type="button"></button>
 </div>
 <div id="dossier-one" hidden>
-  <button id="d-back" class="text" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg>Tutti i dossier</button>
+  <button id="d-back" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg>Tutti i dossier</button>
   <div id="d-parts" class="segments" role="group" aria-label="Parti del dossier">
     <button id="p-todo" type="button"></button>
     <button id="p-file" type="button"></button>
@@ -87,6 +98,23 @@
     </div>
   </section>
   <section>
+    <h2>Notifiche delle altre app</h2>
+    <div class="card" id="reading">
+      <p id="r-state"></p>
+      <button id="r-on" class="chip" type="button">Attiva</button>
+      <div id="r-help" hidden>
+        <p class="small">Se Android dice che è un’impostazione con limitazioni: apri le informazioni dell’app, tocca i tre puntini in alto e scegli "Consenti impostazioni con limitazioni". Poi torna qui.</p>
+        <button id="r-info" class="chip" type="button">Informazioni app</button>
+      </div>
+      <div id="r-tools" class="pair" hidden>
+        <button id="r-apps" class="chip" type="button">Scegli le app</button>
+        <button id="r-rules" class="chip" type="button">Regole automatiche</button>
+      </div>
+      <button id="r-off" class="text" type="button" hidden>Disattiva</button>
+    </div>
+    <div class="card" id="reading-web"><p>Con l’app Android puoi trasformare in todo le notifiche delle altre app. Un browser non può leggerle.</p></div>
+  </section>
+  <section>
     <h2>Copia dei dati</h2>
     <div class="card">
       <p>Un file con todo, dossier, immagini e file allegati. Serve per cambiare telefono o passare tra PWA e app Android.</p>
@@ -98,7 +126,15 @@
       <input id="f-import" type="file" hidden>
     </div>
   </section>
-  <p class="small about"><span id="version"></span>. I tuoi dati restano su questo dispositivo.</p>
+  <section id="updates" hidden>
+    <h2>Aggiornamenti</h2>
+    <div class="card">
+      <label class="switch"><span>Aggiorna da sola</span><input id="u-auto" type="checkbox" role="switch"></label>
+      <button id="u-check" class="chip" type="button">Cerca ora</button>
+      <p id="u-state" class="small" role="status"></p>
+    </div>
+  </section>
+  <p class="small about"><span id="version"></span>. <span id="about"></span></p>
 </div>
 </main>
 
@@ -185,6 +221,28 @@
     <p id="folder-error" class="error" role="alert" hidden></p>
     <ul id="folder-list"></ul>
     <div class="actions"><button id="close-folders" class="text" type="button">Fine</button></div>
+  </form>
+</dialog>
+<dialog id="apps" aria-labelledby="apps-title">
+  <form method="dialog">
+    <h2 id="apps-title" tabindex="-1">App da leggere</h2>
+    <label class="field"><span>Cerca</span><input id="app-find" type="text" autocomplete="off"></label>
+    <div class="pair"><button id="app-all" class="chip" type="button">Tutte</button><button id="app-none" class="chip" type="button">Nessuna</button></div>
+    <ul id="app-list"></ul>
+    <div class="actions"><button id="close-apps" class="primary" type="button">Fine</button></div>
+  </form>
+</dialog>
+<dialog id="rules" aria-labelledby="rules-title">
+  <form id="rule-form" novalidate>
+    <h2 id="rules-title" tabindex="-1">Regole automatiche</h2>
+    <p class="small">Una notifica che rispetta una regola diventa un todo da sola, quando apri Da fare.</p>
+    <ul id="rule-list"></ul>
+    <label class="field"><span>App</span><select id="rule-app"></select></label>
+    <label class="field"><span>Se contiene (più parole: separale con la virgola)</span><input id="rule-words" type="text" maxlength="200" enterkeyhint="done" autocapitalize="none"></label>
+    <p id="rule-error" class="error" role="alert" hidden>Scegli un’app o scrivi una parola.</p>
+    <label class="field"><span>Dossier</span><select id="rule-folder"></select></label>
+    <button class="chip" type="submit">Aggiungi regola</button>
+    <div class="actions"><button id="close-rules" class="primary" type="button">Fine</button></div>
   </form>
 </dialog>
 <dialog id="viewer" aria-label="Immagine">

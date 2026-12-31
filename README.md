@@ -1,6 +1,6 @@
 # Da fare
 
-Todo con scadenza (data e ora), screenshot o foto allegati e notifiche. Tutto resta sul dispositivo, nessun account, nessuna rete.
+Todo con scadenza (data e ora), screenshot o foto allegati e notifiche. I dati restano sul dispositivo, senza account. La rete serve solo per gli aggiornamenti.
 Stesso codice per la PWA (`www/`) e per l'app Android (`android/`, Capacitor).
 
 | | App Android | PWA |
@@ -37,6 +37,21 @@ In FairEmail apri il messaggio, poi Altro (tre puntini) > Condividi > Da fare. L
 diventa un todo solo quando la confermi. L'app non si collega alla casella e non chiede password.
 Vale per qualunque app che condivida testo.
 
+## Dalle notifiche delle altre app (solo Android)
+
+Con il permesso "Accesso alle notifiche", `NotificationReader.java` mette da parte le notifiche delle app scelte. In "In arrivo" diventano todo
+con un tocco, oppure da sole con le regole (app, parole, dossier), applicate quando si apre l'app. Restano 7 giorni, al massimo 300,
+in una cartella esclusa dal backup di Google. Nessun servizio online.
+
+## Aggiornamenti dell'app Android
+
+L'app scarica da GitHub Pages la parte web più nuova (`app/update.json` e `bundle-N.zip`) e la usa se la firma è valida: vedi `WebUpdate.java`.
+Se la versione nuova non parte, torna a quella dentro l'APK. Le modifiche in Java richiedono invece un nuovo APK.
+
+Per pubblicare: alza `version` e `build` in `package.json` (e `minNative`, se la parte web usa codice Java nuovo), poi
+
+    npm run build && node scripts/publish.mjs percorso/aggiornamenti.pem   # genera pages/, da mettere sul ramo gh-pages
+
 ## Comandi
 
 Servono Node 24, JDK 21 e Android SDK 37.
@@ -54,6 +69,7 @@ La PWA va servita in HTTPS (o da localhost): basta pubblicare `www/` su un hosti
 
 `android/dafare.jks` e `android/keystore.properties` firmano l'app. Conservali e non pubblicarli:
 senza quella chiave un aggiornamento non si installa sopra la versione esistente.
+`aggiornamenti.pem` firma i pacchetti web: chi la possiede può cambiare il codice dell'app, quindi va tenuta fuori dal repository.
 
 ## Play Store
 

@@ -24,4 +24,6 @@ export function fromShare({ subject, text, from }, id = crypto.randomUUID()) {
     .replace(/\s+/g, ' ').slice(0, 300);
   return { ...newTodo({ title }), id, proposed: true, mail: { from: sender, text: body.slice(0, 4000), link } };
 }
+// Da dove viene il todo: un'altra app o un'email. null = testo condiviso senza mittente.
+export const sourceOf = (m) => (m?.app ? `Notifica di ${m.app}` : m?.from ? `Email da ${senderName(m.from)}` : null);
 export const senderName = (from) => (from ?? '').replace(/\s*<[^>]*>/, '').replace(/^"|"$/g, '').trim() || from;

@@ -126,3 +126,18 @@ test('file: nomi, dimensioni e dossier', () => {
   const ids = (id) => F.filesIn(files.map((x) => ({ ...x, addedAt: 0 })), [t], fs, id).map((x) => x.id);
   assert.deepEqual([ids('f'), ids('s'), ids(F.NONE)], [[1, 2], [1], [3]]);
 });
+
+import * as N from '../src/arrivals.js';
+test('notifiche: titolo e regole', () => {
+  const a = { id: '1', pkg: 'p', app: 'Posta', title: 'Banca', text: 'Fattura è pronta\nciao' };
+  assert.equal(N.titleOf(a), 'Banca: Fattura è pronta');
+  assert.equal(N.titleOf({ ...a, title: 'Posta' }), 'Fattura è pronta');
+  assert.equal(N.titleOf({ app: 'Posta' }), 'Notifica di Posta');
+  assert.equal(N.titleOf({ app: 'Posta', title: 'x'.repeat(400) }).length, 200);
+  assert.equal(N.toTodo(a).mail.text, 'Banca\nFattura è pronta\nciao');
+  assert.ok(N.matches({ pkg: null, words: 'E PRONTA' }, a));
+  assert.ok(N.matches({ pkg: 'p', words: '' }, a));
+  assert.ok(N.matches({ pkg: 'p', words: 'altro, banca' }, a));
+  assert.ok(!N.matches({ pkg: 'q', words: 'banca' }, a));
+  assert.ok(!N.matches({ pkg: null, words: ' , ' }, a));
+});

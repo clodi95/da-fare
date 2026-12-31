@@ -2,3 +2,5 @@ node_modules/
 www/
 android/dafare.jks
 android/keystore.properties
+pages/
+*.pem

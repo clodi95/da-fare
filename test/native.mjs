@@ -14,13 +14,23 @@ const browser = await chromium.launch({ executablePath: process.env.PW_EXE });
 const p = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'it-IT' });
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
 await p.addInitScript(() => {
-  const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['writeFile', 'appendFile', 'readdir', 'rmdir'], FileOpen: ['open'], Share: ['share'], SystemBars: ['setStyle'] };
-  window.androidBridge = {}; window.shown = new Map(); window.pending = new Map(); window.calls = []; window.prefs = {}; window.cb = {}; window.perm = 'prompt'; window.noApp = false;
+  const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['writeFile', 'appendFile', 'readdir', 'rmdir'], FileOpen: ['open'], Arrivals: ['state', 'configure', 'openAccess', 'openInfo', 'apps', 'list', 'remove', 'putBack'], Update: ['check', 'apply', 'ready'], Share: ['share'], SystemBars: ['setStyle'] };
+  window.androidBridge = {}; window.shown = new Map(); window.pending = new Map(); window.calls = []; window.prefs = {}; window.cb = {}; window.perm = 'prompt'; window.noApp = false; window.arr = { granted: false, on: false, all: true, except: [], items: [] }; window.upd = { status: 'none', version: '1' };
   window.Capacitor = {
     PluginHeaders: Object.entries(P).map(([name, ms]) => ({ name, methods: [...ms.map((n) => ({ name: n, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }, { name: 'removeListener' }] })),
     nativeCallback: (pl, m, o, cb) => { window.cb[o.eventName] = cb; return 'x'; },
     nativePromise: async (pl, m, o) => {
-      o = JSON.parse(JSON.stringify(o ?? {})); calls.push({ m, o });
+      o = JSON.parse(JSON.stringify(o ?? {})); calls.push({ m, o, pl });
+      if (pl === 'Arrivals') {
+        if (m === 'state') { const { items, ...s } = arr; return structuredClone(s); }
+        if (m === 'configure') Object.assign(arr, o);
+        if (m === 'apps') return { apps: [{ pkg: 'x.zeta', name: 'Zeta' }, { pkg: 'x.posta', name: 'Posta' }, { pkg: 'x.chat', name: 'Chat' }] };
+        if (m === 'list') return { items: structuredClone(arr.items) };
+        if (m === 'remove') arr.items = arr.items.filter((i) => !o.ids.includes(i.id));
+        if (m === 'putBack') arr.items.push(...o.items);
+        return {};
+      }
+      if (pl === 'Update') return m === 'check' ? upd : m === 'apply' ? { applied: upd.status === 'ready' } : {};
       if (m === 'keys') return { keys: Object.keys(prefs) };
       if (m === 'get') return { value: prefs[o.key] ?? null };
       if (m === 'remove') delete prefs[o.key];
@@ -98,4 +108,31 @@ assert.deepEqual(await last('open'), { uri: 'file:///cache/' + parts[0].path, ty
 const shares = () => p.evaluate(() => calls.filter((c) => c.m === 'share').length); const n0 = await shares();
 await p.evaluate(() => { noApp = true; }); await p.click('.file-main'); await p.waitForFunction((n) => calls.filter((c) => c.m === 'share').length > n, n0);
 await p.evaluate(() => cb.backButton({})); assert.equal(await p.textContent('#heading'), 'Dossier'); await p.evaluate(() => cb.backButton({})); assert.equal(await p.isVisible('#v-todo'), true);
+// notifiche delle altre app: permesso, elenco, un tocco, scheda, regole
+const shot = (n) => process.argv[2] && p.screenshot({ path: `${process.argv[2]}/${n}.png` });
+const called = (m) => p.waitForFunction((m) => calls.some((c) => c.m === m), m);
+const arrive = (...items) => p.evaluate((items) => { arr.items.push(...items.map((i) => ({ app: 'Posta', pkg: 'x.posta', at: Date.now(), ...i }))); cb.change({}); }, items);
+await p.click('#tabs [data-view=impostazioni]'); await p.click('#r-on'); await called('openAccess'); assert.equal(await p.isVisible('#r-help'), true); await p.locator('#reading').scrollIntoViewIfNeeded(); await shot('arrivi-permesso');
+await p.evaluate(() => { arr.granted = true; cb.resume({}); }); await p.waitForSelector('#r-tools:not([hidden])'); assert.match(await p.textContent('#r-state'), /tutte le app\.$/);
+await p.click('#r-apps'); await p.waitForSelector('#app-list li:nth-child(3)'); assert.match(await p.textContent('#app-list li'), /Chat/); await p.click('#app-list li:nth-child(1) label'); await p.waitForFunction(() => arr.except.includes('x.chat')); await shot('arrivi-app');
+await p.click('#app-none'); await p.waitForFunction(() => arr.all === false && !arr.except.length); await p.click('#app-list li:nth-child(2) label'); await p.waitForFunction(() => arr.except[0] === 'x.posta'); await p.click('#app-all'); await p.waitForFunction(() => arr.all && !arr.except.length); await p.click('#close-apps');
+await p.click('#tabs [data-view=todo]'); assert.equal(await p.isVisible('#open-arrivals'), false);
+await arrive({ id: 'n1', title: 'Banca', text: 'Fattura pronta, scade il 10' }, { id: 'n2', title: 'Anna', text: 'Porti il pane?\nGrazie', app: 'Chat', pkg: 'x.chat' }, { id: 'n3', title: 'Offerta', text: 'Sconti' });
+await p.waitForSelector('#open-arrivals:has-text("3 notifiche")'); await shot('arrivi-todo'); await p.click('#open-arrivals'); assert.equal(await p.locator('#a-list li').count(), 3); await shot('arrivi-elenco');
+await p.click('[aria-label="Crea todo: Anna: Porti il pane?"]'); await p.waitForFunction(() => arr.items.length === 2); await p.click('#undo'); await p.waitForFunction(() => arr.items.length === 3);
+await p.click('[aria-label="Crea todo: Anna: Porti il pane?"]'); await p.waitForFunction(() => arr.items.length === 2);
+await p.click('[aria-label="Togli: Offerta: Sconti"]'); await p.waitForFunction(() => arr.items.length === 1); await p.click('#undo'); await p.waitForFunction(() => arr.items.length === 2); await p.waitForSelector('#a-list li:nth-child(2)');
+await p.click('#a-list .main:has-text("Banca")'); assert.equal(await p.inputValue('#f-title'), 'Banca: Fattura pronta, scade il 10'); assert.equal(await p.textContent('#mail-from'), 'Notifica di Posta'); await p.fill('#f-title', 'Pagare la fattura'); await p.click('#save'); await p.waitForFunction(() => arr.items.length === 1);
+await p.click('#a-list .main:has-text("Offerta")'); await p.click('#delete'); await p.waitForSelector('#a-list .empty');
+await p.evaluate(() => cb.backButton({})); await p.waitForSelector('#v-todo .title:text-is("Pagare la fattura")'); assert.equal(await p.locator('#v-todo .title:text-is("Anna: Porti il pane?")').count(), 1); assert.equal(await p.locator('#v-todo .title:text-is("Offerta: Sconti")').count(), 0);
+await p.click('#tabs [data-view=impostazioni]'); await p.click('#r-rules'); await p.click('#rule-form [type=submit]'); assert.equal(await p.isVisible('#rule-error'), true);
+await p.selectOption('#rule-app', 'x.posta'); await p.fill('#rule-words', 'fattura, è urgente'); await p.click('#rule-form [type=submit]'); await p.waitForSelector('#rule-list li:has-text("“fattura” o “è urgente”")'); await shot('arrivi-regole'); await p.click('#close-rules');
+await arrive({ id: 'r1', title: 'Luce', text: 'E URGENTE: paga' }, { id: 'r2', title: 'Luce', text: 'E URGENTE: paga' }, { id: 'r3', title: 'Luce', text: 'Novità' }, { id: 'r4', title: 'x', text: 'fattura', app: 'Chat', pkg: 'x.chat' });
+await p.waitForSelector('#toast-text:text("Creato 1 todo")'); await p.waitForFunction(() => arr.items.map((i) => i.id).join() === 'r3,r4'); await p.click('#tabs [data-view=todo]'); assert.equal(await p.locator('.title:text-is("Luce: E URGENTE: paga")').count(), 1);
+await p.click('#tabs [data-view=impostazioni]'); await p.click('#r-off'); await p.waitForFunction(() => arr.on === false); assert.equal(await p.textContent('#r-on'), 'Attiva');
+// aggiornamenti: confermata all'avvio, applicata quando si esce, mai con una scheda aperta
+await called('ready'); const applied = () => p.evaluate(() => calls.filter((c) => c.m === 'apply').length); assert.equal(await applied(), 0);
+await p.evaluate(() => cb.resume({})); await p.evaluate(() => { upd = { status: 'ready', version: '2.0' }; }); await p.click('#u-check'); await p.waitForSelector('#u-state:text("Aggiorno")'); assert.equal(await applied(), 1);
+await p.evaluate(() => { upd = { status: 'native', version: '3.0' }; }); await p.click('#u-check'); await p.waitForSelector('#u-state:text("nuovo APK")'); await p.locator('#updates').scrollIntoViewIfNeeded(); await shot('aggiornamenti');
+await p.click('#tabs [data-view=todo]'); await p.click('#add'); await p.evaluate(() => cb.pause({})); assert.equal(await applied(), 1); await p.click('#cancel'); await p.evaluate(() => cb.pause({})); assert.equal(await applied(), 2);
 assert.deepEqual(errs, []); console.log('ponte nativo ok'); await browser.close(); srv.close();

@@ -73,7 +73,7 @@ export async function unpack(file) {
     })),
     ...(t.proposed === true && { proposed: true }),
     ...(t.mail && typeof t.mail === 'object' && { mail: {
-      from: str(t.mail.from, 300), text: str(t.mail.text, 4000) ?? '', link: FAIRMAIL.test(t.mail.link) ? t.mail.link : null,
+      from: str(t.mail.from, 300), ...(str(t.mail.app, 100) && { app: str(t.mail.app, 100) }), text: str(t.mail.text, 4000) ?? '', link: FAIRMAIL.test(t.mail.link) ? t.mail.link : null,
     } }),
   }));
   const files = arr(d.files).map((f) => ({
