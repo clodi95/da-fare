@@ -16,7 +16,7 @@ const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console',
 const shot = (n) => out && p.screenshot({ path: `${out}/${n}.png` });
 const notes = () => p.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => ({ tag: n.tag.slice(0, 3), title: n.title, body: n.body })));
 const until = async (f, m) => { for (let i = 0; i < 60; i++) { if (await f()) return; await p.waitForTimeout(150); } assert.fail(m); };
-const attach = async (files) => { const [c] = await Promise.all([p.waitForEvent('filechooser'), p.click('#add-file')]); await c.setFiles(files); };
+const attach = async (files) => { await p.click('#add-file'); const [c] = await Promise.all([p.waitForEvent('filechooser'), p.click('#sea-pick')]); await c.setFiles(files); await p.waitForSelector('#sea', { state: 'hidden' }); };
 const spin = async (n, unit) => { for (const [id, i] of [['w-num', n], ['w-unit', unit]]) { await p.evaluate(([id, i]) => { const w = document.getElementById(id); w.scrollTop = i * w.firstChild.offsetHeight; }, [id, i]); await p.waitForFunction(([id, i]) => document.getElementById(id).getAttribute('aria-valuenow') === String(i), [id, i]); } };
 const add = async (title, { tra, date, time, pin } = {}) => {
   await p.click('#add'); await p.fill('#f-title', title);

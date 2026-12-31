@@ -8,6 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png' };
 const site = createServer(async (q, r) => {
+  if (q.url.startsWith('/_capacitor_file_/')) { const b = disk[decodeURIComponent(q.url.slice(17))]; r.statusCode = b ? 200 : 404; return r.end(b); }
   const f = q.url === '/' ? '/index.html' : q.url;
   try { const b = await readFile('www' + f); r.setHeader('content-type', mime[f.split('.').pop()] ?? 'application/octet-stream'); r.end(b); } catch { r.statusCode = 404; r.end(); }
 }).listen(0);
@@ -71,36 +72,43 @@ const http = async ({ url, method, headers, data, responseType }) => {
 
 const browser = await chromium.launch({ executablePath: process.env.PW_EXE }), out = process.argv[2];
 // Un PDF di più pagine con immagini pesanti e una foto grande, per l'anteprima.
-let pdf, photo;
+let pdf, photo, thumb;
 {
   const p = await browser.newPage();
   const noise = (w, h) => p.evaluate(async ([w, h]) => { const c = Object.assign(document.createElement('canvas'), { width: w, height: h }), x = c.getContext('2d'), d = x.createImageData(w, h); for (let i = 0; i < d.data.length; i++) d.data[i] = i % 4 === 3 ? 255 : Math.random() * 255; x.putImageData(d, 0, 0); return c.toDataURL('image/jpeg', 0.9); }, [w, h]);
-  photo = Buffer.from((await noise(1600, 1200)).split(',')[1], 'base64');
+  photo = Buffer.from((await noise(1600, 1200)).split(',')[1], 'base64'); thumb = Buffer.from((await noise(144, 108)).split(',')[1], 'base64');
   const pages = []; for (let i = 0; i < 8; i++) pages.push(`<div style="break-after:page"><h1>Contratto, pagina ${i + 1}</h1><p>Le parti concordano quanto segue.</p>${i ? `<img width=400 src="${await noise(900, 900)}">` : ''}</div>`);
   await p.setContent(pages.join('')); pdf = await p.pdf(); await p.close();
 }
 Object.assign(tree.casa.dirs['/'], real ? {} : { 'contratto.pdf': pdf, 'vera.jpg': photo });
 let sentBytes = 0;
-async function open(native) {
+const disk = {}; // i file del telefono finto
+let grant = false;
+const listing = ({ limit = 1e9, known }) => { const token = `t${Object.keys(disk).length}`, all = Object.keys(disk).toReversed(); return known === token ? { same: true, token } : { root: '/storage/emulated/0', token, files: all.slice(0, limit).map((f, i) => `${i}\t${disk[f].length}\t${1798732272 - i}\t${f}\n`).join('') }; };
+async function open(native, files = false) {
   const c = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'it-IT', colorScheme: native ? 'dark' : 'light' }), p = await c.newPage();
   p.setDefaultTimeout(15000);
   p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
   if (native) {
     await p.exposeFunction('http', async (o) => { try { return { ok: await http(o) }; } catch (e) { return { ko: e.message }; } });
     await p.exposeFunction('askLan', () => { const asked = !lan; lan = true; return { asked }; });
-    await p.addInitScript(() => {
+    await p.exposeFunction('device', (m, o) => (m === 'state' ? { granted: grant } : m === 'ask' ? { granted: (grant = true) } : m === 'list' ? listing(o) : { data: thumb.toString('base64') }));
+    await p.addInitScript((files) => {
       const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['readdir'], LocalNet: ['ask'], Arrivals: ['state', 'list'], Update: ['check', 'apply', 'ready'], CapacitorHttp: ['request'], SystemBars: ['setStyle'] };
-      window.androidBridge = {}; window.sent = [];
+      if (files) P.DeviceFiles = ['state', 'ask', 'list', 'thumb'];
+      window.androidBridge = {}; window.lists = 0;
       window.Capacitor = {
+        convertFileSrc: (f) => `/_capacitor_file_${f}`,
         PluginHeaders: Object.entries(P).map(([name, ms]) => ({ name, methods: [...ms.map((n) => ({ name: n, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }, { name: 'removeListener' }] })),
         nativeCallback: () => 'x',
         nativePromise: async (pl, m, o) => {
           if (pl === 'CapacitorHttp') { const r = await window.http(o); if (r.ko) throw new Error(r.ko); return r.ok; }
+          if (pl === 'DeviceFiles') { const r = await window.device(m, o ?? {}); if (r.files && !o.limit) window.lists++; return r; }
           if (pl === 'LocalNet') return window.askLan();
           return { keys: [], value: null, display: 'granted', notifications: [], files: [], items: [], except: [], on: false, granted: false, status: 'none' };
         },
       };
-    });
+    }, files);
   }
   await p.goto(`http://localhost:${site.address().port}/`); await p.waitForSelector('.empty');
   p.shot = (n) => out && p.screenshot({ path: `${out}/${n}.png` });
@@ -113,15 +121,17 @@ const sha = async (b) => new Uint8Array(await crypto.subtle.digest('SHA-256', Bu
 const login = async (p, pass = PASS) => { await p.fill('#s-server', `${server}/library/abc/Casa/`); await p.fill('#s-user', USER); await p.fill('#s-password', pass); await p.click('#sea-ok'); };
 const err = (p, t) => p.waitForSelector(`#sea-error:has-text("${t}")`);
 
+const sea = async (p) => { await p.click('#d-file'); await p.click('#at-sea'); };
 /* ---------- Android ---------- */
 const a = await open(true); await a.shot('file-vuota');
-// a mano
-let [pick] = await Promise.all([a.waitForEvent('filechooser'), a.click('#d-file')]);
+// a mano, con un APK che non sa ancora elencare i file
+const choose = async () => { await a.click('#d-file'); await a.click('#at-phone'); return Promise.all([a.waitForEvent('filechooser'), a.click('#sea-pick')]); };
+let [pick] = await choose();
 await pick.setFiles([{ name: 'uno.txt', mimeType: 'text/plain', buffer: Buffer.from('uno') }, { name: 'due.txt', mimeType: 'text/plain', buffer: Buffer.from('due') }]);
 await a.waitForSelector('#d-list .file:nth-child(2)'); await a.waitForSelector('#toast-text:text("2 file aggiunti")');
 await a.click('[aria-label="Elimina: uno.txt"]'); await a.click('#undo'); await a.waitForSelector('#d-list .file:nth-child(2)');
 // accesso
-await a.click('#d-sea'); await a.click('#sea-ok'); await err(a, 'indirizzo del server'); await a.shot('seafile-accesso');
+await sea(a); await a.click('#sea-ok'); await err(a, 'indirizzo del server'); await a.shot('seafile-accesso');
 await login(a, 'sbagliata'); await err(a, 'Accesso rifiutato');
 if (!real) { otp = '123456'; await login(a); await err(a, 'due fattori'); await a.fill('#s-otp', '123456'); }
 lan = false; await a.fill('#s-password', PASS); await a.click('#sea-ok'); // permesso per la rete di casa, poi riprova
@@ -134,7 +144,7 @@ await a.click('.sea-dir:has-text("Così")'); await a.click('#sea-list label:has-
 await a.click('#sea-up'); await a.waitForSelector('#sea-list li:has-text("dati.json")'); assert.equal(await a.isChecked('#sea-list li:has-text("dati") input'), true); await a.click('#sea-ok');
 await a.waitForSelector('#sea', { state: 'hidden' }); assert.equal(await a.locator('#d-list .file').count(), 6); await a.shot('file-piena');
 // libreria cifrata
-await a.click('#d-sea'); await a.click('.sea-dir:has-text("Segreta")');
+await sea(a); await a.click('.sea-dir:has-text("Segreta")');
 if (await Promise.race([a.waitForSelector('#sea-lock:not([hidden])').then(() => true), a.waitForSelector('#sea-list li:has-text("segreto.txt")').then(() => false)])) {
   await a.fill('#s-lock', 'no'); await a.click('#sea-ok'); await err(a, 'password della libreria'); await a.fill('#s-lock', LOCK); await a.click('#sea-ok');
 }
@@ -153,7 +163,7 @@ await a.evaluate(() => { document.documentElement.style.removeProperty('--safe-a
 // ricerca
 const names = () => a.locator('#sea-list .pick-text > span:first-child').allTextContents(), ready = (n) => a.waitForSelector(`#sea-index:has-text("copre ${n} file")`);
 const seek = async (t, n) => { await a.fill('#sea-find', t); await a.waitForTimeout(150); await a.waitForFunction((n) => document.querySelectorAll('#sea-list > li').length === n && document.getElementById('sea-list').dataset.found, n); };
-await a.click('#d-sea'); await ready(real ? 7 : 2047); assert.match(await a.textContent('#sea-index'), /escluse le librerie cifrate/);
+await sea(a); await ready(real ? 7 : 2047); assert.match(await a.textContent('#sea-index'), /escluse le librerie cifrate/);
 await seek('COSI nota', 1); assert.deepEqual(await names(), ['nota è #1 100%.txt']); assert.equal(await a.textContent('#sea-list mark'), 'nota'); assert.match(await a.textContent('#sea-list'), /Casa & lavoro \/ Così è & 100%/); await a.shot('seafile-cerca');
 await a.press('#sea-find', 'Enter'); assert.equal(await a.isVisible('#sea'), true);
 await a.click('#sea-list label'); await seek('dati*', 1); await a.click('#sea-list label'); await a.fill('#sea-find', ''); await a.waitForSelector('#sea-list li:has-text("Segreta")'); assert.equal(await a.textContent('#sea-ok'), 'Aggiungi 2');
@@ -165,13 +175,13 @@ if (!real) {
   assert.ok(asked.length > 80); await a.click('.sea-dir:has-text("Grande")'); await a.click('#sea-up'); await a.waitForSelector('#sea-list li:has-text("Segreta")');
   // cambia un file: si rileggono solo le cartelle sopra di lui
   asked = []; tree.grande.dirs['/anno 7/mese/']['nuovo contratto.pdf'] = 5; delete tree.grande.dirs['/'].vuota; delete tree.casa.dirs['/']['vuoto.txt'];
-  await a.click('#sea-close'); await a.click('#d-sea'); await ready(2047); await seek('"nuovo contratto"', 1); assert.deepEqual(asked.map(decodeURIComponent), ['casa/', 'casa/dir/?p=/', 'grande/', 'grande/dir/?p=/', 'grande/dir/?p=/anno 7/', 'grande/dir/?p=/anno 7/mese/']);
+  await a.click('#sea-close'); await sea(a); await ready(2047); await seek('"nuovo contratto"', 1); assert.deepEqual(asked.map(decodeURIComponent), ['casa/', 'casa/dir/?p=/', 'grande/', 'grande/dir/?p=/', 'grande/dir/?p=/anno 7/', 'grande/dir/?p=/anno 7/mese/']);
   await seek('foto', 100); assert.match(await a.textContent('#sea-found'), /2001 risultati|2\.001 risultati/); await a.click('#sea-more'); await a.waitForFunction(() => document.querySelectorAll('#sea-list > li').length === 300);
   tree.casa.dirs['/']['vuoto.txt'] = '';
   // senza rete l'indice salvato funziona ancora
-  await a.click('#sea-close'); await a.reload(); await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); lan = false; await a.click('#d-sea'); await err(a, 'non risponde'); await seek('"nuovo contratto"', 1); lan = true;
+  await a.click('#sea-close'); await a.reload(); await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); lan = false; await sea(a); await err(a, 'non risponde'); await seek('"nuovo contratto"', 1); lan = true;
 }
-await a.fill('#sea-find', ''); if (!real) { await a.click('#sea-close'); await a.click('#d-sea'); }
+await a.fill('#sea-find', ''); if (!real) { await a.click('#sea-close'); await sea(a); }
 // anteprima tenendo premuto
 const hold = async (sel, what) => {
   const b = await a.locator(sel).first().boundingBox(); await a.mouse.move(b.x + 60, b.y + b.height / 2); const t = Date.now(); await a.mouse.down();
@@ -185,7 +195,7 @@ await hold('#sea-list label:has-text("vera.jpg")', 'img'); await a.shot('antepri
 assert.ok(await hold('#sea-list label:has-text("contratto.pdf")', 'canvas') < 600); await shut();
 await a.click('#sea-close');
 // tra i file dell'app, anche con il dito
-[pick] = await Promise.all([a.waitForEvent('filechooser'), a.click('#d-file')]); await pick.setFiles([{ name: 'locale.pdf', mimeType: 'application/pdf', buffer: pdf }, { name: 'locale.png', mimeType: 'image/png', buffer: await readFile('www/icons/icon-192.png') }, { name: 'latin.txt', mimeType: 'text/plain', buffer: Buffer.from('perch\xe9', 'latin1') }, { name: 'finto.pdf', mimeType: 'application/pdf', buffer: Buffer.from('niente') }]);
+[pick] = await choose(); await pick.setFiles([{ name: 'locale.pdf', mimeType: 'application/pdf', buffer: pdf }, { name: 'locale.png', mimeType: 'image/png', buffer: await readFile('www/icons/icon-192.png') }, { name: 'latin.txt', mimeType: 'text/plain', buffer: Buffer.from('perch\xe9', 'latin1') }, { name: 'finto.pdf', mimeType: 'application/pdf', buffer: Buffer.from('niente') }]);
 await a.waitForSelector('.file-main:has-text("finto.pdf")'); await a.evaluate(() => scrollTo(0, 0));
 await hold('.file-main:has-text("locale.pdf")', 'canvas'); await shut(); await hold('.file-main:has-text("locale.png")', 'img'); await shut(); await hold('.file-main:has-text("latin.txt")', 'pre'); assert.equal(await a.textContent('#peek pre'), 'perché'); await a.shot('anteprima-testo'); await shut();
 { const cdp = await a.context().newCDPSession(a), b = await a.locator('.file-main:has-text("finto.pdf")').boundingBox(), at = { x: b.x + 60, y: b.y + 20 };
@@ -193,18 +203,37 @@ await hold('.file-main:has-text("locale.pdf")', 'canvas'); await shut(); await h
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] }); await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: at.x, y: at.y - 40 }] }); await a.waitForTimeout(400); assert.equal(await a.isVisible('#peek'), false); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
 for (const n of ['locale.pdf', 'locale.png', 'latin.txt', 'finto.pdf']) { await a.click(`[aria-label="Elimina: ${n}"]`); await a.waitForSelector(`.file-main:has-text("${n}")`, { state: 'detached' }); }
 // nella scheda di un todo
-await a.click('#p-todo'); await a.click('#add'); await a.fill('#f-title', 'Con allegato'); await a.click('#add-sea'); await a.click('.sea-dir:has-text("Casa")'); await a.click('#sea-list label:has-text("dati.json")'); await a.click('#sea-ok');
+await a.click('#p-todo'); await a.click('#add'); await a.fill('#f-title', 'Con allegato'); await a.click('#add-file'); await a.click('#at-sea'); await a.click('.sea-dir:has-text("Casa")'); await a.click('#sea-list label:has-text("dati.json")'); await a.click('#sea-ok');
 await a.waitForSelector('#sea', { state: 'hidden' }); await a.waitForSelector('#atts li:has-text("dati.json")'); await a.shot('scheda-seafile'); await a.click('#save'); await a.click('#p-file'); await a.waitForSelector('#d-list .file:has-text("Dal todo: Con allegato")');
 await a.reload(); await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); await a.waitForSelector('#d-list .file:nth-child(9)');
 // accesso revocato, impostazioni
 await a.click('#tabs [data-view=impostazioni]'); await a.waitForSelector(`#sea-state:has-text("come ${USER}")`); await a.locator('#sea-set').scrollIntoViewIfNeeded(); await a.shot('seafile-impostazioni');
-if (!real) { token = 'tok2'; await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); await a.click('#d-sea'); await err(a, 'non è più valido'); await a.click('#sea-close'); otp = null; await a.click('#tabs [data-view=impostazioni]'); } else await a.click('#sea-set');
+if (!real) { token = 'tok2'; await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); await sea(a); await err(a, 'non è più valido'); await a.click('#sea-close'); otp = null; await a.click('#tabs [data-view=impostazioni]'); } else await a.click('#sea-set');
 await a.click('#sea-set:text("Collega")'); await a.click('#s-more summary'); await a.fill('#s-server', server); await a.fill('#s-token', process.env.SEAFILE_TOKEN ?? 'tok2'); await a.click('#sea-ok');
 await a.click('.sea-dir:has-text("Casa")'); await a.waitForSelector('#sea-list li:has-text("dati.json")'); assert.equal(await a.isVisible('#sea-ok'), false); await a.click('#sea-close');
 assert.deepEqual(a.errs, []); console.log('ok Android');
 
+/* ---------- telefono, dall'APK 1.15 ---------- */
+const now = Math.round(Date.now() / 1000), R = '/storage/emulated/0';
+for (let i = 0; i < 3000; i++) disk[`${R}/Musica/disco ${i % 50}/brano ${i}.mp3`] = Buffer.from(`${i}`);
+Object.assign(disk, { [`${R}/Download/Contratto è #1 100%.pdf`]: pdf, [`${R}/DCIM/Camera/IMG_1.jpg`]: photo, [`${R}/Documents/Casa/nota.txt`]: Buffer.from('Ciao '.repeat(4e4)), '/storage/1234-ABCD/backup.zip': Buffer.alloc(60e6) });
+const d = await open(true, true);
+await d.click('#d-file'); await d.waitForSelector('#sea-gate:not([hidden]) #sea-allow'); await d.shot('telefono-accesso');
+await d.click('#sea-allow'); await d.waitForSelector('#sea-list li:has-text("Contratto")'); await d.waitForSelector('#sea-index:has-text("3004 file"), #sea-index:has-text("3.004 file")'); await d.waitForSelector('#sea-list li:has-text("IMG_1") img.ext'); await d.waitForTimeout(100); await d.shot('telefono-recenti');
+await d.click('#at-phone'); assert.deepEqual(await d.locator('#sea-list .pick-text > span:first-child').allTextContents(), ['DCIM', 'Documents', 'Download', 'Musica', 'Scheda SD 1234-ABCD']); await d.shot('telefono-cartelle');
+await d.click('.sea-dir:has-text("Documents")'); await d.click('.sea-dir:has-text("Casa")'); await d.click('#sea-list label'); await d.click('#sea-up'); await d.click('#sea-up'); await d.waitForSelector('.sea-dir:has-text("Scheda SD")');
+await d.fill('#sea-find', 'contratto'); await d.waitForSelector('#sea-list mark'); await d.click('#sea-list label'); assert.equal(await d.textContent('#sea-ok'), 'Aggiungi 2');
+{ const b = await d.locator('#sea-list label').boundingBox(); await d.mouse.move(b.x + 80, b.y + 20); const t = Date.now(); await d.mouse.down(); await d.waitForFunction(() => document.querySelector('#peek[open] canvas')); console.log(`anteprima dal telefono: ${Date.now() - t} ms`); await d.mouse.up(); await d.mouse.click(5, 5); await d.waitForSelector('#peek', { state: 'hidden' }); }
+await d.fill('#sea-find', 'backup'); await d.waitForSelector('#sea-list li:has-text("troppo grande")'); await d.click('#sea-ok'); await d.waitForSelector('#sea', { state: 'hidden' });
+{ const got = await d.stored(); assert.deepEqual(got.map((f) => [f.name, f.type]).sort(), [['Contratto è #1 100%.pdf', 'application/pdf'], ['nota.txt', 'text/plain']]); for (const f of got) assert.equal(f.hash, await sha(Object.entries(disk).find(([k]) => k.endsWith(`/${f.name}`))[1])); }
+// riaprendo si leggono solo le novità, e telefono e Seafile si cercano insieme
+await d.click('#d-file'); await d.click('#at-sea'); otp = null; await login(d); await d.waitForSelector('#sea-list li:has-text("Casa & lavoro")'); if (!real) { await d.waitForFunction(() => /copre 5\.?05\d file/.test(document.getElementById('sea-index').textContent)); await d.fill('#sea-find', 'contratto'); await d.waitForFunction(() => document.querySelectorAll('#sea-list > li').length >= 2); await d.shot('telefono-insieme'); assert.match(await d.textContent('#sea-list'), /Telefono \/ Download/); assert.match(await d.textContent('#sea-list'), /Casa & lavoro/); }
+await d.click('#sea-close'); const reads = await d.evaluate(() => window.lists); disk[`${R}/Download/appena arrivato.txt`] = Buffer.from('x'); await d.click('#d-file'); await d.click('#at-recent'); await d.waitForSelector('#sea-list li:first-child:has-text("appena arrivato")'); await d.click('#sea-close');
+await d.click('#d-file'); await d.waitForTimeout(300); assert.equal(await d.evaluate(() => window.lists), reads + 1); await d.click('#sea-close');
+assert.deepEqual(d.errs, []); console.log('ok telefono');
+
 /* ---------- browser ---------- */
-const w = await open(false); await w.click('#d-sea'); await login(w); await err(w, 'non accetta richieste dal browser'); await w.shot('seafile-browser');
+const w = await open(false); await sea(w); await login(w); await err(w, 'non accetta richieste dal browser'); await w.shot('seafile-browser');
 if (!real) {
   cors = true; await w.click('#sea-ok'); await w.click('.sea-dir:has-text("Casa")'); await w.click('#sea-list label:has-text("dati.json")'); await w.click('#sea-ok');
   await w.waitForSelector('#sea', { state: 'hidden' }); assert.equal((await w.stored())[0].hash, await sha('{"a": "è"}\n'));

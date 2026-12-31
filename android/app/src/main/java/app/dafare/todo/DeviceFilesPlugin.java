@@ -1,0 +1,156 @@
+package app.dafare.todo;
+
+import android.Manifest;
+import android.content.ActivityNotFoundException;
+import android.content.ContentResolver;
+import android.content.ContentUris;
+import android.content.Context;
+import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.provider.MediaStore.Files.FileColumns;
+import android.provider.Settings;
+import android.util.Base64;
+import android.util.Size;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.util.TreeSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Elenca i file del telefono per la schermata "Aggiungi file", dall'archivio che Android tiene già aggiornato (MediaStore).
+ * L'accesso si dà nelle impostazioni di sistema, solo se l'utente lo chiede. Qui si legge soltanto.
+ */
+@CapacitorPlugin(name = "DeviceFiles", permissions = @Permission(alias = "files", strings = { Manifest.permission.READ_EXTERNAL_STORAGE }))
+public class DeviceFilesPlugin extends Plugin {
+
+    private static final Uri FILES = MediaStore.Files.getContentUri("external");
+    private final ExecutorService lists = Executors.newSingleThreadExecutor(), thumbs = Executors.newFixedThreadPool(3);
+
+    private boolean granted() {
+        return Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : getPermissionState("files") == PermissionState.GRANTED;
+    }
+
+    @PluginMethod
+    public void state(PluginCall call) {
+        call.resolve(new JSObject().put("granted", granted()));
+    }
+
+    @PluginMethod
+    public void ask(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 30) {
+            requestPermissionForAlias("files", call, "answered");
+            return;
+        }
+        try {
+            getActivity().startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getContext().getPackageName())));
+        } catch (ActivityNotFoundException e) {
+            getActivity().startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+        }
+        call.resolve(new JSObject().put("granted", false));
+    }
+
+    @PermissionCallback
+    private void answered(PluginCall call) {
+        call.resolve(new JSObject().put("granted", granted()));
+    }
+
+    @PluginMethod
+    public void list(PluginCall call) {
+        lists.execute(() -> {
+            try {
+                if (!granted()) {
+                    call.reject("Accesso negato", "DENIED");
+                    return;
+                }
+                String token = token(getContext());
+                JSObject out = new JSObject().put("root", Environment.getExternalStorageDirectory().getPath()).put("token", token);
+                if (token != null && token.equals(call.getString("known"))) out.put("same", true);
+                else out.put("files", read(getContext().getContentResolver(), call.getInt("limit", Integer.MAX_VALUE)));
+                call.resolve(out);
+            } catch (RuntimeException e) {
+                call.reject("File non letti", e);
+            }
+        });
+    }
+
+    /** Cambia quando cambia un file qualunque: se è lo stesso di prima, l'elenco non serve rileggerlo. */
+    static String token(Context c) {
+        if (Build.VERSION.SDK_INT < 30) return null;
+        try {
+            StringBuilder s = new StringBuilder(MediaStore.getVersion(c));
+            for (String v : new TreeSet<>(MediaStore.getExternalVolumeNames(c))) s.append(' ').append(v).append(MediaStore.getGeneration(c, v));
+            return s.toString();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Una riga per file, dal più recente: id, byte, secondi, percorso. Un testo solo passa alla pagina molto prima di tanti oggetti. */
+    static String read(ContentResolver r, int limit) {
+        StringBuilder out = new StringBuilder();
+        String[] columns = { FileColumns._ID, FileColumns.SIZE, FileColumns.DATE_MODIFIED, FileColumns.DATA, FileColumns.MIME_TYPE };
+        try (Cursor c = r.query(FILES, columns, null, null, FileColumns.DATE_MODIFIED + " DESC")) {
+            for (int n = 0; c != null && n < limit && c.moveToNext();) {
+                String path = c.getString(3);
+                if (path == null || path.contains("/.") || path.indexOf('\n') >= 0 || path.indexOf('\t') >= 0) continue;
+                // Anche le cartelle sono nell'archivio, senza tipo.
+                if (c.isNull(4) && new File(path).isDirectory()) continue;
+                out.append(c.getLong(0)).append('\t').append(c.getLong(1)).append('\t').append(c.getLong(2)).append('\t').append(path).append('\n');
+                n++;
+            }
+        }
+        return out.toString();
+    }
+
+    @PluginMethod
+    public void thumb(PluginCall call) {
+        thumbs.execute(() -> {
+            JSObject out = new JSObject();
+            try {
+                Bitmap b = granted() ? small(getContext().getContentResolver(), call.getInt("id", -1), call.getString("path")) : null;
+                if (b != null) {
+                    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                    b.compress(Bitmap.CompressFormat.JPEG, 80, bytes);
+                    out.put("data", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP));
+                }
+            } catch (RuntimeException | OutOfMemoryError e) {
+                // Senza miniatura la riga mostra il tipo del file.
+            }
+            call.resolve(out);
+        });
+    }
+
+    private static final int SIDE = 144;
+
+    static Bitmap small(ContentResolver r, int id, String path) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                return r.loadThumbnail(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id), new Size(SIDE, SIDE), null);
+            } catch (IOException | RuntimeException e) {
+                // Si prova a leggere il file.
+            }
+        }
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(path, o);
+        o.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(1, Math.min(o.outWidth, o.outHeight) / SIDE)));
+        o.inJustDecodeBounds = false;
+        return BitmapFactory.decodeFile(path, o);
+    }
+}

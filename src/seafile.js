@@ -106,6 +106,7 @@ export async function unlock(repo, password) {
 
 const TYPES = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', txt: 'text/plain', csv: 'text/csv', md: 'text/markdown', mp3: 'audio/mpeg', mp4: 'video/mp4', zip: 'application/zip',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
+export const typeOf = (name) => TYPES[name.split('.').pop().toLowerCase()] ?? 'application/octet-stream';
 // Un pezzo del file, [da, a). Se il server manda tutto il file (librerie cifrate) lo dice whole.
 async function part(url, from, to) {
   const Range = `bytes=${from}-${to - 1}`;
@@ -160,13 +161,14 @@ async function fromServer(repo, path, get) {
   }
 }
 export async function download(repo, path, size) {
-  const name = path.slice(path.lastIndexOf('/') + 1), type = TYPES[name.split('.').pop().toLowerCase()] ?? 'application/octet-stream';
+  const name = path.slice(path.lastIndexOf('/') + 1), type = typeOf(name);
   const blob = size ? await fromServer(repo, path, (url) => getAll(url, size)) : new Blob([]);
   if (blob.size !== size) throw new SeaError('server');
   return new File([blob], name, { type });
 }
 
 // Per l'anteprima (vedi peek.js): miniatura fatta dal server, o solo i pezzi che servono.
+export const icon96 = (repo, path) => thumbnail(repo, path, 96);
 export function source(lib, path, x) {
   let whole = null; // promessa del file intero, se il server non sa mandarne un pezzo
   const all = () => (whole ??= download(lib.id, path, x.size).catch((e) => { whole = null; throw e; }));
@@ -180,8 +182,8 @@ export function source(lib, path, x) {
     ...(!lib.encrypted && { thumb: () => thumbnail(lib.id, path) }),
   };
 }
-async function thumbnail(repo, path) {
-  const { server, token } = account(), url = `${server}/api2/repos/${repo}/thumbnail/?p=${encodeURIComponent(path)}&size=1024`, headers = { Authorization: `Token ${token}` };
+async function thumbnail(repo, path, size = 1024) {
+  const { server, token } = account(), url = `${server}/api2/repos/${repo}/thumbnail/?p=${encodeURIComponent(path)}&size=${size}`, headers = { Authorization: `Token ${token}` };
   if (!isNative) {
     const r = await fetch(url, { headers, credentials: 'omit' });
     if (!r.ok) throw new SeaError('server', r.status);

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as M from '../src/model.js';
 import { serverUrl } from '../src/seafile.js';
 import * as C from '../src/colors.js';
+import * as D from '../src/device.js';
 import * as Q from '../src/search.js';
 import { decode, kindOf } from '../src/peek.js';
 const now = new Date(2026, 11, 29, 15, 0).getTime();
@@ -208,4 +209,11 @@ test('colori delle relazioni', () => {
   const two = [{ id: 'a', parent: null, color: 3 }, { id: 'b', parent: null, color: 3 }, { id: 'c', parent: 'a' }], fix = C.missing(two);
   assert.deepEqual(fix.map((f) => f.id), ['b']); assert.notEqual(fix[0].color, 3); assert.equal(C.colorOf(two, 'c'), C.css(3)); assert.equal(C.colorOf(two, null), null);
   assert.deepEqual(C.pick([two[0], { ...two[1], color: 5 }], 'a', 5).map((f) => [f.id, f.color]), [['a', 5], ['b', 3]]);
+});
+test('file del telefono', () => {
+  const root = '/storage/emulated/0', list = D.parse(`1\t5\t100\t${root}/A/b/c.txt\n2\t6\t90\t/storage/12-34/x.jpg\n3\t1\t80\t/data/no\n4\t2\t70\t${root}/z.pdf\n`, root);
+  assert.deepEqual(list.map((f) => f.path), ['/A/b/c.txt', '/Scheda SD 12-34/x.jpg', '/z.pdf']);
+  assert.deepEqual(list.map((f) => D.absolute(f.path, root)), [`${root}/A/b/c.txt`, '/storage/12-34/x.jpg', `${root}/z.pdf`]);
+  const dirs = D.group(list); assert.deepEqual(dirs.get('/').n.toSorted(), ['A', 'Scheda SD 12-34', 'z.pdf']); assert.deepEqual(dirs.get('/A/').s, [-1]);
+  assert.equal(Q.build('t', 'T', [...dirs.values()]).files, 3);
 });

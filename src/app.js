@@ -12,6 +12,7 @@ import * as S from './seafile.js';
 import * as X from './seaindex.js';
 import * as Q from './search.js';
 import * as K from './peek.js';
+import * as D from './device.js';
 import * as C from './colors.js';
 import * as B from './backup.js';
 import * as F from './folders.js';
@@ -1212,14 +1213,13 @@ const chooseFiles = (to) => { sink = to; leaving(); $('f-any').click(); };
 $('f-any').onchange = () => {
   const list = [...$('f-any').files], to = sink;
   $('f-any').value = '';
+  if (list.length && sea.open) sea.close();
   if (to) adding = adding.then(() => takeFiles(list, to));
 };
-$('add-file').onclick = () => chooseFiles(sheetSink());
-$('add-sea').onclick = () => openSea(sheetSink());
-$('d-file').onclick = () => chooseFiles(relationSink());
-$('d-sea').onclick = () => openSea(relationSink());
+$('add-file').onclick = () => openSea(sheetSink());
+$('d-file').onclick = () => openSea(relationSink());
 
-/* ---------- Seafile ---------- */
+/* ---------- "Aggiungi file": telefono e Seafile insieme ---------- */
 const sea = $('sea');
 let seaSink = null, repo = null, path = '/', picked = new Map(), seaRun = 0; // seaRun: scarta le risposte di una finestra chiusa
 const SEA_ERRORS = {
@@ -1227,6 +1227,7 @@ const SEA_ERRORS = {
   otp: 'Il tuo accesso chiede anche il codice a due fattori: scrivilo qui sotto.',
   password: 'La password della libreria non è giusta.',
   denied: 'Il server non dà il permesso di aprire questa cartella o questo file.',
+  device: 'Non riesco a leggere questo file dal telefono. Forse è stato spostato.',
   gone: 'Non trovo più questo file o questa cartella sul server.',
   slow: 'Il server chiede di rallentare. Riprova tra un minuto.',
   server: 'Il server ha risposto in modo inatteso. Controlla l’indirizzo e riprova.',
@@ -1239,14 +1240,61 @@ const seaText = (e) => (e?.code === 'net'
 const seaError = (text) => { $('sea-error').textContent = text; $('sea-error').hidden = !text; };
 function openSea(to) {
   seaSink = to;
+  $('sea-places').hidden = !to; // dalle impostazioni si arriva solo a Seafile
+  $('at-recent').hidden = !D.available;
   picked = new Map();
   repo = null;
   path = '/';
   shownList = [];
   sea.showModal();
   K.warm();
-  if (S.account()) { X.load(); browse(); } else seaLogin();
+  if (S.account()) X.load();
+  if (D.available) D.refresh();
+  const last = localStorage.getItem('posto');
+  goTo(!to ? 'sea' : ['recent', 'phone', 'sea'].includes(last) && (D.available || last !== 'recent') ? last : D.available ? 'recent' : 'phone');
+  if (S.account() && place !== 'sea') S.libraries().then((l) => X.sync(l)).catch(console.warn); // la ricerca copre tutto da subito
 }
+const PHONE = { id: D.ID, name: D.NAME };
+let place = 'phone'; // recent, phone, sea
+function goTo(p) {
+  seaRun++; // una risposta ancora in viaggio non deve cambiare schermata
+  $('sea-busy').textContent = '';
+  place = p;
+  if (seaSink) localStorage.setItem('posto', p);
+  for (const x of ['recent', 'phone', 'sea']) $(`at-${x}`).setAttribute('aria-pressed', x === p);
+  repo = null;
+  path = '/';
+  if (p !== 'sea') return browsePhone(p === 'phone' ? '/' : null);
+  if (!S.account()) return seaLogin();
+  renderSea([]); // via subito i file del telefono, mentre il server risponde
+  $('sea-empty').hidden = true;
+  browse();
+}
+for (const x of ['recent', 'phone', 'sea']) $(`at-${x}`).onclick = () => { if (x !== place || repo) goTo(x); };
+// at: cartella del telefono; null = gli ultimi file. L'elenco è già in memoria, quindi è immediato.
+function browsePhone(at) {
+  $('sea-find').value = '';
+  resetFilters();
+  seaPage('browse');
+  repo = at === null ? null : PHONE;
+  path = at ?? '/';
+  renderSea(at === null ? D.latest() : D.folder(at));
+}
+$('sea-pick').onclick = () => chooseFiles(seaSink);
+$('sea-allow').onclick = async () => {
+  leaving();
+  await D.ask().catch(console.warn);
+  D.refresh();
+};
+D.onChange(() => {
+  indexChanged();
+  if (!sea.open || place === 'sea' || $('sea-browse').hidden) return;
+  if ($('sea-list').dataset.found) return searchSea(true);
+  if (path !== '/' && !D.folder(path).length) path = '/';
+  const top = sea.scrollTop;
+  renderSea(place === 'recent' ? D.latest() : D.folder(path));
+  sea.scrollTop = top;
+});
 function seaPage(name) {
   for (const p of ['login', 'browse', 'lock']) $(`sea-${p}`).hidden = p !== name;
   $('sea-ok').hidden = false;
@@ -1271,6 +1319,11 @@ async function seaBusy(text, fn) {
 }
 // where: { repo, path } da aprire; null = elenco delle librerie. Si cambia posto solo se la risposta arriva.
 async function browse(where = null) {
+  if (where?.jump) { // da un risultato della ricerca si può passare dal telefono a Seafile e viceversa
+    place = where.repo.id === D.ID ? 'phone' : 'sea';
+    for (const x of ['recent', 'phone', 'sea']) $(`at-${x}`).setAttribute('aria-pressed', x === place);
+  }
+  if (where?.repo.id === D.ID) return browsePhone(where.path);
   $('sea-find').value = '';
   resetFilters();
   seaPage('browse');
@@ -1314,6 +1367,27 @@ function seaDir(name, sub, to) {
   li.append(b);
   return li;
 }
+// Miniature: solo per le righe visibili, e non mentre si scorre veloce.
+const icons = new Map();
+const seen = new IntersectionObserver((list) => {
+  for (const { target: m, isIntersecting } of list) {
+    clearTimeout(m.wait);
+    if (!isIntersecting) continue;
+    const { key, get } = m.thumb, had = icons.has(key);
+    m.wait = setTimeout(async () => {
+      if (!m.isConnected) return;
+      seen.unobserve(m);
+      if (!icons.has(key)) icons.set(key, get().catch(() => null));
+      const url = await icons.get(key);
+      if (!url || !m.isConnected) return;
+      const i = el('img', 'ext');
+      i.alt = '';
+      i.onerror = () => i.replaceWith(m);
+      i.src = url;
+      m.replaceWith(i);
+    }, had ? 0 : 120);
+  }
+});
 function seaFile(at, full, x, name, where) {
   const li = el('li'), l = el('label', 'switch sea-file'), i = el('input'), t = el('span', 'pick-text');
   const key = `${at.id}${full}`, max = S.maxSize(at, A.MAX), big = x.size > max;
@@ -1325,30 +1399,43 @@ function seaFile(at, full, x, name, where) {
   const about = [x.time && new Date(x.time * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' }), big ? `${A.fmtSize(x.size)}, troppo grande: il massimo è ${max / 2 ** 20} MB` : A.fmtSize(x.size)];
   t.append(name, el('span', 'due', about.filter(Boolean).join(' · ')));
   if (where) t.append(el('span', 'due', where));
-  if (K.kindOf(x)) peeks.set(l, S.source(at, full, x));
-  l.append(t, i);
+  const device = at.id === D.ID, kind = K.kindOf(x);
+  if (kind && (!device || kind === 'text' || x.size < 150 * 2 ** 20)) peeks.set(l, device ? D.source({ ...x, path: full }) : S.source(at, full, x));
+  const mark = el('span', 'ext', A.ext(x.name));
+  if (kind === 'image' && !at.encrypted) seen.observe(Object.assign(mark, { thumb: { key: `${key} ${x.time}`, get: () => (device ? D.thumb(full) : S.icon96(at.id, full).then((b) => URL.createObjectURL(b))) } }));
+  l.append(mark, t, i);
   li.append(l);
   return li;
 }
+const inPlace = (x) => [x.library, ...x.folder.split('/').filter(Boolean)].join(' / ');
 function renderSea(list) {
   shownList = list;
   delete $('sea-list').dataset.found;
-  $('sea-title').textContent = !repo ? 'Librerie Seafile' : path === '/' ? repo.name : path.split('/').at(-2);
-  $('sea-up').hidden = !repo;
-  $('sea-up-text').textContent = path === '/' ? 'Librerie' : up(path) === '/' ? repo?.name : up(path).split('/').at(-2);
-  $('sea-empty').textContent = 'Qui non c’è niente.';
-  $('sea-empty').hidden = list.length > 0;
+  const phone = place !== 'sea', gate = phone && !(D.available && D.state.granted), top = phone ? path === '/' : !repo;
+  $('sea-title').textContent = phone && top ? 'Aggiungi file' : !repo ? 'Librerie Seafile' : path === '/' ? repo.name : path.split('/').at(-2);
+  $('sea-up').hidden = top;
+  if (!top) $('sea-up-text').textContent = path === '/' ? 'Librerie' : up(path) === '/' ? repo.name : up(path).split('/').at(-2);
+  $('sea-gate').hidden = !gate;
+  $('sea-allow').hidden = $('sea-why').hidden = !D.available;
+  $('sea-old').hidden = !isNative || D.available;
+  $('sea-pick').hidden = !phone;
+  $('sea-pick').textContent = isNative ? 'Scegli con il selettore di Android' : 'Scegli dal dispositivo';
+  $('sea-pick').className = gate && !D.available ? 'primary' : 'chip';
+  const wait = phone && !gate && (place === 'recent' ? !list.length : true) && !D.state.ready && !D.state.error;
+  $('sea-empty').textContent = wait ? 'Leggo i file del telefono…' : phone && D.state.error ? 'Non riesco a leggere i file del telefono.' : 'Qui non c’è niente.';
+  $('sea-empty').hidden = list.length > 0 || gate;
   $('sea-found').textContent = '';
   $('sea-more').hidden = true;
-  $('sea-list').replaceChildren(...list.map((x) => (!repo ? seaDir(x.name, x.encrypted && 'Cifrata', { repo: x, path: '/' })
-    : x.dir ? seaDir(x.name, null, { repo, path: `${path}${x.name}/` }) : seaFile(repo, path + x.name, x, el('span', '', x.name)))));
+  $('sea-list').replaceChildren(...list.map((x) => (place === 'recent' && !repo ? seaFile(PHONE, x.path, x, el('span', '', x.name), inPlace(x))
+    : !repo ? seaDir(x.name, x.encrypted && 'Cifrata', { repo: x, path: '/' })
+      : x.dir ? seaDir(x.name, null, { repo, path: `${path}${x.name}/` }) : seaFile(repo, path + x.name, x, el('span', '', x.name)))));
   countSea();
   $('sea-ok').hidden = !seaSink;
   sea.scrollTop = 0;
   if (!$('sea-find').matches(':focus')) $('sea-title').focus({ preventScroll: true });
 }
 
-/* ---------- ricerca su Seafile ---------- */
+/* ---------- ricerca nel telefono e su Seafile ---------- */
 const FILTERS = ['kind', 'lib', 'size', 'from', 'to', 'sort'];
 const SIZES = { a: { max: 2 ** 20 }, b: { min: 2 ** 20, max: 10 * 2 ** 20 }, c: { min: 10 * 2 ** 20, max: 50 * 2 ** 20 }, d: { min: 50 * 2 ** 20 } };
 $('q-kind').append(...Object.entries(Q.KINDS).map(([v, [name]]) => new Option(name, v)));
@@ -1367,10 +1454,11 @@ function searchSea(keep) {
   const q = Q.parse($('sea-find').value), f = { kind: $('q-kind').value, lib: $('q-lib').value, sort: $('q-sort').value, from: daySeconds($('q-from').value), to: daySeconds($('q-to').value, 1), ...SIZES[$('q-size').value] };
   countFilters();
   if (!Q.active(q, f)) { if ($('sea-list').dataset.found) renderSea(shownList); return; }
-  const { total, items } = Q.search(X.all(), q, f, limit);
+  const { total, items } = Q.search([...D.libs(), ...X.all()], q, f, limit);
   $('sea-list').dataset.found = '1';
   $('sea-up').hidden = true;
-  $('sea-title').textContent = 'Cerca su Seafile';
+  $('sea-gate').hidden = $('sea-pick').hidden = true;
+  $('sea-title').textContent = 'Cerca';
   $('sea-found').textContent = total ? `${total.toLocaleString('it-IT')} ${total === 1 ? 'risultato' : 'risultati'}` : '';
   $('sea-empty').textContent = X.state.busy ? 'Ancora niente. Sto leggendo le altre librerie.' : 'Nessun file trovato.';
   $('sea-empty').hidden = total > 0;
@@ -1378,8 +1466,8 @@ function searchSea(keep) {
   $('sea-list').replaceChildren(...items.map((x) => {
     const at = { id: x.lib, name: x.library, encrypted: false }, name = el('span');
     name.append(...Q.marks(x.name, q.all).map(([t, on]) => (on ? el('mark', '', t) : t)));
-    const where = [x.library, ...x.folder.split('/').filter(Boolean)].join(' / ');
-    return x.dir ? seaDir(name, where, { repo: at, path: `${x.path}/` }) : seaFile(at, x.path, x, name, where);
+    const where = inPlace(x);
+    return x.dir ? seaDir(name, where, { repo: at, path: `${x.path}/`, jump: true }) : seaFile(at, x.path, x, name, where);
   }));
 }
 let typing = 0;
@@ -1389,8 +1477,9 @@ for (const f of FILTERS) $(`q-${f}`).onchange = () => searchSea();
 $('q-reset').onclick = () => { for (const f of FILTERS) $(`q-${f}`).value = ''; searchSea(); };
 $('sea-more').onclick = () => { limit += 200; searchSea(true); };
 let lastLibs = '';
-X.onChange(() => {
-  const { busy, count, error, locked } = X.state, libs = X.all(), n = libs.reduce((a, l) => a + l.files, 0).toLocaleString('it-IT');
+X.onChange(() => indexChanged());
+function indexChanged() {
+  const { busy, count, error, locked } = X.state, libs = [...D.libs(), ...X.all()], n = libs.reduce((a, l) => a + l.files, 0).toLocaleString('it-IT');
   $('sea-index').textContent = busy ? `Preparo la ricerca: leggo ${busy}${count ? `, ${count.toLocaleString('it-IT')} elementi` : ''}…`
     : error ? `Ricerca non aggiornata: qualche libreria non si legge. ${n} file già pronti.`
       : libs.length ? `La ricerca copre ${n} file${locked ? ', escluse le librerie cifrate' : ''}.` : '';
@@ -1398,11 +1487,11 @@ X.onChange(() => {
   if (key === lastLibs) return;
   lastLibs = key;
   const v = $('q-lib').value;
-  $('q-lib').replaceChildren(new Option('Tutte', ''), ...libs.sort((a, b) => a.name.localeCompare(b.name, 'it')).map((l) => new Option(l.name, l.id)));
+  $('q-lib').replaceChildren(new Option('Ovunque', ''), ...libs.sort((a, b) => a.name.localeCompare(b.name, 'it')).map((l) => new Option(l.name, l.id)));
   $('q-lib').value = v;
   if ($('q-lib').selectedIndex < 0) $('q-lib').value = '';
   if (sea.open && $('sea-list').dataset.found) searchSea(true);
-});
+}
 function countSea() {
   $('sea-ok').textContent = picked.size ? `Aggiungi ${picked.size}` : 'Aggiungi';
   $('sea-ok').disabled = !picked.size;
@@ -1438,9 +1527,9 @@ $('sea-form').onsubmit = async (e) => {
   const to = seaSink, list = [...picked.values()];
   seaBusy('', async (live) => {
     for (const [n, f] of list.entries()) {
-      $('sea-busy').textContent = `Scarico ${n + 1} di ${list.length}: ${f.name}`;
+      $('sea-busy').textContent = `${f.repo === D.ID ? 'Copio' : 'Scarico'} ${n + 1} di ${list.length}: ${f.name}`;
       try {
-        const file = await S.download(f.repo, f.path, f.size);
+        const file = await (f.repo === D.ID ? D.read(f.path) : S.download(f.repo, f.path, f.size));
         if (!live()) return;
         await takeFiles([file], to);
         picked.delete(`${f.repo}${f.path}`);
@@ -1780,7 +1869,7 @@ async function start() {
     Update.ready({ build: __BUILD__ }).catch(console.warn);
     await native.init(onAction);
     N.reader.addListener('change', () => serial(async () => { await takeArrivals(); render(); }));
-    App.addListener('resume', () => { outside = false; reload(); checkUpdate(); });
+    App.addListener('resume', () => { if (sea.open && D.available) D.refresh(); outside = false; reload(); checkUpdate(); });
     App.addListener('pause', () => { if (!outside && !topDialog()) applyUpdate().catch(console.warn); });
     App.addListener('backButton', () =>
       (topDialog() ? topDialog().close() : view === 'dossier' && inside ? $('d-back').click() : view !== 'todo' ? setView('todo') : App.minimizeApp()));

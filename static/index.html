@@ -102,7 +102,6 @@
   </div>
   <div id="d-add" class="pair" hidden>
     <button id="d-file" class="chip" type="button">Aggiungi file</button>
-    <button id="d-sea" class="chip" type="button">Da Seafile</button>
   </div>
   <div id="d-list"></div>
 </div>
@@ -245,7 +244,7 @@
     </div>
     <div class="files">
       <ul id="atts"></ul>
-      <div class="pair"><button id="add-file" class="chip" type="button">Aggiungi file</button><button id="add-sea" class="chip" type="button">Da Seafile</button></div>
+      <button id="add-file" class="chip" type="button">Aggiungi file</button>
       <p id="att-note" class="small" hidden></p>
     </div>
     <label class="switch"><span>Tieni tra le notifiche</span><input id="f-pin" type="checkbox" role="switch"></label>
@@ -331,6 +330,9 @@
 <dialog id="sea" aria-labelledby="sea-title">
   <form id="sea-form" novalidate>
     <h2 id="sea-title" tabindex="-1"></h2>
+    <div id="sea-places" class="segments" role="group" aria-label="Da dove">
+      <button id="at-recent" type="button">Recenti</button><button id="at-phone" type="button">Telefono</button><button id="at-sea" type="button">Seafile</button>
+    </div>
     <div id="sea-login" class="sea-page">
       <label class="field"><span>Indirizzo del server</span><input id="s-server" type="text" inputmode="url" autocapitalize="none" autocomplete="off" placeholder="https://"></label>
       <label class="field"><span>Email o nome utente</span><input id="s-user" type="text" inputmode="email" autocapitalize="none" autocomplete="username"></label>
@@ -349,13 +351,13 @@
     </div>
     <div id="sea-browse" class="sea-page" hidden>
       <div>
-        <input id="sea-find" type="search" aria-label="Cerca in tutte le librerie" placeholder="Cerca in tutte le librerie" autocapitalize="none" autocomplete="off" enterkeyhint="search">
+        <input id="sea-find" type="search" aria-label="Cerca ovunque" placeholder="Cerca ovunque" autocapitalize="none" autocomplete="off" enterkeyhint="search">
         <p id="sea-index" class="small"></p>
         <details id="q-more">
           <summary id="q-label">Filtri e ordine</summary>
           <div class="filters">
             <label class="field"><span>Tipo</span><select id="q-kind"><option value="">Tutti</option></select></label>
-            <label class="field"><span>Libreria</span><select id="q-lib"><option value="">Tutte</option></select></label>
+            <label class="field"><span>Dove</span><select id="q-lib"><option value="">Ovunque</option></select></label>
             <label class="field"><span>Modificato dal</span><input id="q-from" type="date"></label>
             <label class="field"><span>Fino al</span><input id="q-to" type="date"></label>
             <label class="field"><span>Dimensione</span><select id="q-size"><option value="">Qualsiasi</option><option value="a">Fino a 1 MB</option><option value="b">Da 1 a 10 MB</option><option value="c">Da 10 a 50 MB</option><option value="d">Oltre 50 MB</option></select></label>
@@ -367,9 +369,15 @@
       </div>
       <p id="sea-found" class="small" role="status"></p>
       <button id="sea-up" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg><span id="sea-up-text"></span></button>
+      <div id="sea-gate" class="sea-page" hidden>
+        <p id="sea-why">Per sfogliare, cercare e vedere qui i file del telefono, Android chiede di attivare "Consenti accesso per gestire tutti i file". L'app li legge soltanto e non li manda a nessuno.</p>
+        <p id="sea-old">Per sfogliare qui i file del telefono serve l'APK 1.15.</p>
+        <button id="sea-allow" class="primary" type="button">Dai l'accesso</button>
+      </div>
       <ul id="sea-list" class="plain-list"></ul>
       <p id="sea-empty" class="none" hidden></p>
       <button id="sea-more" class="chip" type="button" hidden>Mostra altri</button>
+      <button id="sea-pick" class="chip" type="button"></button>
     </div>
     <p id="sea-busy" class="small" role="status"></p>
     <p id="sea-error" class="error" role="alert" hidden></p>
