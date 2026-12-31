@@ -348,9 +348,28 @@
       <p class="small">Viene mandata al server per aprire la libreria. Qui non viene salvata.</p>
     </div>
     <div id="sea-browse" class="sea-page" hidden>
+      <div>
+        <input id="sea-find" type="search" aria-label="Cerca in tutte le librerie" placeholder="Cerca in tutte le librerie" autocapitalize="none" autocomplete="off" enterkeyhint="search">
+        <p id="sea-index" class="small"></p>
+        <details id="q-more">
+          <summary id="q-label">Filtri e ordine</summary>
+          <div class="filters">
+            <label class="field"><span>Tipo</span><select id="q-kind"><option value="">Tutti</option></select></label>
+            <label class="field"><span>Libreria</span><select id="q-lib"><option value="">Tutte</option></select></label>
+            <label class="field"><span>Modificato dal</span><input id="q-from" type="date"></label>
+            <label class="field"><span>Fino al</span><input id="q-to" type="date"></label>
+            <label class="field"><span>Dimensione</span><select id="q-size"><option value="">Qualsiasi</option><option value="a">Fino a 1 MB</option><option value="b">Da 1 a 10 MB</option><option value="c">Da 10 a 50 MB</option><option value="d">Oltre 50 MB</option></select></label>
+            <label class="field"><span>Ordine</span><select id="q-sort"><option value="">Più pertinenti</option><option value="time">Più recenti</option><option value="size">Più grandi</option><option value="name">Nome</option></select></label>
+          </div>
+          <p class="small">Puoi scrivere anche "frase esatta", -parola da escludere, *.pdf oppure est:pdf,docx.</p>
+          <button id="q-reset" class="chip" type="button">Togli i filtri</button>
+        </details>
+      </div>
+      <p id="sea-found" class="small" role="status"></p>
       <button id="sea-up" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg><span id="sea-up-text"></span></button>
       <ul id="sea-list" class="plain-list"></ul>
-      <p id="sea-empty" class="none" hidden>Qui non c’è niente.</p>
+      <p id="sea-empty" class="none" hidden></p>
+      <button id="sea-more" class="chip" type="button" hidden>Mostra altri</button>
     </div>
     <p id="sea-busy" class="small" role="status"></p>
     <p id="sea-error" class="error" role="alert" hidden></p>

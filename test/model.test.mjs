@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as M from '../src/model.js';
 import { serverUrl } from '../src/seafile.js';
+import * as Q from '../src/search.js';
 const now = new Date(2026, 11, 29, 15, 0).getTime();
 const T = (o) => ({ ...M.newTodo({ title: 'x' }, now), ...o });
 
@@ -173,4 +174,25 @@ test('rubrica: unione e vCard', () => {
 });
 test('indirizzo del server Seafile', () => {
   for (const [a, b] of [[' cloud.example.com ', 'https://cloud.example.com'], ['http://192.168.1.5:8000/', 'http://192.168.1.5:8000'], ['https://example.com/seafile/library/ab-1/Casa/', 'https://example.com/seafile'], ['https://example.com/accounts/login/?next=/', 'https://example.com'], ['ftp://x', null], ['https://a:b@x.ch', null], ['', null], ['https://', null]]) assert.equal(serverUrl(a), b, a);
+});
+test('ricerca nei file', () => {
+  const lib = Q.build('l', 'Lib', [
+    { p: '/', n: ['Città', 'Fattura.pdf', 'rifattura.PDF', 'a\nb'], s: [-1, 10, 2000, 1], m: [5, 100, 200, 1], d: {} },
+    { p: '/Città/', n: ['nota fattura 2025.docx', 'foto (1).jpg', 'archivio.tar.gz'], s: [30, 40, 50], m: [300, 400, 500], d: {} }]);
+  const other = Q.build('m', 'Altra', [{ p: '/', n: ['Fattura luce.txt'], s: [1], m: [50], d: {} }, { p: '/vuota/', n: [], s: [], m: [], d: {} }]), empty = Q.build('n', 'Vuota', []);
+  const find = (t, f, n) => Q.search([lib, other, empty], Q.parse(t), f, n).items.map((x) => x.name);
+  assert.equal(lib.files, 5);
+  assert.deepEqual(find('fattura'), ['Fattura.pdf', 'Fattura luce.txt', 'nota fattura 2025.docx', 'rifattura.PDF']);
+  assert.deepEqual(find('CITTA'), ['Città', 'archivio.tar.gz', 'foto (1).jpg', 'nota fattura 2025.docx']); // anche nel percorso, senza accenti
+  assert.deepEqual(find('2025 fattura'), ['nota fattura 2025.docx']);
+  assert.deepEqual(find('"nota fattura"'), ['nota fattura 2025.docx']); assert.deepEqual(find('"fattura nota"'), []);
+  assert.deepEqual(find('fattura -nota -luce', { sort: 'name' }), ['Fattura.pdf', 'rifattura.PDF']);
+  assert.deepEqual(find('*.pdf', { sort: 'time' }), ['rifattura.PDF', 'Fattura.pdf']); assert.deepEqual(find('f?ttura.*'), ['Fattura.pdf']); assert.deepEqual(find('*(1)*'), ['foto (1).jpg']);
+  assert.deepEqual(find('est:docx,gz', { sort: 'size' }), ['archivio.tar.gz', 'nota fattura 2025.docx']);
+  assert.deepEqual(find('', { kind: 'dir' }), ['Città']); assert.deepEqual(find('', { kind: 'img' }), ['foto (1).jpg']);
+  assert.deepEqual(find('fattura', { lib: 'm' }), ['Fattura luce.txt']); assert.deepEqual(find('fattura', { from: 100, to: 200 }), ['Fattura.pdf']); assert.deepEqual(find('fattura', { min: 1000 }), ['rifattura.PDF']);
+  assert.deepEqual(Q.search([lib, other], Q.parse('fattura'), {}, 2).total, 4); assert.equal(find('fattura', {}, 2).length, 2);
+  const [hit] = Q.search([lib], Q.parse('nota')).items; assert.deepEqual([hit.path, hit.folder, hit.size, hit.dir], ['/Città/nota fattura 2025.docx', '/Città/', 30, false]);
+  assert.equal(Q.active(Q.parse('  '), {}), false); assert.equal(Q.active(Q.parse('-'), {}), false);
+  assert.deepEqual(Q.marks('Così è', ['cosi']), [['Così', true], [' è', false]]);
 });

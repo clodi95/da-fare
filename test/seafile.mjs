@@ -4,7 +4,7 @@
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png' };
 const site = createServer(async (q, r) => {
@@ -17,7 +17,14 @@ const USER = 'me@example.com', PASS = process.env.SEAFILE_PASS ?? 'segreta1', LO
 const tree = {
   casa: { name: 'Casa & lavoro', dirs: { '/': { 'Così è & 100%': null, 'dati.json': '{"a": "è"}\n', 'foto grande.jpg': randomBytes(9e6), 'vuoto.txt': '', 'enorme.zip': 53e6 }, '/Così è & 100%/': { 'nota è #1 100%.txt': 'Ciao è\n' } } },
   segreta: { name: 'Segreta', encrypted: true, dirs: { '/': { 'segreto.txt': 'segreto\n', 'cifrato.pdf': randomBytes(7e6) } } },
+  grande: { name: 'Grande', count: 20000, dirs: { '/': Object.fromEntries([['vuota', null], ...Array.from({ length: 40 }, (_, i) => [`anno ${i}`, null])]), '/vuota/': {} } },
 };
+for (let i = 0; i < 40; i++) { tree.grande.dirs[`/anno ${i}/`] = { mese: null, 'indice.txt': 'x' }; tree.grande.dirs[`/anno ${i}/mese/`] = Object.fromEntries(Array.from({ length: 50 }, (_, j) => [`foto ${i}-${j}.jpg`, 1000 + j])); }
+// Come in Seafile: l'id di una cartella dipende da tutto quello che contiene.
+const size = (d) => (typeof d === 'number' ? d : Buffer.byteLength(d));
+const idOf = (l, p) => { const e = Object.entries(l.dirs[p]); return e.length ? createHash('sha1').update(JSON.stringify(e.map(([n, d]) => [n, d === null ? idOf(l, `${p}${n}/`) : size(d)]))).digest('hex') : '0'.repeat(40); };
+const entries = (l, p) => Object.entries(l.dirs[p]).map(([name, d]) => ({ name, type: d === null ? 'dir' : 'file', mtime: 1767225600, id: d === null ? idOf(l, `${p}${name}/`) : 'f', ...(d !== null && { size: size(d) }) }));
+let asked = [];
 let cors = false, opened = false, token = 'tok1', otp = null;
 const links = new Map(), json = (r, s, o, h = {}) => { r.writeHead(s, { 'content-type': 'application/json', ...h }); r.end(JSON.stringify(o)); };
 const fake = createServer(async (q, r) => {
@@ -38,12 +45,14 @@ const fake = createServer(async (q, r) => {
   }
   if (q.headers.authorization !== `Token ${token}`) return json(r, 401, { detail: 'Invalid token' });
   if (u.pathname === '/api2/auth/ping/') return json(r, 200, 'pong');
-  if (u.pathname === '/api2/repos/') return json(r, 200, Object.entries(tree).map(([id, l]) => ({ id, name: l.name, encrypted: !!l.encrypted })));
+  if (u.pathname === '/api2/repos/') return json(r, 200, Object.entries(tree).map(([id, l]) => ({ id, name: l.name, encrypted: !!l.encrypted, head_commit_id: idOf(l, '/') })));
   const [, , , id, what] = u.pathname.split('/'), lib = tree[id], path = u.searchParams.get('p');
+  asked.push(u.pathname.split('/').slice(3).join('/') + u.search);
+  if (!what && q.method === 'GET') return json(r, 200, { file_count: lib.count ?? 9, root: idOf(lib, '/') });
   if (!what) { opened = form.get('password') === LOCK; return opened ? json(r, 200, 'success') : json(r, 400, { error_msg: 'Incorrect password' }); }
   if (lib.encrypted && !opened) return json(r, 440, { error_msg: 'Library password is needed.' });
-  const size = (d) => (typeof d === 'number' ? d : Buffer.byteLength(d));
-  if (what === 'dir') return lib.dirs[path] ? json(r, 200, Object.entries(lib.dirs[path]).map(([name, d]) => ({ name, type: d === null ? 'dir' : 'file', ...(d !== null && { size: size(d) }) }))) : json(r, 404, {});
+  if (what === 'dir' && u.searchParams.get('recursive')) return json(r, 200, Object.keys(lib.dirs).flatMap((p) => entries(lib, p).map((x) => ({ ...x, parent_dir: p === '/' ? p : p.slice(0, -1) }))));
+  if (what === 'dir') return lib.dirs[path] ? json(r, 200, entries(lib, path)) : json(r, 404, {});
   const cut = path.lastIndexOf('/') + 1, name = path.slice(cut), at = `/seafhttp/files/${links.size}/${encodeURIComponent(name)}`;
   links.set(at, { data: Buffer.from(lib.dirs[path.slice(0, cut)][name]), enc: lib.encrypted });
   json(r, 200, `http://seafile.invalid${at}`);
@@ -124,6 +133,33 @@ const folder = get('uno.txt').folder; assert.ok(folder && all.every((f) => f.fol
 assert.equal(get('dati.json').hash, await sha('{"a": "è"}\n')); assert.equal(get('nota è #1 100%.txt').hash, await sha('Ciao è\n')); assert.equal(get('vuoto.txt').size, 0);
 const big = async (n, l) => sha(process.env.SEAFILE_FILES ? await readFile(`${process.env.SEAFILE_FILES}/${n}`) : tree[l].dirs['/'][n]);
 assert.equal(get('foto grande.jpg').hash, await big('foto grande.jpg', 'casa')); assert.equal(get('cifrato.pdf').hash, await big('cifrato.pdf', 'segreta'));
+// scorrendo, il titolo non passa sotto l'orologio del telefono
+await a.evaluate(() => { document.documentElement.style.setProperty('--safe-area-inset-top', '40px'); document.body.style.minHeight = '200vh'; scrollTo(0, 45); });
+assert.equal(await a.evaluate(() => { const r = document.getElementById('heading').getBoundingClientRect(); return r.top < 38 && document.elementFromPoint(r.left + 20, 38).tagName; }), 'BODY'); await a.shot('scorri');
+for (const v of ['todo', 'calendario', 'impostazioni', 'dossier']) { await a.click(`#tabs [data-view=${v}]`); await a.evaluate(() => scrollTo(0, 60)); assert.equal(await a.evaluate(() => document.elementFromPoint(40, 20).tagName), 'BODY'); }
+await a.evaluate(() => { document.documentElement.style.removeProperty('--safe-area-inset-top'); document.body.style.minHeight = ''; }); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file');
+// ricerca
+const names = () => a.locator('#sea-list .pick-text > span:first-child').allTextContents(), ready = (n) => a.waitForSelector(`#sea-index:has-text("copre ${n} file")`);
+const seek = async (t, n) => { await a.fill('#sea-find', t); await a.waitForTimeout(150); await a.waitForFunction((n) => document.querySelectorAll('#sea-list > li').length === n && document.getElementById('sea-list').dataset.found, n); };
+await a.click('#d-sea'); await ready(real ? 5 : '2045'); assert.match(await a.textContent('#sea-index'), /escluse le librerie cifrate/);
+await seek('COSI nota', 1); assert.deepEqual(await names(), ['nota è #1 100%.txt']); assert.equal(await a.textContent('#sea-list mark'), 'nota'); assert.match(await a.textContent('#sea-list'), /Casa & lavoro \/ Così è & 100%/); await a.shot('seafile-cerca');
+await a.press('#sea-find', 'Enter'); assert.equal(await a.isVisible('#sea'), true);
+await a.click('#sea-list label'); await seek('dati*', 1); await a.click('#sea-list label'); await a.fill('#sea-find', ''); await a.waitForSelector('#sea-list li:has-text("Segreta")'); assert.equal(await a.textContent('#sea-ok'), 'Aggiungi 2');
+await a.click('#q-more summary'); await a.selectOption('#q-kind', 'dir'); await a.waitForSelector('#sea-list li:has-text("Così")'); await a.click('#q-reset');
+await a.selectOption('#q-lib', { label: 'Casa & lavoro' }); await a.selectOption('#q-size', 'b'); await a.selectOption('#q-sort', 'size'); await a.waitForFunction(() => document.querySelectorAll('#sea-list > li').length === 1); assert.deepEqual(await names(), ['foto grande.jpg']); await a.shot('seafile-filtri');
+await a.click('#q-reset'); await seek('segreto', 0); await a.waitForSelector('#sea-empty:text("Nessun file trovato")');
+await seek('cosi -nota', 1); await a.click('.sea-dir'); await a.waitForSelector('#sea-list li:has-text("nota è")'); assert.equal(await a.inputValue('#sea-find'), ''); await a.click('#sea-up'); await a.click('#sea-up');
+if (!real) {
+  assert.ok(asked.length > 80); await a.click('.sea-dir:has-text("Grande")'); await a.click('#sea-up'); await a.waitForSelector('#sea-list li:has-text("Segreta")');
+  // cambia un file: si rileggono solo le cartelle sopra di lui
+  asked = []; tree.grande.dirs['/anno 7/mese/']['nuovo contratto.pdf'] = 5; delete tree.grande.dirs['/'].vuota; delete tree.casa.dirs['/']['vuoto.txt'];
+  await a.click('#sea-close'); await a.click('#d-sea'); await ready(2045); await seek('contratto', 1); assert.deepEqual(asked.map(decodeURIComponent), ['casa/', 'casa/dir/?p=/', 'grande/', 'grande/dir/?p=/', 'grande/dir/?p=/anno 7/', 'grande/dir/?p=/anno 7/mese/']);
+  await seek('foto', 100); assert.match(await a.textContent('#sea-found'), /2001 risultati|2\.001 risultati/); await a.click('#sea-more'); await a.waitForFunction(() => document.querySelectorAll('#sea-list > li').length === 300);
+  tree.casa.dirs['/']['vuoto.txt'] = '';
+  // senza rete l'indice salvato funziona ancora
+  await a.click('#sea-close'); await a.reload(); await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); lan = false; await a.click('#d-sea'); await err(a, 'non risponde'); await seek('contratto', 1); lan = true;
+}
+await a.click('#sea-close');
 // nella scheda di un todo
 await a.click('#p-todo'); await a.click('#add'); await a.fill('#f-title', 'Con allegato'); await a.click('#add-sea'); await a.click('.sea-dir:has-text("Casa")'); await a.click('#sea-list label:has-text("dati.json")'); await a.click('#sea-ok');
 await a.waitForSelector('#sea', { state: 'hidden' }); await a.waitForSelector('#atts li:has-text("dati.json")'); await a.shot('scheda-seafile'); await a.click('#save'); await a.click('#p-file'); await a.waitForSelector('#d-list .file:has-text("Dal todo: Con allegato")');

@@ -9,6 +9,8 @@ import { renderCalendar, selectedDay, goToday } from './calendar.js';
 import * as A from './files.js';
 import * as P from './people.js';
 import * as S from './seafile.js';
+import * as X from './seaindex.js';
+import * as Q from './search.js';
 import * as B from './backup.js';
 import * as F from './folders.js';
 import { wheel } from './wheel.js';
@@ -1152,7 +1154,8 @@ const SEA_ERRORS = {
   otp: 'Il tuo accesso chiede anche il codice a due fattori: scrivilo qui sotto.',
   password: 'La password della libreria non è giusta.',
   denied: 'Il server non dà il permesso di aprire questa cartella o questo file.',
-  gone: 'Non trovo questa cartella o questo server. Controlla l’indirizzo.',
+  gone: 'Non trovo più questo file o questa cartella sul server.',
+  slow: 'Il server chiede di rallentare. Riprova tra un minuto.',
   server: 'Il server ha risposto in modo inatteso. Controlla l’indirizzo e riprova.',
 };
 const seaText = (e) => (e?.code === 'net'
@@ -1166,8 +1169,9 @@ function openSea(to) {
   picked = new Map();
   repo = null;
   path = '/';
+  shownList = [];
   sea.showModal();
-  if (S.account()) browse(); else seaLogin();
+  if (S.account()) { X.load(); browse(); } else seaLogin();
 }
 function seaPage(name) {
   for (const p of ['login', 'browse', 'lock']) $(`sea-${p}`).hidden = p !== name;
@@ -1193,6 +1197,8 @@ async function seaBusy(text, fn) {
 }
 // where: { repo, path } da aprire; null = elenco delle librerie. Si cambia posto solo se la risposta arriva.
 async function browse(where = null) {
+  $('sea-find').value = '';
+  resetFilters();
   seaPage('browse');
   await seaBusy('Carico…', async (live) => {
     try {
@@ -1200,7 +1206,9 @@ async function browse(where = null) {
       if (!live()) return;
       repo = where?.repo ?? null;
       path = where?.path ?? '/';
+      if (!repo) X.sync(list);
       renderSea(list);
+      searchSea(); // chi ha già iniziato a cercare non perde quello che ha scritto
     } catch (e) {
       if (!live()) return;
       if (e.code === 'password' && where) {
@@ -1221,39 +1229,105 @@ async function browse(where = null) {
   });
 }
 const up = (p) => p.slice(0, p.lastIndexOf('/', p.length - 2) + 1);
+let shownList = [], limit = 100; // shownList: la cartella aperta, da rimostrare quando si svuota la ricerca
+function seaDir(name, sub, to) {
+  const li = el('li'), b = el('button', 'sea-dir'), t = el('span', 'pick-text');
+  b.type = 'button';
+  t.append(typeof name === 'string' ? el('span', '', name) : name);
+  if (sub) t.append(el('span', 'due', sub));
+  b.append(icon('dossier'), t, icon('right'));
+  b.onclick = () => browse(to);
+  li.append(b);
+  return li;
+}
+function seaFile(at, full, x, name, where) {
+  const li = el('li'), l = el('label', 'switch'), i = el('input'), t = el('span', 'pick-text');
+  const key = `${at.id}${full}`, max = S.maxSize(at, A.MAX), big = x.size > max;
+  i.type = 'checkbox';
+  i.dataset.key = key;
+  i.checked = picked.has(key);
+  i.disabled = big;
+  i.onchange = () => { if (i.checked) picked.set(key, { repo: at.id, path: full, size: x.size, name: x.name }); else picked.delete(key); countSea(); };
+  const about = [x.time && new Date(x.time * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' }), big ? `${A.fmtSize(x.size)}, troppo grande: il massimo è ${max / 2 ** 20} MB` : A.fmtSize(x.size)];
+  t.append(name, el('span', 'due', about.filter(Boolean).join(' · ')));
+  if (where) t.append(el('span', 'due', where));
+  l.append(t, i);
+  li.append(l);
+  return li;
+}
 function renderSea(list) {
+  shownList = list;
+  delete $('sea-list').dataset.found;
   $('sea-title').textContent = !repo ? 'Librerie Seafile' : path === '/' ? repo.name : path.split('/').at(-2);
   $('sea-up').hidden = !repo;
   $('sea-up-text').textContent = path === '/' ? 'Librerie' : up(path) === '/' ? repo?.name : up(path).split('/').at(-2);
+  $('sea-empty').textContent = 'Qui non c’è niente.';
   $('sea-empty').hidden = list.length > 0;
-  $('sea-list').replaceChildren(...list.map((x) => {
-    const li = el('li');
-    if (!repo || x.dir) {
-      const b = el('button', 'sea-dir'), t = el('span', 'pick-text', x.name), here = repo, to = repo ? { repo: here, path: `${path}${x.name}/` } : { repo: x, path: '/' };
-      b.type = 'button';
-      if (x.encrypted) t.append(el('span', 'due', 'Cifrata'));
-      b.append(icon('dossier'), t, icon('right'));
-      b.onclick = () => browse(to);
-      li.append(b);
-      return li;
-    }
-    const full = path + x.name, key = `${repo.id}${full}`, max = S.maxSize(repo, A.MAX), big = x.size > max;
-    const l = el('label', 'switch'), i = el('input'), t = el('span', 'pick-text');
-    i.type = 'checkbox';
-    i.checked = picked.has(key);
-    i.disabled = big;
-    const at = repo;
-    i.onchange = () => { if (i.checked) picked.set(key, { repo: at.id, path: full, size: x.size, name: x.name }); else picked.delete(key); countSea(); };
-    t.append(el('span', '', x.name), el('span', 'due', big ? `${A.fmtSize(x.size)}, troppo grande: il massimo è ${max / 2 ** 20} MB` : A.fmtSize(x.size)));
-    l.append(t, i);
-    li.append(l);
-    return li;
-  }));
+  $('sea-found').textContent = '';
+  $('sea-more').hidden = true;
+  $('sea-list').replaceChildren(...list.map((x) => (!repo ? seaDir(x.name, x.encrypted && 'Cifrata', { repo: x, path: '/' })
+    : x.dir ? seaDir(x.name, null, { repo, path: `${path}${x.name}/` }) : seaFile(repo, path + x.name, x, el('span', '', x.name)))));
   countSea();
   $('sea-ok').hidden = !seaSink;
   sea.scrollTop = 0;
-  $('sea-title').focus({ preventScroll: true });
+  if (!$('sea-find').matches(':focus')) $('sea-title').focus({ preventScroll: true });
 }
+
+/* ---------- ricerca su Seafile ---------- */
+const FILTERS = ['kind', 'lib', 'size', 'from', 'to', 'sort'];
+const SIZES = { a: { max: 2 ** 20 }, b: { min: 2 ** 20, max: 10 * 2 ** 20 }, c: { min: 10 * 2 ** 20, max: 50 * 2 ** 20 }, d: { min: 50 * 2 ** 20 } };
+$('q-kind').append(...Object.entries(Q.KINDS).map(([v, [name]]) => new Option(name, v)));
+function resetFilters() {
+  for (const f of FILTERS) $(`q-${f}`).value = '';
+  $('q-more').open = false;
+  countFilters();
+}
+function countFilters() {
+  const n = FILTERS.filter((f) => $(`q-${f}`).value).length;
+  $('q-label').textContent = n ? `Filtri e ordine (${n})` : 'Filtri e ordine';
+}
+const daySeconds = (v, add = 0) => { if (!v) return 0; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d + add).getTime() / 1000; };
+function searchSea(keep) {
+  if (!keep) limit = 100;
+  const q = Q.parse($('sea-find').value), f = { kind: $('q-kind').value, lib: $('q-lib').value, sort: $('q-sort').value, from: daySeconds($('q-from').value), to: daySeconds($('q-to').value, 1), ...SIZES[$('q-size').value] };
+  countFilters();
+  if (!Q.active(q, f)) { if ($('sea-list').dataset.found) renderSea(shownList); return; }
+  const { total, items } = Q.search(X.all(), q, f, limit);
+  $('sea-list').dataset.found = '1';
+  $('sea-up').hidden = true;
+  $('sea-title').textContent = 'Cerca su Seafile';
+  $('sea-found').textContent = total ? `${total.toLocaleString('it-IT')} ${total === 1 ? 'risultato' : 'risultati'}` : '';
+  $('sea-empty').textContent = X.state.busy ? 'Ancora niente. Sto leggendo le altre librerie.' : 'Nessun file trovato.';
+  $('sea-empty').hidden = total > 0;
+  $('sea-more').hidden = total <= items.length;
+  $('sea-list').replaceChildren(...items.map((x) => {
+    const at = { id: x.lib, name: x.library, encrypted: false }, name = el('span');
+    name.append(...Q.marks(x.name, q.all).map(([t, on]) => (on ? el('mark', '', t) : t)));
+    const where = [x.library, ...x.folder.split('/').filter(Boolean)].join(' / ');
+    return x.dir ? seaDir(name, where, { repo: at, path: `${x.path}/` }) : seaFile(at, x.path, x, name, where);
+  }));
+}
+let typing = 0;
+$('sea-find').oninput = () => { clearTimeout(typing); typing = setTimeout(() => { if (sea.open) { searchSea(); sea.scrollTop = 0; } }, 60); };
+$('sea-find').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('sea-find').blur(); } }; // chiude la tastiera, non aggiunge i file
+for (const f of FILTERS) $(`q-${f}`).onchange = () => searchSea();
+$('q-reset').onclick = () => { for (const f of FILTERS) $(`q-${f}`).value = ''; searchSea(); };
+$('sea-more').onclick = () => { limit += 200; searchSea(true); };
+let lastLibs = '';
+X.onChange(() => {
+  const { busy, count, error, locked } = X.state, libs = X.all(), n = libs.reduce((a, l) => a + l.files, 0).toLocaleString('it-IT');
+  $('sea-index').textContent = busy ? `Preparo la ricerca: leggo ${busy}${count ? `, ${count.toLocaleString('it-IT')} elementi` : ''}…`
+    : error ? `Ricerca non aggiornata: qualche libreria non si legge. ${n} file già pronti.`
+      : libs.length ? `La ricerca copre ${n} file${locked ? ', escluse le librerie cifrate' : ''}.` : '';
+  const key = libs.map((l) => l.id + l.head).join();
+  if (key === lastLibs) return;
+  lastLibs = key;
+  const v = $('q-lib').value;
+  $('q-lib').replaceChildren(new Option('Tutte', ''), ...libs.sort((a, b) => a.name.localeCompare(b.name, 'it')).map((l) => new Option(l.name, l.id)));
+  $('q-lib').value = v;
+  if ($('q-lib').selectedIndex < 0) $('q-lib').value = '';
+  if (sea.open && $('sea-list').dataset.found) searchSea(true);
+});
 function countSea() {
   $('sea-ok').textContent = picked.size ? `Aggiungi ${picked.size}` : 'Aggiungi';
   $('sea-ok').disabled = !picked.size;
@@ -1305,10 +1379,10 @@ $('sea-form').onsubmit = async (e) => {
   });
 };
 // Dopo un errore le spunte rispecchiano i file ancora da scaricare.
-const browseKeep = () => { for (const i of $('sea-list').querySelectorAll('input')) i.checked = picked.has(`${repo.id}${path}${i.closest('label').querySelector('.pick-text > span').textContent}`); };
+const browseKeep = () => { for (const i of $('sea-list').querySelectorAll('input')) i.checked = picked.has(i.dataset.key); };
 $('sea-close').onclick = () => sea.close();
 sea.onclick = (e) => { if (e.target === sea) sea.close(); };
-sea.onclose = () => { seaRun++; $('s-password').value = ''; $('s-lock').value = ''; $('sea-busy').textContent = ''; $('sea-list').replaceChildren(); };
+sea.onclose = () => { seaRun++; $('s-password').value = ''; $('s-lock').value = ''; $('sea-busy').textContent = ''; $('sea-list').replaceChildren(); delete $('sea-list').dataset.found; clearTimeout(typing); };
 function renderSeaState() {
   const a = S.account();
   $('sea-state').textContent = a ? `Collegato a ${a.server.replace(/^https?:\/\//, '')}${a.user ? ` come ${a.user}` : ''}.` : 'Collega il tuo server per copiare i suoi file nelle relazioni e nei todo. Le copie restano disponibili anche senza rete.';
@@ -1317,6 +1391,7 @@ function renderSeaState() {
 $('sea-set').onclick = () => {
   if (!S.account()) return openSea(null);
   S.forget();
+  X.clear();
   render();
   toast('Seafile scollegato. I file già aggiunti restano.');
 };

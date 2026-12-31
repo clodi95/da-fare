@@ -35,6 +35,9 @@ I file si aggiungono anche direttamente a una relazione, dal dispositivo o da un
 restano disponibili offline. Dell'accesso a Seafile si salva il token, mai la password (`src/seafile.js`). Nel browser il server
 deve accettare richieste da altri siti (CORS) e Seafile di suo non lo fa; l'app Android non ha questo limite.
 
+La ricerca su Seafile lavora su un indice di nomi, percorsi, date e dimensioni tenuto sul dispositivo (`src/seaindex.js`, `src/search.js`).
+Si aggiorna quando apri Seafile e rilegge solo le cartelle cambiate. Le librerie cifrate restano fuori; scollegando Seafile l'indice si cancella.
+
 ## Percorso
 
 Ogni todo va da inizio a concluso, con in mezzo gli stati intermedi: tappe raggiunte e cambi di scopo, con data e ora. Il nuovo scopo diventa il titolo

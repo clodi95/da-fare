@@ -22,14 +22,14 @@ export function serverUrl(text) {
   return u.origin + path;
 }
 
-async function call(url, { form, token, otp } = {}) {
+async function call(url, { form, token, otp, wait = 30000 } = {}) {
   const headers = { Accept: 'application/json', ...(token && { Authorization: `Token ${token}` }), ...(otp && { 'X-SEAFILE-OTP': otp }),
     ...(form && { 'Content-Type': 'application/x-www-form-urlencoded' }) };
   const data = form && new URLSearchParams(form).toString(), method = form ? 'POST' : 'GET';
   let status, body, need;
   try {
     if (isNative) {
-      const r = await CapacitorHttp.request({ url, method, headers, data, connectTimeout: 12000, readTimeout: 30000 });
+      const r = await CapacitorHttp.request({ url, method, headers, data, connectTimeout: 12000, readTimeout: wait });
       ({ status, data: body } = r);
       need = Object.entries(r.headers ?? {}).some(([k, v]) => k.toLowerCase() === 'x-seafile-otp' && v === 'required');
     } else {
@@ -42,7 +42,7 @@ async function call(url, { form, token, otp } = {}) {
   } catch (e) { console.warn(e); throw new SeaError('net'); }
   if (status >= 200 && status < 300) return body;
   if (need) throw new SeaError('otp', status);
-  throw new SeaError(status === 401 ? 'login' : status === 403 ? 'denied' : status === 440 ? 'password' : status === 404 ? 'gone' : 'server', status);
+  throw new SeaError(status === 401 ? 'login' : status === 403 ? 'denied' : status === 440 ? 'password' : status === 404 ? 'gone' : status === 429 ? 'slow' : 'server', status);
 }
 
 export async function connect({ server, user, password, otp, token }) {
@@ -66,19 +66,38 @@ export async function connect({ server, user, password, otp, token }) {
   localStorage.setItem(KEY, JSON.stringify({ server, token, user: user || null }));
 }
 
-const api = (path, opts) => { const a = account(); return call(`${a.server}/api2/${path}`, { token: a.token, ...opts }); };
+async function api(path, opts, tries = 4) {
+  const a = account();
+  if (!a) throw new SeaError('login');
+  try { return await call(`${a.server}/api2/${path}`, { token: a.token, ...opts }); } catch (e) {
+    if (e.code !== 'slow' || !tries) throw e; // il server chiede di rallentare
+    await new Promise((r) => setTimeout(r, 15000));
+    return api(path, opts, tries - 1);
+  }
+}
 const byName = (a, b) => a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' });
 
 export async function libraries() {
   const all = await api('repos/');
   if (!Array.isArray(all)) throw new SeaError('server');
   // Una libreria condivisa in più modi compare più volte.
-  return [...new Map(all.map((r) => [r.id, { id: r.id, name: String(r.name), encrypted: !!r.encrypted }])).values()].sort(byName);
+  return [...new Map(all.map((r) => [r.id, { id: r.id, name: String(r.name), encrypted: !!r.encrypted, head: r.head_commit_id || null }])).values()].sort(byName);
+}
+export async function about(repo) {
+  const r = await api(`repos/${repo}/`);
+  return { files: Number(r?.file_count ?? Infinity), root: r?.root || null };
+}
+const entry = (x) => ({ name: String(x.name), dir: x.type === 'dir', size: Number(x.size) || 0, time: Number(x.mtime) || 0, id: x.id });
+// Tutta la libreria in una risposta sola.
+export async function tree(repo) {
+  const all = await api(`repos/${repo}/dir/?p=/&recursive=1`, { wait: 180000 });
+  if (!Array.isArray(all)) throw new SeaError('server');
+  return all.map((x) => ({ ...entry(x), parent: x.parent_dir.endsWith('/') ? x.parent_dir : `${x.parent_dir}/` }));
 }
 export async function folder(repo, path) {
   const all = await api(`repos/${repo}/dir/?p=${encodeURIComponent(path)}`);
   if (!Array.isArray(all)) throw new SeaError('server');
-  const items = all.map((x) => ({ name: String(x.name), dir: x.type === 'dir', size: Number(x.size) || 0 }));
+  const items = all.map(entry);
   return items.sort((a, b) => b.dir - a.dir || byName(a, b));
 }
 export async function unlock(repo, password) {
