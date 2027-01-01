@@ -102,6 +102,7 @@
   </div>
   <div id="d-add" class="pair" hidden>
     <button id="d-file" class="chip" type="button">Aggiungi file</button>
+    <button id="d-mark" class="chip" type="button">Seleziona</button>
   </div>
   <div id="d-list"></div>
 </div>
@@ -175,6 +176,10 @@
 </main>
 
 <div id="bottom">
+  <div id="marks" role="group" aria-label="File selezionati" hidden>
+    <div class="bar"><b id="m-count" role="status"></b><button id="m-all" class="text" type="button"></button><button id="m-end" class="text" type="button">Fine</button></div>
+    <div class="acts"><button id="m-grid" class="chip" type="button">Griglia</button><button id="m-name" class="chip" type="button">Rinomina</button><button id="m-move" class="chip" type="button">Sposta</button><button id="m-share" class="chip" type="button">Condividi</button><button id="m-del" class="chip danger" type="button">Elimina</button></div>
+  </div>
   <div id="toast" role="status" hidden><span id="toast-text"></span><button id="undo" type="button">Annulla</button></div>
   <button id="add" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg>Aggiungi</button>
 </div>
@@ -383,10 +388,12 @@
           <button id="q-reset" class="chip" type="button">Togli i filtri</button>
         </details>
       </div>
-      <p id="sea-found" class="small" role="status"></p>
-      <button id="sea-up" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg><span id="sea-up-text"></span></button>
+      <div id="sea-bars">
+        <div class="bar"><span><button id="sea-up" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg><span id="sea-up-text"></span></button></span><button id="sea-mk" class="text" type="button" hidden>Nuova cartella</button></div>
+        <div class="bar"><p id="sea-found" class="small" role="status"></p><button id="sea-all" class="text" type="button" hidden></button></div>
+      </div>
       <div id="sea-gate" class="sea-page" hidden>
-        <p id="sea-why">Per sfogliare, cercare e vedere qui i file del telefono, Android chiede di attivare "Consenti accesso per gestire tutti i file". L'app li cambia solo se rinomini o elimini un file dall'anteprima, e non li manda a nessuno.</p>
+        <p id="sea-why">Per sfogliare, cercare e vedere qui i file del telefono, Android chiede di attivare "Consenti accesso per gestire tutti i file". L'app li cambia solo se sei tu a rinominarli, spostarli o eliminarli, e non li manda a nessuno di sua iniziativa.</p>
         <p id="sea-old">Per sfogliare qui i file del telefono serve l'APK 1.15.</p>
         <button id="sea-allow" class="primary" type="button">Dai l'accesso</button>
       </div>
@@ -397,7 +404,64 @@
     </div>
     <p id="sea-busy" class="small" role="status"></p>
     <p id="sea-error" class="error" role="alert" hidden></p>
-    <div class="actions"><button id="sea-close" class="text" type="button">Chiudi</button><button id="sea-ok" class="primary" type="submit"></button></div>
+    <div class="actions">
+      <div id="sea-did" hidden><span id="sea-did-text" role="status"></span><button id="sea-did-undo" class="text" type="button">Annulla</button></div>
+      <div id="sea-marks" hidden><div class="bar"><b id="sea-count" role="status"></b><button id="sea-none" class="text" type="button">Deseleziona</button></div><div class="acts"><button id="sea-grid" class="chip" type="button">Griglia</button><button id="sea-name" class="chip" type="button">Rinomina</button><button id="sea-move" class="chip" type="button">Sposta</button><button id="sea-copy" class="chip" type="button">Copia</button><button id="sea-share" class="chip" type="button">Condividi</button><button id="sea-del" class="chip danger" type="button">Elimina</button></div></div>
+      <button id="sea-close" class="text" type="button">Chiudi</button><button id="sea-ok" class="primary" type="submit"></button></div>
+  </form>
+</dialog>
+<dialog id="dest" aria-labelledby="dest-title">
+  <form id="dest-form" novalidate>
+    <h2 id="dest-title" tabindex="-1"></h2>
+    <div id="dest-places" class="segments" role="group" aria-label="Dove"><button id="to-phone" type="button">Telefono</button><button id="to-sea" type="button">Seafile</button></div>
+    <p id="dest-path"></p>
+    <div class="bar"><button id="dest-up" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg>Indietro</button><button id="dest-mk" class="text" type="button">Nuova cartella</button></div>
+    <ul id="dest-list" class="plain-list"></ul>
+    <p id="dest-busy" class="small" role="status"></p>
+    <p id="dest-error" class="error" role="alert" hidden></p>
+    <div class="actions"><button id="dest-no" class="text" type="button">Annulla</button><button id="dest-go" class="primary" type="submit"></button></div>
+  </form>
+</dialog>
+<dialog id="mk" aria-labelledby="mk-title">
+  <form id="mk-form" novalidate>
+    <h2 id="mk-title">Nuova cartella</h2>
+    <label class="field"><span id="mk-where"></span><input id="mk-name" type="text" maxlength="100" autocomplete="off" enterkeyhint="done"></label>
+    <p id="mk-error" class="error" role="alert" hidden></p>
+    <div class="actions"><button id="mk-no" class="text" type="button">Annulla</button><button id="mk-go" class="primary" type="submit">Crea</button></div>
+  </form>
+</dialog>
+<dialog id="grid" aria-labelledby="grid-title">
+  <form id="grid-form" method="dialog">
+    <h2 id="grid-title" tabindex="-1"></h2>
+    <p class="small">Tocca un file per togliere o rimettere la spunta. Tieni premuto per vederlo grande.</p>
+    <ul id="grid-list"></ul>
+    <div class="actions"><button id="grid-name" class="text" type="button">Rinomina</button><button id="grid-del" class="text danger" type="button">Elimina</button><button id="grid-end" class="primary" type="submit">Fine</button></div>
+  </form>
+</dialog>
+<dialog id="bulk" aria-labelledby="bulk-title">
+  <form id="bulk-form" novalidate>
+    <h2 id="bulk-title" tabindex="-1"></h2>
+    <p id="bulk-text"></p>
+    <div id="bulk-rules" class="sea-page">
+      <label class="field"><span>Regola</span><select id="b-mode">
+        <option value="replace">Sostituisci una parte del nome</option><option value="add">Aggiungi prima o dopo</option><option value="number">Stesso nome e numero</option><option value="date">Metti la data davanti</option><option value="case">Maiuscole e minuscole</option>
+      </select></label>
+      <label class="field" data-mode="replace"><span>Cerca nel nome</span><input id="b-find" type="text" maxlength="100" autocapitalize="none" autocomplete="off"></label>
+      <label class="field" data-mode="replace"><span>Sostituisci con (vuoto: lo toglie)</span><input id="b-to" type="text" maxlength="100" autocapitalize="none" autocomplete="off"></label>
+      <label class="field" data-mode="add"><span>Prima del nome</span><input id="b-before" type="text" maxlength="100" autocapitalize="none" autocomplete="off"></label>
+      <label class="field" data-mode="add"><span>Dopo il nome</span><input id="b-after" type="text" maxlength="100" autocapitalize="none" autocomplete="off"></label>
+      <label class="field" data-mode="number"><span>Nome</span><input id="b-base" type="text" maxlength="100" autocomplete="off"></label>
+      <label class="field" data-mode="number"><span>Parti dal numero</span><input id="b-start" type="number" min="0" max="999999" inputmode="numeric" value="1"></label>
+      <label class="field" data-mode="number"><span>Ordine</span><select id="b-order"><option value="name">Per nome</option><option value="time">Dal più vecchio</option><option value="">Come li ho selezionati</option></select></label>
+      <p class="small" data-mode="date" id="b-date"></p>
+      <label class="field" data-mode="case"><span>Come</span><select id="b-letters"><option value="lower">tutto minuscolo</option><option value="upper">TUTTO MAIUSCOLO</option><option value="title">Iniziali Maiuscole</option></select></label>
+    </div>
+    <label id="bulk-where" class="field"><span>Relazione</span><select id="b-folder"></select></label>
+    <button id="bulk-see" class="chip" type="button">Guardali in una griglia</button>
+    <ul id="bulk-list" class="plain-list"></ul>
+    <p id="bulk-busy" class="small" role="status"></p>
+    <p id="bulk-error" class="error" role="alert" hidden></p>
+    <div class="actions"><button id="bulk-no" class="text" type="button">Annulla</button><button id="bulk-go" class="primary" type="submit"></button></div>
   </form>
 </dialog>
 <dialog id="colors" aria-labelledby="colors-title">
