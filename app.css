@@ -474,3 +474,4 @@ button:disabled { opacity: .45; cursor: default; }
 #u-apk { display: grid; gap: .5rem; width: 100%; border-bottom: 1px solid var(--line); padding-bottom: .75rem; }
 #u-apk-title { font-weight: 700; color: var(--pin); }
 #u-apk-list { list-style: disc; padding-left: 1.25rem; background: none; border-radius: 0; overflow: visible; }
+.get-apk { display: inline-flex; align-items: center; text-decoration: none; }
