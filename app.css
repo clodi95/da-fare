@@ -99,7 +99,8 @@ ul { list-style: none; padding: 0; background: var(--panel); border-radius: 16px
 #steps b, #steps time, #steps .was { font-size: .9rem; color: var(--soft); }
 .drop { flex: none; width: 44px; height: 44px; padding: 0; display: grid; place-items: center; color: var(--soft); margin: -.4rem -.6rem 0 0; }
 .drop svg { width: 22px; height: 22px; }
-#step-choices { display: flex; flex-wrap: wrap; gap: .5rem; }
+#step-choices { display: flex; flex-wrap: wrap; gap: .5rem .4rem; }
+#step-choices .chip { flex: 1 0 auto; padding: 0 .5rem; }
 #step-form .actions { margin-top: .5rem; }
 
 .bar { display: flex; gap: .5rem; overflow-x: auto; scrollbar-width: none; margin: 0 -1rem; padding: 3px 1rem .625rem; }
