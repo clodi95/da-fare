@@ -78,11 +78,33 @@ export async function shareWeb(items) {
 }
 export const share = async (blob, name, dialogTitle = 'Salva o invia') => send(await toCache(blob, name), name, dialogTitle);
 export async function openNative(blob, f) {
-  const uri = await toCache(blob, f.name);
+  await openUri(await toCache(blob, f.name), f);
+}
+export const openUri = async (uri, f) => {
   try { await FileOpen.open({ uri, type: f.type }); } catch (e) {
     if (e?.code !== 'NO_APP') throw e;
     await send(uri, f.name, 'Nessuna app apre questo file');
   }
+};
+// Un file grande scritto a pezzi nella cache. fill(put) riceve la funzione che aggiunge un pezzo in base64.
+export async function cacheParts(name, fill) {
+  const dir = `${DIR}/${crypto.randomUUID()}`, at = { path: `${dir}/${cleanName(name)}`, directory: Directory.Cache };
+  const space = (e) => { throw Object.assign(e, { code: 'space' }); };
+  const drop = () => Filesystem.rmdir({ path: dir, directory: Directory.Cache, recursive: true }).catch(() => {});
+  try {
+    const { uri } = await Filesystem.writeFile({ ...at, data: '', recursive: true }).catch(space);
+    await fill((data) => Filesystem.appendFile({ ...at, data }).catch(space), at);
+    return uri;
+  } catch (e) { drop(); throw e; }
+}
+// Tutto in una volta, dal telefono: per le librerie cifrate, che non si possono leggere a pezzi.
+export async function downloadTo(at, url, want, onProgress) {
+  const ear = await Filesystem.addListener('progress', (p) => { if (p.url === url) onProgress(p.bytes); });
+  try { await Filesystem.downloadFile({ ...at, url, recursive: true, progress: true, connectTimeout: 12000, readTimeout: 120000 });
+    const { size } = await Filesystem.stat(at);
+    if (size !== want) throw new Error(`arrivati ${size} di ${want}`);
+  }
+  catch (e) { throw Object.assign(new Error(e?.message ?? 'rete'), { code: 'net' }); } finally { ear.remove(); }
 }
 // Le copie servono all'app che le ha aperte: dopo un giorno si tolgono.
 export async function cleanCache() {

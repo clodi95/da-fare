@@ -1350,7 +1350,23 @@ function openRename(items, o) {
 /* ---------- anteprima tenendo premuto ---------- */
 const peek = $('peek'), peeks = new WeakMap(); // riga o tasto -> da dove leggere il file
 // file: la copia nell'app. origin: l'originale sul telefono o su Seafile. Entrambi si rinominano ed eliminano dall'anteprima.
-const localSource = (f) => ({ key: `${f.id} ${f.size} ${f.src?.time ?? ''}`, file: f, name: f.name, type: f.type, size: f.size, all: () => blobOf(f), head: async (n) => (await blobOf(f)).slice(0, n) });
+const localSource = (f) => ({ key: `${f.id} ${f.size} ${f.src?.time ?? ''}`, file: f, name: f.name, type: f.type, size: f.size, all: () => blobOf(f), head: async (n) => (await blobOf(f)).slice(0, n),
+  video: { noFull: isNative, play: async () => URL.createObjectURL(await blobOf(f)), other: async () => (isNative ? A.openNative(await blobOf(f), f) : A.download(await blobOf(f), f.name)) } });
+// Un video su Seafile: in streaming, o scaricato nella cache (nel browser, in memoria).
+const seaVideo = (at, full, x) => ({
+  remote: true, encrypted: !!at.encrypted, noFull: isNative, streams: () => S.streams(at.id, full),
+  pull: async (o) => {
+    const type = S.typeOf(x.name);
+    if (!isNative) {
+      const parts = [];
+      await S.pull(at.id, full, x.size, (b) => { parts.push(b); }, o);
+      const blob = new Blob(parts, { type }), url = URL.createObjectURL(blob);
+      return { url, other: async () => A.download(blob, x.name), free: () => URL.revokeObjectURL(url) };
+    }
+    const uri = await A.cacheParts(x.name, (put, file) => (at.encrypted ? S.withLink(at.id, full, (url) => A.downloadTo(file, url, x.size, o.onProgress)) : S.pull(at.id, full, x.size, put, o)));
+    return { url: Capacitor.convertFileSrc(uri), other: () => A.openUri(uri, { name: x.name, type }) };
+  },
+});
 const peekWidth = () => Math.round(Math.min(innerWidth, 640) * Math.min(devicePixelRatio, 2));
 let peekRun = 0, peekList = [], peekAt = 0, unwatch = null, peekMarks = false, markedHere = false; // peekList: i file dello stesso elenco, per andare avanti e indietro
 function openPeek({ src, row }) {
@@ -1410,12 +1426,12 @@ $('peek-close').onclick = () => peek.close();
 peek.onclick = (e) => { if (e.target === peek) peek.close(); };
 peek.onclose = () => { clearPeek(); peekList = []; if (gridOf) drawGrid(); };
 peek.onkeydown = (e) => {
-  if (e.target.matches('#peek-new') || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+  if (e.target.matches('#peek-new, video') || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
   e.preventDefault();
   stepPeek(e.key === 'ArrowLeft' ? -1 : 1);
 };
 let swipe = null; // dito di lato: file precedente o successivo
-$('peek-body').onpointerdown = (e) => { swipe = e.isPrimary ? [e.clientX, e.clientY] : null; };
+$('peek-body').onpointerdown = (e) => { swipe = e.isPrimary && !e.target.closest('video, .video-ask') ? [e.clientX, e.clientY] : null; };
 $('peek-body').onpointerup = (e) => {
   if (!swipe) return;
   const x = e.clientX - swipe[0], y = e.clientY - swipe[1];
@@ -3222,7 +3238,8 @@ $('sea-all').onclick = () => {
 };
 function originalSource(at, full, x) {
   const phone = at.id === D.ID, cut = full.lastIndexOf('/') + 1, dir = full.slice(0, cut), place = [at.name, ...dir.split('/').filter(Boolean)].join(' / ');
-  const base = phone ? D.source({ ...x, path: full }) : S.source(at, full, x);
+  const base = phone ? D.source({ ...x, path: full }) : { ...S.source(at, full, x), video: seaVideo(at, full, x) };
+  if (phone) { const uri = D.uri(full); Object.assign(base.video, { noFull: true, ...(uri && { other: () => A.openUri(uri, { name: x.name, type: S.typeOf(x.name) }) }) }); }
   return {
     ...base, ...(phone && K.kindOf(x) !== 'text' && x.size > 150 * 2 ** 20 && { big: true }),
     origin: {

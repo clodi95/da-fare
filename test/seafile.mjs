@@ -8,12 +8,16 @@ import { createHash, randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png' };
 const site = createServer(async (q, r) => {
-  if (q.url.startsWith('/_capacitor_file_/')) { const b = disk[decodeURIComponent(q.url.slice(17))]; r.statusCode = b ? 200 : 404; return r.end(b); }
+  if (q.url.startsWith('/_capacitor_file_/')) { const b = disk[decodeURIComponent(q.url.slice(17))]; if (!b) { r.statusCode = 404; return r.end(); } return cutTo(q, r, b); }
   const f = q.url === '/' ? '/index.html' : q.url;
   try { const b = await readFile('www' + f); r.setHeader('content-type', mime[f.split('.').pop()] ?? 'application/octet-stream'); r.end(b); } catch { r.statusCode = 404; r.end(); }
 }).listen(0);
 const USER = 'me@example.com', PASS = process.env.SEAFILE_PASS ?? 'segreta1', LOCK = 'apriti1', real = process.env.SEAFILE;
 
+// Un file servito anche a pezzi, come chiede il lettore video.
+const cutTo = (q, r, b) => { const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range ?? ''), from = +(m?.[1] ?? 0), to = Math.min(m?.[2] ? +m[2] + 1 : b.length, b.length); r.writeHead(m ? 206 : 200, { 'accept-ranges': 'bytes', 'content-length': to - from, ...(m && { 'content-range': `bytes ${from}-${to - 1}/${b.length}` }) }); r.end(b.subarray(from, to)); return to - from; };
+// Un video vero di 3 secondi, allungato a 9 MB con un elemento vuoto.
+const clip = await readFile('test/prova.webm'), film = Buffer.concat([clip, Buffer.from([0xec, 0x01, 0, 0, 0, 0, 0x8a, 0, 0]), Buffer.alloc(0x8a0000)]);
 // Le risposte ricalcano quelle di Seafile 12.
 const tree = {
   casa: { name: 'Casa & lavoro', dirs: { '/': { 'Così è & 100%': null, 'dati.json': '{"a": "è"}\n', 'foto grande.jpg': randomBytes(9e6), 'vuoto.txt': '', 'enorme.zip': 53e6 }, '/Così è & 100%/': { 'nota è #1 100%.txt': 'Ciao è\n' } } },
@@ -38,11 +42,11 @@ const fake = createServer(async (q, r) => {
     dir[name] = Buffer.from(await file.arrayBuffer()); return json(r, 200, [{ name, id: 'f', size: file.size }]);
   }
   if (u.pathname.startsWith('/seafhttp/')) {
-    const { data, enc } = links.get(u.pathname) ?? {}, m = /bytes=(\d+)-(\d+)/.exec(q.headers.range ?? '');
+    const { data, enc } = links.get(u.pathname) ?? {}, m = /bytes=(\d+)-/.test(q.headers.range ?? '');
     if (!data) { r.writeHead(404); return r.end(); }
     r.setHeader('content-type', 'application/octet-stream');
     if (!m || enc) { sentBytes += data.length; return r.end(data); }
-    const cut = data.subarray(+m[1], +m[2] + 1); sentBytes += cut.length; r.writeHead(206); return r.end(cut);
+    sentBytes += cutTo(q, r, data); return;
   }
   if (u.pathname === '/api2/auth-token/') {
     if (form.get('username') !== USER || form.get('password') !== PASS) return json(r, 400, { non_field_errors: ['Unable to login with provided credentials.'] });
@@ -100,6 +104,7 @@ let pdf, photo, thumb;
   await p.setContent(pages.join('')); pdf = await p.pdf(); await p.close();
 }
 Object.assign(tree.casa.dirs['/'], real ? {} : { 'contratto.pdf': pdf, 'vera.jpg': photo });
+const films = { 'gita.webm': film, 'rotto.mp4': randomBytes(3e5), 'vecchio.avi': randomBytes(1e5) };
 let sentBytes = 0;
 const trashed = new Map();
 const disk = {}; // i file del telefono finto
@@ -116,28 +121,37 @@ const more = {
   save: async ({ url, dir, name, size }) => { if (url.includes('.invalid')) return { ko: 'NET' }; const b = Buffer.from(await (await fetch(near(url))).arrayBuffer()); if (b.length !== size) return { ko: 'CUT' }; const to = freeOn(dir.replace(/\/$/, ''), name); disk[to] = b; return { path: to }; },
   send: async ({ path, url, dir }) => { if (url.includes('.invalid') || url.includes('.example')) return { ko: 'NET' }; const f = new FormData(); f.append('parent_dir', dir); f.append('replace', '0'); f.append('file', new Blob([disk[path]]), path.split('/').pop()); const r = await fetch(url, { method: 'POST', body: f }); return r.ok ? { name: (await r.json())[0].name } : { ko: 'SERVER' }; },
 };
-const listing = ({ limit = 1e9, known }) => { const token = `t${Object.keys(disk).join().length}`, all = Object.keys(disk).filter((f) => !f.includes('/.')).toReversed(); return known === token ? { same: true, token } : { root: '/storage/emulated/0', token, files: all.slice(0, limit).map((f, i) => `${i}\t${disk[f].length}\t${1798732272 - i}\t${f}\n`).join('') }; };
+const listing = ({ limit = 1e9, known }) => { const token = `t${Object.keys(disk).join().length}`, all = Object.keys(disk).filter((f) => !f.includes('/.') && !f.startsWith('/cache/')).toReversed(); return known === token ? { same: true, token } : { root: '/storage/emulated/0', token, files: all.slice(0, limit).map((f, i) => `${i}\t${disk[f].length}\t${1798732272 - i}\t${f}\n`).join('') }; };
 async function open(native, files = false) {
   const c = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'it-IT', colorScheme: native ? 'dark' : 'light' }), p = await c.newPage();
   p.setDefaultTimeout(15000);
   p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message));
   if (native) {
     await p.exposeFunction('http', async (o) => { try { return { ok: await http(o) }; } catch (e) { return { ko: e.message }; } });
+    await p.exposeFunction('cache', async (m, o) => {
+      const at = `/cache/${o.path}`;
+      if (m === 'writeFile') disk[at] = Buffer.from(o.data, 'base64');
+      if (m === 'appendFile') disk[at] = Buffer.concat([disk[at], Buffer.from(o.data, 'base64')]);
+      if (m === 'rmdir') for (const k of Object.keys(disk)) if (k.startsWith(`${at}/`)) delete disk[k];
+      if (m === 'downloadFile') { if (o.url.includes('.invalid')) return { ko: 'rete' }; disk[at] = Buffer.from(await (await fetch(o.url)).arrayBuffer()); }
+      return m === 'stat' ? { size: disk[at].length } : { uri: `file://${at}` };
+    });
     await p.exposeFunction('askLan', () => { const asked = !lan; lan = true; return { asked }; });
     await p.exposeFunction('device', async (m, o) => (await more[m]?.(o)) ?? (m === 'state' ? { granted: grant, edit: true, trash: true, move: true } : m === 'rename' ? move(o.from, o.to) : m === 'trash' ? move(o.path, o.path.replace(/([^/]+)$/, `.trashed-${++bins}-$1`), true) : m === 'ask' ? { granted: (grant = true) } : m === 'list' ? listing(o) : { data: thumb.toString('base64') }));
     await p.addInitScript((files) => {
-      const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['writeFile', 'appendFile', 'readdir'], Share: ['share'], LocalNet: ['ask'], Arrivals: ['state', 'list'], Update: ['check', 'apply', 'ready'], CapacitorHttp: ['request'], SystemBars: ['setStyle'] };
+      const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['writeFile', 'appendFile', 'readdir', 'downloadFile', 'stat', 'rmdir'], FileOpen: ['open'], Share: ['share'], LocalNet: ['ask'], Arrivals: ['state', 'list'], Update: ['check', 'apply', 'ready'], CapacitorHttp: ['request'], SystemBars: ['setStyle'] };
       if (files) P.DeviceFiles = ['state', 'ask', 'list', 'thumb', 'rename', 'trash', 'transfer', 'mkdir', 'dirs', 'save', 'send'];
       window.androidBridge = {}; window.lists = 0;
       window.Capacitor = {
-        convertFileSrc: (f) => `/_capacitor_file_${f}`,
+        convertFileSrc: (f) => `/_capacitor_file_${f.replace('file://', '')}`,
         PluginHeaders: Object.entries(P).map(([name, ms]) => ({ name, methods: [...ms.map((n) => ({ name: n, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }, { name: 'removeListener' }] })),
         nativeCallback: () => 'x',
         nativePromise: async (pl, m, o) => {
           if (pl === 'CapacitorHttp') { const r = await window.http(o); if (r.ko) throw new Error(r.ko); return r.ok; }
           if (pl === 'DeviceFiles') { const r = await window.device(m, o ?? {}); if (r.ko) throw Object.assign(new Error('x'), { code: r.ko }); if (r.files && !o.limit) window.lists++; return r; }
-          if (m === 'writeFile') return { uri: `file:///cache/${o.path}` };
+          if (pl === 'Filesystem' && /^(writeFile|appendFile|downloadFile|stat|rmdir)$/.test(m)) { const r = await window.cache(m, o); if (r?.ko) throw new Error(r.ko); return r; }
           if (pl === 'Share' && m === 'share') { (window.shared ??= []).push(o); return {}; }
+          if (pl === 'FileOpen') { (window.openedFiles ??= []).push(o); return {}; }
           if (pl === 'LocalNet') return window.askLan();
           return { keys: [], value: null, display: 'granted', notifications: [], files: [], items: [], except: [], on: false, granted: false, status: 'none' };
         },
@@ -227,6 +241,22 @@ await a.click('.sea-dir:has-text("Casa")'); await a.waitForSelector('#sea-list l
 await hold('#sea-list label:has-text("contratto.pdf")', 'canvas'); assert.match(await a.textContent('#peek-note'), /Pagina 1 di/); await a.shot('anteprima-pdf'); if (!real) assert.ok(sentBytes < pdf.length / 2, `scaricati ${sentBytes} di ${pdf.length}`); await shut(); assert.equal(await a.isChecked('#sea-list li:has-text("contratto") input'), false);
 await hold('#sea-list label:has-text("vera.jpg")', 'img'); await a.shot('anteprima-foto'); await shut(); await hold('#sea-list label:has-text("dati.json")', 'pre'); assert.match(await a.textContent('#peek pre'), /"è"/); await shut();
 assert.ok(await hold('#sea-list label:has-text("contratto.pdf")', 'canvas') < 600); await shut();
+// video su Seafile: avviso, streaming (solo i pezzi che servono), scaricamento, formati non adatti, libreria cifrata
+const plays = (p) => p.waitForFunction(() => { const v = document.querySelector('#peek-body video'); return v && v.currentTime > .2 && v.videoWidth === 320; });
+const asks = (p, t) => p.waitForSelector(`#peek .video-ask:has-text("${t}")`), tap = (p, t) => p.click(`#peek .video-ask button:text-is("${t}")`);
+if (!real) {
+  Object.assign(tree.casa.dirs['/'], films); tree.segreta.dirs['/']['gita.webm'] = film;
+  const again = async (lib) => { await a.click('#sea-close'); await sea(a); await a.click(`.sea-dir:has-text("${lib}")`); await a.waitForSelector('#sea-list li:has-text("gita.webm")'); }, play = (n) => hold(`#sea-list label:has-text("${n}")`, '.play').then(() => a.click('#peek .play')), cached = () => Object.keys(disk).filter((f) => f.startsWith('/cache/') && f.endsWith('gita.webm'));
+  await again('Casa'); sentBytes = 0;
+  await play('gita.webm'); await asks(a, 'pesa 8,7 MB'); assert.equal(sentBytes, 0); await a.shot('video-avviso'); await tap(a, 'Annulla'); await a.click('#peek .play');
+  await tap(a, 'Guarda in streaming'); await plays(a); await a.shot('video-streaming'); assert.equal(cached().length, 0); await a.click('#peek-next'); assert.equal(await a.locator('#peek video').count(), 0); await shut();
+  await play('gita.webm'); await tap(a, 'Scarica e guarda'); await plays(a); assert.deepEqual(disk[cached()[0]], film); await shut();
+  await play('gita.webm'); await plays(a); assert.equal(cached().length, 1); await shut(); // già scaricato: parte subito
+  await play('rotto.mp4'); await tap(a, 'Guarda in streaming'); await asks(a, 'Lo streaming non riesce'); await tap(a, 'Scarica e guarda'); await asks(a, 'Questo formato video non si può vedere qui.'); await a.shot('video-formato'); await tap(a, 'Apri con un’altra app'); await a.waitForFunction(() => window.openedFiles?.[0].uri.endsWith('rotto.mp4')); await shut();
+  await play('vecchio.avi'); await asks(a, 'aprirlo con un’altra app'); await tap(a, 'Scarica'); await a.waitForSelector('#peek button:text-is("Apri con un’altra app")'); await shut();
+  await again('Segreta'); await play('gita.webm'); await asks(a, 'libreria cifrata'); assert.equal(await a.locator('#peek button:text-is("Guarda in streaming")').count(), 0); await tap(a, 'Scarica e guarda'); await plays(a); assert.equal(cached().length, 2); await shut();
+  for (const n of Object.keys(films)) delete tree.casa.dirs['/'][n]; delete tree.segreta.dirs['/']['gita.webm']; await a.click('#sea-close'); await sea(a); await a.click('.sea-dir:has-text("Casa")'); await a.waitForSelector('#sea-list li:has-text("contratto")'); console.log('ok video');
+}
 // originali su Seafile: rinomina, nome già preso, elimina con conferma, annulla
 { const has = (n) => a.waitForSelector(`#sea-list li:has(.pick-text > span:text-is("${n}"))`, { state: 'attached' }), hasNot = (n) => a.waitForSelector(`#sea-list li:has(.pick-text > span:text-is("${n}"))`, { state: 'detached' });
   const rename = async (n) => { await a.click('#peek-edit'); await a.fill('#peek-new', n); await a.press('#peek-new', 'Enter'); };
@@ -428,6 +458,11 @@ const w = await open(false); await sea(w); await login(w); await err(w, 'non acc
 if (!real) {
   cors = true; await w.click('#sea-ok'); await w.click('.sea-dir:has-text("Casa")'); await w.click('#sea-list label:has-text("dati.json")'); await w.click('#sea-ok');
   await w.waitForSelector('#sea', { state: 'hidden' }); assert.equal((await w.stored())[0].hash, await sha('{"a": "è"}\n'));
+  // video: aggiunto parte subito; da Seafile in streaming o scaricato
+  const long = async (sel) => { await w.locator(sel).first().evaluate((n) => n.scrollIntoView({ block: 'center' })); await w.waitForTimeout(100); const b = await w.locator(sel).first().boundingBox(); await w.mouse.move(b.x + 60, b.y + b.height / 2); await w.mouse.down(); await w.waitForSelector('#peek[open] .play'); await w.mouse.up(); await w.click('#peek .play'); };
+  await w.click('#d-file'); await w.click('#at-phone'); const [fc] = await Promise.all([w.waitForEvent('filechooser'), w.click('#sea-pick')]); await fc.setFiles({ name: 'mio.webm', mimeType: 'video/webm', buffer: clip }); await w.waitForSelector('#d-list .file:has-text("mio.webm")'); await long('#d-list .file:has-text("mio.webm") .file-main'); await plays(w); await w.shot('video-browser'); await w.click('#peek-close');
+  Object.assign(tree.casa.dirs['/'], films); await sea(w); await w.click('.sea-dir:has-text("Casa")'); await long('#sea-list label:has-text("gita.webm")'); await tap(w, 'Guarda in streaming'); await plays(w); await w.click('#peek-close');
+  await long('#sea-list label:has-text("gita.webm")'); await tap(w, 'Scarica e guarda'); await plays(w); assert.match(await w.evaluate(() => document.querySelector('#peek video').src), /^blob:/); await w.click('#peek-close');
 }
 assert.deepEqual(w.errs, []); console.log('ok browser');
 await browser.close(); site.close(); fake.close(); fake.closeAllConnections();

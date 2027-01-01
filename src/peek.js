@@ -1,12 +1,14 @@
 import { decode } from './text.js';
 import { officeOf, draw as office, text as officeText } from './office.js';
+import { video } from './video.js';
 export { decode };
 // Anteprima lampo: si tiene premuto un file. Si comincia a leggere appena il dito si ferma, prima ancora di mostrare qualcosa.
 // Una fonte è { key, name, type, size, thumb?(), all(), head(n), range?(da, a) }: per i file lontani si scarica solo il necessario.
 const TEXT = /\.(txt|md|markdown|csv|tsv|log|json|xml|html?|css|js|mjs|ts|py|java|c|h|cpp|sh|ini|conf|cfg|ya?ml|toml|srt|vtt|tex|sql|vcf|ics|eml|gpx|kml)$/i;
 const IMAGE = /\.(jpe?g|png|gif|webp|avif|bmp|svg|heic|heif)$/i;
+const VIDEO = /\.(mp4|m4v|webm|mov|mkv|3gp|ogv|avi|wmv|flv|mpe?g)$/i;
 export const kindOf = ({ name, type = '' }) => (type === 'application/pdf' || /\.pdf$/i.test(name) ? 'pdf'
-  : /^image\//.test(type) || IMAGE.test(name) ? 'image' : /^text\//.test(type) || TEXT.test(name) ? 'text' : officeOf(name));
+  : /^image\//.test(type) || IMAGE.test(name) ? 'image' : /^text\//.test(type) || TEXT.test(name) ? 'text' : /^video\//.test(type) || VIDEO.test(name) ? 'video' : officeOf(name));
 
 const HEAD = 48 * 1024, WHOLE = 1.5 * 2 ** 20, CHUNK = 128 * 1024;
 
@@ -115,7 +117,7 @@ const kept = new Map(); // le ultime anteprime: riaprirle è immediato
 export function load(src, width) {
   const had = kept.get(src.key);
   if (had) { kept.delete(src.key); kept.set(src.key, had); return had; }
-  const kind = src.big ? null : kindOf(src), p = kind === 'pdf' ? pdf(src, width) : kind === 'image' ? image(src) : kind === 'text' ? text(src) : kind ? office(src) : none(src);
+  const isVideo = src.video && kindOf(src) === 'video', kind = src.big && !isVideo ? null : kindOf(src), p = isVideo ? video(src) : kind === 'pdf' ? pdf(src, width) : kind === 'image' ? image(src) : kind === 'text' ? text(src) : kind ? office(src) : none(src);
   kept.set(src.key, p);
   p.catch(() => kept.delete(src.key));
   if (kept.size > 12) {
@@ -148,8 +150,8 @@ async function small(src) {
     try { return await shrink(p.node.querySelector('canvas')); } finally { p.free(); }
   }
   if (kind === 'doc' || kind === 'sheet') return officeText(src);
-  if (kind !== 'image') return null;
-  const b = await (src.mini?.().catch(() => null)) ?? (src.big ? null : await src.all());
+  if (kind !== 'image' && kind !== 'video') return null;
+  const b = await (src.mini?.().catch(() => null)) ?? (src.big || kind === 'video' ? null : await src.all());
   if (!b) return null;
   const whole = await createImageBitmap(b), k = Math.min(1, SIDE / Math.max(whole.width, whole.height)), c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(whole.width * k));

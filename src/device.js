@@ -186,7 +186,7 @@ const open = async (path, signal) => {
 const nameOf = (path) => path.slice(path.lastIndexOf('/') + 1);
 export const read = async (path) => new File([await (await open(path)).blob()], nameOf(path), { type: typeOf(path) });
 export const source = (x) => ({
-  key: `${ID}${x.path} ${x.time}`, name: x.name, size: x.size, all: async () => (await open(x.path)).blob(),
+  key: `${ID}${x.path} ${x.time}`, video: { play: async () => Capacitor.convertFileSrc(absolute(x.path, root).split('/').map(encodeURIComponent).join('/')) }, name: x.name, size: x.size, all: async () => (await open(x.path)).blob(),
   mini: async () => { const t = await thumb(x.path, 400); return t && (await fetch(t)).blob(); },
   // Di un testo lungo si legge solo l'inizio.
   head: async (n) => {

@@ -104,11 +104,12 @@ export async function unlock(repo, password) {
   try { await api(`repos/${repo}/`, { form: { password } }); } catch (e) { throw e.code === 'server' && /400/.test(e.message) ? new SeaError('password') : e; }
 }
 
-const TYPES = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', txt: 'text/plain', csv: 'text/csv', md: 'text/markdown', mp3: 'audio/mpeg', mp4: 'video/mp4', zip: 'application/zip',
+const TYPES = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', txt: 'text/plain', csv: 'text/csv', md: 'text/markdown', mp3: 'audio/mpeg', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska', '3gp': 'video/3gpp', avi: 'video/x-msvideo', wmv: 'video/x-ms-wmv', mpg: 'video/mpeg', mpeg: 'video/mpeg', zip: 'application/zip',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
 export const typeOf = (name) => TYPES[name.split('.').pop().toLowerCase()] ?? 'application/octet-stream';
+// raw: nell'app, il testo base64 così com'è.
 // Un pezzo del file, [da, a). Se il server manda tutto il file (librerie cifrate) lo dice whole.
-async function part(url, from, to) {
+async function part(url, from, to, raw) {
   const Range = `bytes=${from}-${to - 1}`;
   if (!isNative) {
     const r = await fetch(url, { credentials: 'omit', headers: { Range } }).catch(() => { throw new SeaError('net'); });
@@ -118,6 +119,7 @@ async function part(url, from, to) {
   const r = await CapacitorHttp.request({ url, method: 'GET', responseType: 'blob', headers: { 'Accept-Encoding': 'identity', Range }, connectTimeout: 12000, readTimeout: 60000 })
     .catch((e) => { console.warn(e); throw new SeaError('net'); });
   if (![200, 206].includes(r.status) || typeof r.data !== 'string') throw new SeaError('server', r.status);
+  if (raw) { const data = r.data.replace(/\s/g, ''); return { data, size: data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0), whole: r.status === 200 }; }
   return { blob: await bytes(r.data), whole: r.status === 200 };
 }
 const bytes = async (base64) => (await fetch(`data:application/octet-stream;base64,${base64.replace(/\s/g, '')}`)).blob();
@@ -133,6 +135,36 @@ async function getAll(url, size) {
     from += blob.size;
   }
   return new Blob(parts);
+}
+// Un file grande, a pezzi e senza tenerlo in memoria: ogni pezzo va a put (base64 nell'app, Blob nel browser).
+// Se la rete cade si riprende da dove si era. Una libreria cifrata manda tutto insieme: nell'app si usa withLink.
+export async function pull(repo, path, size, put, { onProgress, signal }) {
+  let from = 0, tries = 0;
+  const stop = () => { if (signal.aborted) throw Object.assign(new Error('interrotto'), { code: 'stop' }); };
+  while (from < size) {
+    try {
+      await fromServer(repo, path, async (url) => {
+        while (from < size) {
+          stop();
+          const r = await part(url, from, Math.min(from + PART, size), isNative), n = isNative ? r.size : r.blob.size;
+          stop();
+          if (!n || (r.whole && (from || n !== size))) throw new SeaError('server');
+          await put(isNative ? r.data : r.blob);
+          from += n;
+          tries = 0;
+          onProgress(from);
+        }
+      });
+    } catch (e) {
+      if (!['net', 'server', 'gone'].includes(e.code) || ++tries > 3) throw e;
+      await new Promise((r) => setTimeout(r, 1000 * tries));
+    }
+  }
+}
+// Gli indirizzi da cui il lettore video può leggere da solo. Da una pagina https quelli in http sono bloccati.
+export async function streams(repo, path) {
+  const link = await linkOf(repo, path), u = new URL(link), other = new URL(account().server).origin + u.pathname + u.search;
+  return [...new Set(rebase ? [other] : [link, other])].filter((x) => x.startsWith('https:') || location.protocol === 'http:');
 }
 // I file delle librerie cifrate arrivano in un colpo solo, quindi nell'app il limite è più basso.
 export const maxSize = (repo, max) => (isNative && repo.encrypted ? Math.min(max, 20 * 2 ** 20) : max);

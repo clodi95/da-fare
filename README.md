@@ -65,6 +65,8 @@ I file di una relazione si organizzano in cartelle (`dirs` nella relazione, `dir
 
 L'anteprima ha gli stessi comandi dell'elenco (seleziona, aggiungi, rinomina, sposta, copia, condividi, elimina), che valgono solo per il file mostrato.
 
+I video (`src/video.js`) hanno un tasto play. Quelli sul telefono o già aggiunti partono subito. Per quelli su Seafile un avviso con il peso chiede se guardarli in streaming (il lettore chiede al server solo i pezzi che servono) o scaricarli nella cache, anche sopra i 50 MB. Le librerie cifrate e, nell'app, i server `http` permettono solo lo scaricamento. I formati che il telefono non sa leggere si aprono con un'altra app.
+
 Dall'anteprima si rinominano ed eliminano anche gli originali, sempre con una conferma prima di eliminare. Su Seafile vanno nel cestino
 della libreria; sul telefono nel cestino di Android per 30 giorni (`.trashed-…`), da cui l'app li ripristina. Prima di Android 11 il cestino
 non c'è e l'app lo dice. Le copie già aggiunte all'app restano.
