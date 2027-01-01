@@ -359,6 +359,7 @@ html { scroll-padding-top: var(--top); }
 #note-text[hidden], #note-body[hidden] { display: none; }
 #note-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--bg); padding: 1rem; outline: none; }
 #note-state { padding: .4rem 1rem .6rem; min-height: 1.9rem; }
+#tag-in-more .chip { margin-top: .6rem; }
 /* tag dei file */
 .tags { display: flex; flex-wrap: wrap; gap: .25rem .35rem; margin-top: .25rem; }
 .tag { font-size: .8rem; font-weight: 600; line-height: 1.5; padding: 0 .5rem; border-radius: 99px; color: var(--ink); background: color-mix(in srgb, var(--c) 30%, transparent); overflow-wrap: anywhere; }
