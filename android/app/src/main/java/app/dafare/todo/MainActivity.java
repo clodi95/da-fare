@@ -23,6 +23,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(LocalNetPlugin.class);
         registerPlugin(DeviceFilesPlugin.class);
         registerPlugin(VideoPlugin.class);
+        registerPlugin(PdfEditPlugin.class);
         try {
             UpdatePlugin.updates = WebUpdate.of(getApplicationContext());
             File web = UpdatePlugin.updates.choose();

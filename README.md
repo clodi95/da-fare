@@ -77,6 +77,8 @@ Con l'opzione avanzata "Scrivi i tag anche dentro i file" (`src/embed.js`, spent
 
 I video (`src/video.js`) hanno un tasto play. Quelli sul telefono o già aggiunti partono subito. Per quelli su Seafile un avviso con il peso chiede se guardarli in streaming (il lettore chiede al server solo i pezzi che servono) o scaricarli nella cache, anche sopra i 50 MB. Nell'app lo streaming passa dalla parte nativa (`VideoPlugin`, `RemoteVideo`, dall'APK 1.23), perché il WebView blocca i video in `http`: usa la rete del telefono, VPN compresa, e riprende se cade. Le librerie cifrate permettono solo lo scaricamento. I formati che il telefono non sa leggere si aprono con un'altra app.
 
+I PDF si modificano (`src/pdfedit.js`, `PdfEditPlugin`, dall'APK 1.26) con "Da fare PDF", un'app a parte in [`pdf/`](pdf/README.md): "Modifica" nell'anteprima la apre sul file e, salvando, si torna dove si era con la copia aggiornata, che si può annullare. L'originale sul telefono o su Seafile si sostituisce solo dopo una conferma, e mai se nel frattempo è cambiato. Le pagine estratte si aggiungono accanto. Da fare non carica niente in più: se l'app manca, propone di scaricarla.
+
 Dall'anteprima si rinominano ed eliminano anche gli originali, sempre con una conferma prima di eliminare. Su Seafile vanno nel cestino
 della libreria; sul telefono nel cestino di Android per 30 giorni (`.trashed-…`), da cui l'app li ripristina. Prima di Android 11 il cestino
 non c'è e l'app lo dice. Le copie già aggiunte all'app restano.
@@ -125,6 +127,8 @@ La versione mostrata finisce con `-lite` quando mancano funzioni che richiedono 
 È solo un'etichetta: gli aggiornamenti confrontano `build`.
 
 L'ultimo APK si scarica da https://raw.githubusercontent.com/clodi95/da-fare/gh-pages/app/da-fare.apk, e dal tasto in Impostazioni. Non dal sito: lì una versione web già aperta (prima della 1.23.1) rispondeva con la sua pagina.
+
+Accanto c'è `app/da-fare-pdf.apk`, l'app per modificare i PDF, che si aggiorna installando l'APK nuovo.
 
 Quando serve un nuovo APK, aggiungi una voce in `src/apk.js`: chi ha quello vecchio vede in Impostazioni cosa gli manca.
 

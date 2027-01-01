@@ -27,6 +27,7 @@ import { exifIn, shotText, sizeIn } from './exif.js';
 import { zoomable } from './zoom.js';
 import * as E from './embed.js';
 import * as W from './note.js';
+import * as PDF from './pdfedit.js';
 import { decode } from './text.js';
 import * as T from './tags.js';
 import { nearest, resizable, sizeOf } from './pinch.js';
@@ -1055,16 +1056,32 @@ async function keepNote(n, meta, blob) {
   n.f = meta;
   atts = atts.map((f) => (f.id === meta.id ? meta : f));
 }
+// Scrive body nell'originale o, solo se è ancora quello letto. src: com'era allora, was: il suo contenuto, se serve confrontarlo. uri: body già nella cache.
+async function overwrite(o, src, was, body, uri) {
+  const phone = o.repo === D.ID, at = async () => (phone ? D.find(o.path) : (await S.folder(o.repo, o.dir)).find((x) => !x.dir && x.name === o.name)), now = await at();
+  if (!now) throw Object.assign(new Error('manca'), { code: 'GONE' });
+  const state = O.compare(src, now);
+  if (state === 'changed' || (state === 'maybe' && !(was && await sameBytes(phone ? await D.read(o.path) : await S.download(o.repo, o.path, now.size), was)))) throw Object.assign(new Error('cambiato'), { code: 'NEWER' });
+  const x = phone ? { ...now, ...await D.write(o.path, uri ?? await A.toCache(body, A.cleanName(o.name)), now) } : (await S.update(o.repo, o.path, body), await at() ?? now);
+  if (inFiles()) T.setInside(o.repo + o.path, { d: true });
+  return x;
+}
+// La copia ora corrisponde all'originale x.
+const matchOriginal = (file, x) => serial(async () => { const f = nowFile(file), next = { ...f, src: O.clean({ ...f.src, size: x.size, time: x.time, id: x.id, skip: undefined }) }; await db.putFile(next); putFiles([next]); checks.delete(next.id); });
+// Il contenuto di f è cambiato: si ridisegna dove si vede.
+function showChanged(f) {
+  render();
+  if (sheet.open) renderAtts();
+  if (peek.open) { const s = localSource(f); peekList = peekList.map((x) => (x.file?.id === f.id ? s : x)); if (peekList[peekAt] === s) showPeek(); }
+  if (gridOf) drawGrid();
+}
 noteBox.onclose = async () => {
   const n = note;
   saveNote();
   await queue;
   if (note === n) note = null;
   if (!n.f) return;
-  render();
-  if (sheet.open) renderAtts();
-  if (peek.open) { const s = localSource(n.f); peekList = peekList.map((x) => (x.file?.id === n.f.id ? s : x)); if (peekList[peekAt] === s) showPeek(); }
-  if (gridOf) drawGrid();
+  showChanged(n.f);
   embedSoon();
   if (n.was && n.f === n.was.f) return; // solo letta
   const back = () => {
@@ -1084,13 +1101,8 @@ noteBox.onclose = async () => {
     title: 'Aggiornare anche l’originale?', kept: 'Le modifiche restano nella copia qui.', only: 'Solo la copia qui', text: `La nota viene da ${o.source.origin.where}. ${phone ? 'Il testo di prima viene sostituito.' : 'Su Seafile la versione di prima resta nella cronologia del file.'}`,
     copy: (did) => toast(did ? phone ? 'Salvata qui e nell’originale' : 'Salvata qui e su Seafile' : 'Nota salvata', did ? undefined : back),
     original: async () => {
-      const dir = o.dir, at = async () => (phone ? D.find(o.path) : (await S.folder(o.repo, dir)).find((x) => !x.dir && x.name === o.name)), now = await at();
-      if (!now) throw Object.assign(new Error('manca'), { code: 'GONE' });
-      const src = nowFile(n.f).src, state = O.compare(src, now);
-      if (state === 'changed' || (state === 'maybe' && !(await sameBytes(phone ? await D.read(o.path) : await S.download(o.repo, o.path, now.size), n.was.blob)))) throw Object.assign(new Error('cambiato'), { code: 'NEWER' });
-      const x = phone ? { ...now, ...await D.write(o.path, await A.toCache(await body, A.cleanName(o.name)), now) } : (await S.update(o.repo, o.path, await body), await at() ?? now);
-      if (inFiles()) T.setInside(o.repo + o.path, { d: true });
-      await serial(async () => { const f = nowFile(n.f), next = { ...f, src: O.clean({ ...f.src, size: x.size, time: x.time, id: x.id, skip: undefined }) }; await db.putFile(next); putFiles([next]); checks.delete(next.id); });
+      const x = await overwrite(o, nowFile(n.f).src, n.was.blob, await body);
+      await matchOriginal(n.f, x);
       if (!phone) resync();
     },
   });
@@ -1123,7 +1135,106 @@ $('note-tools').append(...[['title', 'Titolo', 'H'], ['bold', 'Grassetto', 'B'],
   b.onclick = () => typeNote(W.command(k, noteText.value, noteText.selectionStart, noteText.selectionEnd));
   return b;
 }));
-$('peek-write').onclick = () => { const f = nowFile(peekList[peekAt].file); openNote(f).then(() => noteView?.show(false)); };
+$('peek-write').onclick = () => { if (PDF.isPdf(peekList[peekAt])) return editPdf(peekList[peekAt]); const f = nowFile(peekList[peekAt].file); openNote(f).then(() => noteView?.show(false)); };
+
+/* ---------- modificare un PDF ("Da fare PDF") ---------- */
+let pdfBusy = false;
+async function editPdf(src) {
+  if (pdfBusy) return;
+  const f = src.file && nowFile(src.file), p = src.origin?.pick(), say = (t) => (peek.open ? peekDid(t) : toast(t));
+  if (!PDF.available()) return say('Per modificare i PDF serve l’APK 1.26.0: lo trovi in Impostazioni.');
+  const direct_ = p?.repo === D.ID && D.uri(p.path);
+  if (p?.big && !direct_) return say('Questo PDF è troppo grande da modificare da qui.');
+  if (p && !src.origin.ready()) return say(ORIGINAL_ERRORS.FAILED);
+  pdfBusy = true;
+  const note = $('peek-note'), before = note.textContent, wait = 'Apro l’editor…';
+  say('');
+  try {
+    if (!(await PDF.installed())) return askPdfApp();
+    note.textContent = wait;
+    const blob = direct_ ? null : f ? await blobOf(f) : await src.all();
+    const uri = direct_ || await A.toCache(blob, A.cleanName(src.name)), theme_ = theme();
+    leaving();
+    const r = await PDF.edit({ id: f ? f.id : p.repo + p.path, uri, name: src.name, theme: theme_ === 'auto' ? '' : theme_ });
+    if (f) await pdfDone(f, r);
+    else {
+      await keepPages(r.extracted, null);
+      if (r.file) askPdfOriginal(src, p, blob, r);
+    }
+  } catch (e) {
+    console.warn(e);
+    if (e?.code === 'NO_APP') askPdfApp(); else say(e?.code === 'LOST' ? 'Le modifiche non sono arrivate. Il PDF di prima è ancora qui.' : p ? originalText(e) : 'Non riesco ad aprire questo PDF nell’editor.');
+  } finally {
+    pdfBusy = false;
+    if (note.textContent === wait) note.textContent = before;
+  }
+}
+function askPdfApp() {
+  askBoth({
+    title: 'Serve "Da fare PDF"', yes: 'Scarica', late: false,
+    text: 'È un’app a parte, piccola e senza accesso alla rete: ruota, ritaglia, riordina, estrae ed elimina le pagine e riconosce il testo. Scaricala, installala e poi tocca di nuovo Modifica.',
+    other: () => { const a = el('a'); a.href = PDF.APK; a.target = '_blank'; a.rel = 'noreferrer'; leaving(); document.body.append(a); a.click(); a.remove(); },
+  });
+}
+// Il PDF di una copia nell'app è tornato modificato.
+async function pdfDone(file, r) {
+  const f = nowFile(file);
+  await keepPages(r.extracted, f);
+  if (!r.file) return;
+  const was = { f, blob: await blobOf(f) }, n = { f, fresh: freshFiles.some((x) => x.meta.id === f.id) }, body = new Blob([r.file], { type: 'application/pdf' });
+  const put = (meta, blob) => serial(async () => { await keepNote(n, meta, blob); showChanged(n.f); });
+  const { inside: _, ...rest } = f;
+  await put({ ...rest, size: body.size, edited: Date.now() }, body);
+  embedSoon();
+  const back = () => { const { edited, ...now } = nowFile(f); put({ ...now, size: f.size, ...(f.edited && { edited: f.edited }) }, was.blob); };
+  const o = originalOf(nowFile(f)), phone = o?.repo === D.ID, done = (t, undo) => { toast(t, undo); if (peek.open) peekDid(t, undo); };
+  if (!o) return done('PDF aggiornato', back);
+  if (phone && !D.state.write) return done('PDF aggiornato qui. L’originale non è cambiato.', back);
+  askBoth({
+    title: 'Aggiornare anche l’originale?', kept: 'Le modifiche restano nella copia qui.', only: 'Solo la copia qui', text: `Il PDF viene da ${o.source.origin.where}. ${phone ? 'Quello di prima viene sostituito.' : 'Su Seafile la versione di prima resta nella cronologia del file.'}`,
+    copy: (did) => done(did ? phone ? 'Aggiornato qui e nell’originale' : 'Aggiornato qui e su Seafile' : 'PDF aggiornato', did ? undefined : back),
+    original: async () => {
+      await matchOriginal(f, await overwrite(o, nowFile(f).src, was.blob, body, r.uri));
+      if (!phone) resync();
+    },
+  });
+}
+// Le pagine estratte vanno accanto al PDF da cui vengono. Senza (un originale non copiato), dove si stanno aggiungendo i file.
+async function keepPages(list, f) {
+  if (!list.length) return;
+  const to = !f ? seaSink ?? { ...relationSink(), fail: toast } : freshFiles.some((x) => x.meta.id === f.id) ? sheetSink() : {
+    fail: toast,
+    add: async ({ meta, blob }) => {
+      const x = { ...meta, todo: null, title: null, folder: F.placeOf(f, todos), ...(f.dir && { dir: f.dir }) };
+      await db.addFile(x, blob);
+      putFiles([x]);
+      render();
+      return true;
+    },
+  };
+  await takeFiles(list, to);
+  toast(list.length === 1 ? `Pagine estratte: ${A.cleanName(list[0].name)}` : `${list.length} PDF estratti`);
+}
+function askPdfOriginal(src, p, was, r) {
+  const phone = p.repo === D.ID, o = { repo: p.repo, path: p.path, dir: p.path.slice(0, p.path.lastIndexOf('/') + 1), name: p.name }, done = (t) => { seaDid(t); if (peek.open) peekDid(t); };
+  askBoth({
+    title: 'Sostituire l’originale?', only: 'Tieni come copia nell’app', yes: 'Sostituisci', kept: 'L’originale non è cambiato: puoi tenere la copia nell’app.',
+    text: `Il PDF è in ${src.origin.where}. ${phone ? 'Quello di prima viene sostituito.' : 'La versione di prima resta nella cronologia del file.'}`,
+    copy: async (did) => {
+      if (!did) { await keepPages([r.file], null); return done('L’originale è rimasto com’era. La versione modificata è nell’app.'); }
+      done('Originale aggiornato');
+    },
+    original: async () => {
+      const x = await overwrite(o, originOf(p), was, r.file, r.uri), now = { ...x, name: p.name, dir: false };
+      listChanged(src.origin.at, o.dir, p.name, now);
+      const next = originalSource(src.origin.at, p.path, now);
+      if (picked.has(src.origin.key)) repick(next.origin.pick());
+      peekList = peekList.map((s) => (s === src ? next : s));
+      if (peek.open && peekList[peekAt] === next) showPeek();
+      if (!phone) resync();
+    },
+  });
+}
 
 /* ---------- tag dei file ---------- */
 const tagLine = (tags) => { if (!tags?.length) return []; const s = el('span', 'tags'); s.append(...tags.map((t) => tintTag(el('span', 'tag', `#${t}`), t))); return [s]; };
@@ -1976,7 +2087,7 @@ function drawPeek() {
   $('peek-add').disabled = !!o && adds.has(o.key);
   $('peek-move').hidden = !o && sheet.open; // un file della scheda segue il suo todo
   $('peek-copy').hidden = !o;
-  $('peek-write').hidden = !!o || !W.isNote(src) || src.size >= 2 ** 20;
+  $('peek-write').hidden = PDF.isPdf(src) ? !isNative : !!o || !W.isNote(src) || src.size >= 2 ** 20;
   $('peek-acts').dataset.n = [...$('peek-acts').children].filter((b) => !b.hidden).length;
 }
 $('peek-on').onchange = () => {
@@ -4379,6 +4490,15 @@ async function start() {
     Update.ready({ build: __BUILD__ }).catch(console.warn);
     await native.init(onAction);
     N.reader.addListener('change', () => serial(async () => { await takeArrivals(); render(); }));
+    // Android può chiudere quest'app mentre si modifica un PDF: la risposta dell'editor arriva alla riapertura.
+    App.addListener('appRestoredResult', async (x) => {
+      if (x.pluginId !== 'PdfEdit' || !x.success || !x.data) return;
+      try {
+        await queue;
+        const f = files.find((y) => y.id === x.data.id), r = await PDF.opened(x.data, f?.name);
+        if (f) await pdfDone(f, r); else await keepPages([...(r.file ? [r.file] : []), ...r.extracted], null); // meglio una copia in più che perdere il lavoro
+      } catch (e) { console.warn(e); toast('Le modifiche al PDF non sono arrivate.'); }
+    });
     App.addListener('resume', () => { if (sea.open && D.available) D.refresh(); outside = false; reload(); checkUpdate(); });
     App.addListener('pause', () => { if (!outside && !topDialog()) applyUpdate().catch(console.warn); });
     App.addListener('backButton', () =>

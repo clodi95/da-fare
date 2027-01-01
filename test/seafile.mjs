@@ -118,6 +118,7 @@ const films = { 'gita.webm': film, 'rotto.mp4': randomBytes(3e5), 'hevc.mp4': Bu
 let sentBytes = 0;
 const trashed = new Map();
 const disk = {}; // i file del telefono finto
+let pdfEdit = () => ({ extracted: [] }); // l'editor di PDF finto
 let grant = false;
 const move = (from, to, bin) => { if (!disk[from]) return { ko: 'GONE' }; if (disk[to]) return { ko: 'EXISTS' }; disk[to] = disk[from]; delete disk[from]; return bin ? { trashed: to, until: Date.now() + 30 * 864e5 } : {}; };
 let bins = 0;
@@ -154,12 +155,14 @@ async function open(native, files = false) {
       if (o.url.includes('gita') && links.get(new URL(o.url).pathname).enc) return { ko: 'RANGE' };
       const path = `/_video_/${flows.size}`; flows.set(path, new URL(o.url).pathname); return { path };
     });
+    await p.exposeFunction('pdfEdit', (o) => pdfEdit(o));
     await p.exposeFunction('askLan', () => { const asked = !lan; lan = true; return { asked }; });
     await p.exposeFunction('device', async (m, o) => (await more[m]?.(o)) ?? (m === 'state' ? { granted: grant, edit: true, trash: true, move: true, hidden: true, write: true } : m === 'rename' ? move(o.from, o.to) : m === 'trash' ? move(o.path, o.path.replace(/([^/]+)$/, `.trashed-${++bins}-$1`), true) : m === 'ask' ? { granted: (grant = true) } : m === 'list' ? listing(o) : { data: thumb.toString('base64') }));
     await p.addInitScript((files) => {
       const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['writeFile', 'appendFile', 'readdir', 'downloadFile', 'stat', 'rmdir'], FileOpen: ['open'], Share: ['share'], LocalNet: ['ask'], Arrivals: ['state', 'list'], Update: ['check', 'apply', 'ready'], CapacitorHttp: ['request'], SystemBars: ['setStyle'] };
       if (!localStorage.getItem('apk-vecchio')) P.Video = ['open', 'error'];
       if (files) P.DeviceFiles = ['state', 'ask', 'list', 'thumb', 'rename', 'trash', 'transfer', 'mkdir', 'dirs', 'hidden', 'save', 'send', 'write'];
+      if (files && !localStorage.getItem('senza-pdf')) P.PdfEdit = ['state', 'edit'];
       window.androidBridge = {}; window.lists = 0;
       window.Capacitor = {
         convertFileSrc: (f) => `/_capacitor_file_${f.replace('file://', '')}`,
@@ -167,6 +170,7 @@ async function open(native, files = false) {
         nativeCallback: () => 'x',
         nativePromise: async (pl, m, o) => {
           if (pl === 'CapacitorHttp') { const r = await window.http(o); if (r.ko) throw new Error(r.ko); return r.ok; }
+          if (pl === 'PdfEdit') { if (m === 'state') return { installed: !window.noPdf }; window.pdfAsked = o; const r = await window.pdfEdit(o); return { id: o.id, ...r }; }
           if (pl === 'DeviceFiles') { const r = await window.device(m, o ?? {}); if (r.ko) throw Object.assign(new Error('x'), { code: r.ko }); if (r.files && m === 'list' && !o.limit) window.lists++; return r; }
           if (pl === 'Filesystem' && /^(writeFile|appendFile|downloadFile|stat|rmdir)$/.test(m)) { const r = await window.cache(m, o); if (r?.ko) throw new Error(r.ko); return r; }
           if (pl === 'Share' && m === 'share') { (window.shared ??= []).push(o); return {}; }
@@ -380,6 +384,23 @@ await d.click('#d-file'); await d.waitForTimeout(300); assert.equal(await d.eval
     dir['perché no.md'] = '# Di un altro\n'; await edit('# Quattro\n'); await d.click('#both-yes'); await d.waitForSelector('#both-error:has-text("non lo sovrascrivo. Le modifiche restano")'); await d.click('#both-only'); assert.equal(dir['perché no.md'], '# Di un altro\n'); assert.equal(await text('perché no.md'), '# Quattro\n'); delete dir['perché no.md'];
     await mine('perché no.md').getByLabel(/Elimina/).click(); if (await d.isVisible('#both-only')) await d.click('#both-only'); await mine('perché no.md').waitFor({ state: 'detached' }); }
   assert.equal(await d.locator('#d-list li.file').count(), was); console.log('ok note'); }
+// modificare un PDF nell'altra app: copia aggiornata, annulla, estratti accanto, e poi l'originale, mai se è cambiato
+{ const mine = (n) => d.locator(`#d-list li.file:has(.title:text-is("${n}"))`), was = await d.locator('#d-list li.file').count(), size = async (n) => (await d.stored()).find((x) => x.name === n && !x.gone)?.size, until = async (f) => { for (let i = 0; i < 60; i++) { if (await f()) return; await d.waitForTimeout(100); } assert.fail(String(f)); };
+  const P = `${R}/Atti/`, press = async (l) => { const b = await l.boundingBox(); await d.mouse.move(b.x + 100, b.y + 15); await d.mouse.down(); await d.waitForSelector('#peek[open]'); await d.mouse.up(); }, bytes = (b) => Buffer.from(b), more_ = (n) => Buffer.concat([pdf, Buffer.alloc(n, 10)]);
+  disk[`${P}atto.pdf`] = bytes(pdf); await d.click('#d-file'); await d.click('#at-phone'); await d.click('.sea-dir:has-text("Atti")'); await d.click('#sea-list label:has-text("atto.pdf") input'); await d.click('#sea-ok'); await mine('atto.pdf').waitFor();
+  const answer = (n, ex = []) => { pdfEdit = ({ uri }) => { const from = disk[decodeURI(uri.replace('file://', ''))]; assert.ok(from, uri); disk['/cache/m.pdf'] = more_(n); for (const e of ex) disk[`/cache/${e}`] = bytes(pdf); return { ...(n && { uri: 'file:///cache/m.pdf' }), extracted: ex.map((e) => ({ uri: `file:///cache/${e}`, name: e })) }; }; };
+  // senza l'app, o con un APK vecchio, lo dice
+  await press(mine('atto.pdf').locator('.file-main')); await d.evaluate(() => { window.noPdf = true; }); await d.click('#peek-write'); await d.waitForSelector('#both[open] >> text=Serve "Da fare PDF"'); await d.shot('pdf-manca'); await d.click('#both-no'); await d.evaluate(() => { window.noPdf = false; });
+  // solo estratti: il PDF non cambia
+  answer(0, ['atto - pagina 1.pdf']); await d.click('#peek-write'); await until(async () => (await size('atto - pagina 1.pdf')) === pdf.length); assert.equal(await size('atto.pdf'), pdf.length); assert.equal(await d.locator('#both[open]').count(), 0);
+  // modificato: prima solo la copia e annulla, poi anche l'originale
+  answer(7); await d.click('#peek-write'); await d.waitForSelector('#both[open]'); await d.shot('pdf-originale'); await d.click('#both-only'); await until(async () => (await size('atto.pdf')) === pdf.length + 7); assert.equal(disk[`${P}atto.pdf`].length, pdf.length); await d.click('#peek-undo'); await until(async () => (await size('atto.pdf')) === pdf.length);
+  answer(9); await d.click('#peek-write'); await d.waitForSelector('#both[open]'); await d.click('#both-yes'); await d.waitForSelector('#both', { state: 'hidden' }); assert.equal(disk[`${P}atto.pdf`].length, pdf.length + 9); assert.equal(await size('atto.pdf'), pdf.length + 9);
+  disk[`${P}atto.pdf`] = more_(50); answer(11); await d.click('#peek-write'); await d.waitForSelector('#both[open]'); await d.click('#both-yes'); await d.waitForSelector('#both-error:has-text("non lo sovrascrivo")'); await d.click('#both-only'); assert.equal(disk[`${P}atto.pdf`].length, pdf.length + 50); await until(async () => (await size('atto.pdf')) === pdf.length + 11); await d.click('#peek-close');
+  // dall'originale sul telefono, senza copia: l'indirizzo è quello vero, e si sostituisce solo dopo la conferma
+  disk[`${P}altro.pdf`] = bytes(pdf); await d.click('#d-file'); await d.click('#at-phone'); await d.evaluate(() => 0); if (!await d.isVisible('#sea-list label:has-text("atto.pdf")')) await d.click('.sea-dir:has-text("Atti")'); await press(d.locator('#sea-list label:has-text("altro.pdf")')); answer(13); await d.click('#peek-write'); await d.waitForSelector('#both[open]'); assert.equal(await d.evaluate(() => window.pdfAsked.uri), `file://${P}altro.pdf`); assert.equal(disk[`${P}altro.pdf`].length, pdf.length); await d.click('#both-yes'); await d.waitForSelector('#peek-did-text:text-is("Originale aggiornato")'); assert.equal(disk[`${P}altro.pdf`].length, pdf.length + 13); await d.click('#peek-close'); await d.click('#sea-close');
+  for (const n of ['atto.pdf', 'atto - pagina 1.pdf']) { await mine(n).getByLabel(/Elimina/).click(); if (await d.isVisible('#both-only')) await d.click('#both-only'); await mine(n).waitFor({ state: 'detached' }); } for (const k of Object.keys(disk)) if (k.startsWith(P)) delete disk[k];
+  assert.equal(await d.locator('#d-list li.file').count(), was); console.log('ok modifica pdf'); }
 // tag scritti dentro i file: spento non cambia niente; acceso scrive in copie e originali, sul telefono e su Seafile, e li toglie
 { const P = `${R}/Prova dentro/`, row = (n) => d.locator(`#sea-list li:has(.pick-text > span:text-is("${n}"))`), mine = (n) => d.locator(`#d-list li.file:has(.title:text-is("${n}"))`), was = await d.locator('#d-list li.file').count(), pick = (t) => d.click(`#tagger-list .tag-pick:text-is("#${t}")`), save = () => d.click('#tagger-form .primary'), until = async (f) => { for (let i = 0; i < 100; i++) { if (await f()) return; await d.waitForTimeout(100); } assert.fail(String(f)); };
   const copies = async () => Object.fromEntries((await d.stored()).filter((x) => !x.gone).map((x) => [x.name, x])), tag = async (list, t) => { for (const n of list) await row(n).locator('input').check(); await d.click('#sea-tag'); await d.fill('#tagger-new', t); await save(); await d.click('#sea-none'); };
