@@ -413,7 +413,9 @@ test('tag dei file', async () => {
   const [f] = T.asFiles(() => false); assert.equal(f.src.path, '/y.pdf');
   const at = (path, time = 9) => ({ repo: 'm', path, size: 5, time });
   assert.equal(T.match(f, [at('/q/y.pdf', 1), at('/z.pdf', 1)]).path, '/q/y.pdf'); assert.equal(T.match(f, [at('/q/y.pdf'), at('/r/y.pdf')]), null); assert.equal(T.match(f, [at('/q/z.pdf')]).path, '/q/z.pdf'); assert.equal(T.match(f, [at('/q/z.pdf', 1)]), null);
+  const a = T.colorOf('Uno', () => []), b = T.colorOf('due', () => ['Uno']); assert.notEqual(a, b); assert.equal(T.colorOf('UNO', () => []), a); T.paint('uno', 5); assert.equal(T.colorOf('Uno', () => []), 5);
   // nella copia di backup
-  const back = await unpack(pack([], [], [], [{ id: 'f', name: 'f.txt', type: 'text/plain', addedAt: 1, tags: ['Uno', 7, '#uno'], blob: new Blob(['x']) }], [], 1, T.dump()));
+  const back = await unpack(pack([], [], [], [{ id: 'f', name: 'f.txt', type: 'text/plain', addedAt: 1, tags: ['Uno', 7, '#uno'], blob: new Blob(['x']) }], [], 1, T.dump(), { ...T.colors(), brutto: 'x' }));
+  assert.deepEqual(back.tagColors, { uno: 5, due: b });
   assert.deepEqual(back.files[0].tags, ['Uno']); assert.deepEqual(back.tags['m/y.pdf'].t, ['due', 'Uno']); assert.deepEqual(T.read({ x: 1, 'a/b': { t: 'no' } }), {});
 });

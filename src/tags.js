@@ -1,5 +1,6 @@
 // Tag dei file. Le copie nell'app li tengono nei loro dati (file.tags); per gli originali sul telefono e su Seafile,
 // che non vengono mai toccati, c'è questo elenco: libreria + percorso -> { t: tag, n: nome, s: dimensione, m: data }.
+import { free } from './colors.js';
 import { plain } from './search.js';
 const KEY = 'tag-originali', DAY = 86400000;
 const order = (a, b) => a.localeCompare(b, 'it', { numeric: true, sensitivity: 'base' });
@@ -59,6 +60,24 @@ export function gone(key, is) {
   if (!e || !e.gone === !is) return;
   if (is) e.gone = Date.now(); else delete e.gone;
   save();
+}
+/* Un colore per ogni tag (un numero della tavolozza, vedi colors.js), dato alla prima comparsa e uguale ovunque. */
+const TINTS = 'tag-colori', okColor = (c) => Number.isInteger(c) && c >= 0 && c < 1e6;
+export const readColors = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' && !Array.isArray(o) ? o : {}).filter(([k, c]) => k && k.length <= 80 && okColor(c)));
+let tints = null;
+export const colors = () => {
+  if (!tints) { let o = null; try { o = JSON.parse(localStorage.getItem(TINTS)); } catch { /* rovinato: colori nuovi */ } tints = new Map(Object.entries(readColors(o))); }
+  return Object.fromEntries(tints);
+};
+const saveColors = () => localStorage.setItem(TINTS, JSON.stringify(Object.fromEntries(tints)));
+export function mergeColors(o) { colors(); for (const [k, c] of Object.entries(readColors(o))) tints.set(k, c); saveColors(); }
+export function paint(tag, c) { colors(); tints.set(plain(tag), c); saveColors(); }
+// inUse: i tag ancora usati; i colori degli altri tornano liberi.
+export function colorOf(tag, inUse) {
+  if (!tints) colors();
+  const k = plain(tag);
+  if (!tints.has(k)) paint(tag, free(new Set(inUse().map((t) => tints.get(plain(t))))));
+  return tints.get(k);
 }
 // Per ritrovare gli originali spostati fuori dall'app, come si fa con le copie (vedi look in origin.js).
 export const asFiles = (not) => [...load()].filter(([k, e]) => !e.gone && e.s > 0 && !not(k)).map(([k, e]) => { const cut = k.indexOf('/'); return { id: `tag ${k}`, key: k, name: e.n, size: e.s, src: { repo: k.slice(0, cut), path: k.slice(cut), size: e.s, time: e.m || null } }; });

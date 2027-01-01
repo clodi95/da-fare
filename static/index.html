@@ -449,7 +449,7 @@
             <label class="field"><span>Ordine</span><select id="q-sort"><option value="">Più pertinenti</option><option value="time">Più recenti</option><option value="size">Più grandi</option><option value="name">Nome</option><option value="tag">Tag</option></select></label>
             <label class="field"><span>Tag</span><select id="q-tag"></select></label>
           </div>
-          <p class="small">Puoi scrivere anche "frase esatta", -parola da escludere, *.pdf est:pdf,docx oppure #tag.</p>
+          <p class="small">Puoi scrivere anche "frase esatta", -parola da escludere, *.pdf, est:pdf,docx oppure #tag.</p>
           <button id="q-reset" class="chip" type="button">Togli i filtri</button>
         </details>
         <label class="switch"><span>Mostra file nascosti</span><input id="q-hidden" type="checkbox" role="switch"></label>
@@ -489,7 +489,7 @@
   <form method="dialog">
     <h2 id="colors-title" tabindex="-1"></h2>
     <div id="color-list"></div>
-    <p class="small">I colori con il punto sono già usati: se ne scegli uno, le due relazioni se lo scambiano.</p>
+    <p id="colors-note" class="small">I colori con il punto sono già usati: se ne scegli uno, le due relazioni se lo scambiano.</p>
     <div class="actions"><button id="close-colors" class="text" type="button">Chiudi</button></div>
   </form>
 </dialog>
@@ -558,6 +558,7 @@
     <label class="field" for="tagger-new"><span>Tag nuovo</span></label>
     <div class="tag-new"><input id="tagger-new" type="text" maxlength="40" autocomplete="off" autocapitalize="none" enterkeyhint="done"><button id="tagger-add" class="chip" type="button">Aggiungi</button></div>
     <p id="tagger-note" class="small" role="status"></p>
+    <button id="tagger-tint" class="chip" type="button" aria-pressed="false">Cambia colori</button>
     <div class="actions"><button id="tagger-no" class="text" type="button">Annulla</button><button class="primary" type="submit">Salva</button></div>
   </form>
 </dialog>

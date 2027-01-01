@@ -427,6 +427,7 @@ function renderSift(list, files_on) {
   $('d-tags').replaceChildren(...all.map((t) => {
     const b = el('button', 'tag-pick', `#${t}`);
     b.type = 'button';
+    tintTag(b, t);
     b.setAttribute('aria-pressed', sift.has(t));
     b.onclick = () => { if (sift.has(t)) sift.delete(t); else sift.add(t); render(); };
     return b;
@@ -1003,7 +1004,9 @@ $('m-del').onclick = () => {
 };
 
 /* ---------- tag dei file ---------- */
-const tagLine = (tags) => { if (!tags?.length) return []; const s = el('span', 'tags'); s.append(...tags.map((t) => el('span', 'tag', `#${t}`))); return [s]; };
+const tagLine = (tags) => { if (!tags?.length) return []; const s = el('span', 'tags'); s.append(...tags.map((t) => tintTag(el('span', 'tag', `#${t}`), t))); return [s]; };
+const tagsInUse = () => T.union([...files.map((f) => f.tags), ...T.lists(), ...(tagJob ? [tagJob.picks.map((p) => p.name)] : [])]); // anche quelli appena scritti
+const tintTag = (node, t) => { node.style.setProperty('--c', C.css(T.colorOf(t, tagsInUse))); return node; };
 const nowFile = (f) => files.find((x) => x.id === f.id) ?? freshFiles.find((n) => n.meta.id === f.id)?.meta ?? f;
 // x: { file } per una copia nell'app, { pick } per un originale.
 const tagsOfItem = (x) => (x.pick ? T.of(x.pick.repo + x.pick.path) : nowFile(x.file).tags ?? []);
@@ -1045,6 +1048,7 @@ function openTags(items, did) {
   $('tagger-title').textContent = items.length === 1 ? 'Tag del file' : `Tag di ${files_(items.length)}`;
   $('tagger-what').textContent = items.length === 1 ? items[0].pick?.name ?? nowFile(items[0].file).name : '';
   $('tagger-new').value = '';
+  tinting(false);
   drawTagger();
   tagger.showModal();
   if (all.length) $('tagger-title').focus(); else $('tagger-new').focus();
@@ -1054,12 +1058,40 @@ function drawTagger() {
   $('tagger-list').replaceChildren(...picks.map((p) => {
     const b = el('button', 'tag-pick', `#${p.name}`);
     b.type = 'button';
+    tintTag(b, p.name);
     b.setAttribute('aria-pressed', p.on ?? 'mixed');
-    b.onclick = () => { p.on = p.on === true ? false : true; for (const x of $('tagger-list').children) if (x === b) x.setAttribute('aria-pressed', p.on); note(); };
+    b.onclick = () => { if (tinting()) return colorTag(p.name); p.on = p.on === true ? false : true; for (const x of $('tagger-list').children) if (x === b) x.setAttribute('aria-pressed', p.on); note(); };
     return b;
   }));
-  const note = () => { $('tagger-note').textContent = picks.some((p) => p.on === null) ? 'Quelli tratteggiati li hanno solo alcuni dei file.' : ''; };
+  $('tagger-tint').hidden = !picks.length;
+  const note = () => { $('tagger-note').textContent = tinting() ? 'Tocca un tag per scegliere il suo colore.' : picks.some((p) => p.on === null) ? 'Quelli tratteggiati li hanno solo alcuni dei file.' : ''; };
   note();
+}
+const tinting = (on) => { if (on !== undefined) { $('tagger-tint').setAttribute('aria-pressed', on); $('tagger-tint').textContent = on ? 'Fine colori' : 'Cambia colori'; } return $('tagger-tint').getAttribute('aria-pressed') === 'true'; };
+$('tagger-tint').onclick = () => { tinting(!tinting()); drawTagger(); };
+function colorTag(t) {
+  const now = T.colorOf(t, tagsInUse), used = new Map(tagsInUse().filter((x) => x !== t).map((x) => [T.colorOf(x, tagsInUse), x]));
+  $('colors-title').textContent = `Colore di #${t}`;
+  $('colors-note').textContent = 'I colori con il punto sono già di altri tag: puoi usarli lo stesso.';
+  $('color-list').replaceChildren(...Array.from({ length: C.SIZE }, (_, c) => {
+    const b = el('button', 'swatch'), other = used.get(c);
+    b.type = 'button';
+    b.style.setProperty('--c', C.css(c));
+    b.setAttribute('aria-pressed', c === now);
+    b.setAttribute('aria-label', C.nameOf(c) + (other ? `, usato da #${other}` : ''));
+    if (other) b.classList.add('taken');
+    b.onclick = () => {
+      colors.close();
+      T.paint(t, c);
+      drawTagger();
+      render();
+      if (sheet.open) renderAtts();
+      redrawSea(true);
+      if (peek.open && infoOpen) drawInfo();
+    };
+    return b;
+  }));
+  colors.showModal();
 }
 function addTag() {
   const list = $('tagger-new').value.split(',').map(T.name).filter(Boolean);
@@ -2444,7 +2476,7 @@ $('export').onclick = () => serial(async () => {
   leaving();
   const metas = (await db.files()).filter((f) => !f.gone);
   const contents = (await Promise.all(metas.map(async (f) => ({ ...f, blob: f.shot ? new Blob([]) : await db.blob(f.id) })))).filter((f) => f.blob);
-  const data = B.pack(await db.all(), await db.folders(), await db.images(), contents, await db.people(), Date.now(), T.dump());
+  const data = B.pack(await db.all(), await db.folders(), await db.images(), contents, await db.people(), Date.now(), T.dump(), T.colors());
   const name = `da-fare-${M.toDateInput(Date.now())}.dafare`;
   if (isNative) return A.share(data, name, 'Salva la copia');
   A.download(data, name);
@@ -2459,6 +2491,7 @@ $('f-import').onchange = async () => {
   serial(async () => {
     await db.restore(d.todos, d.folders, d.images, d.files, d.people);
     T.merge(d.tags);
+    T.mergeColors(d.tagColors);
     $('f-import').value = ''; // solo ora: i contenuti si leggono dal file scelto
     await load();
     render();
@@ -3832,6 +3865,7 @@ const colors = $('colors');
 function openColors(id) {
   const f = folders.find((x) => x.id === id), tops = folders.filter((x) => !x.parent), n = Math.max(C.SIZE, ...tops.map((x) => x.color + 1));
   $('colors-title').textContent = `Colore di ${f.name}`;
+  $('colors-note').textContent = 'I colori con il punto sono già usati: se ne scegli uno, le due relazioni se lo scambiano.';
   $('color-list').replaceChildren(...Array.from({ length: n }, (_, c) => c).filter((c) => c < C.SIZE || tops.some((x) => x.color === c)).map((c) => {
     const b = el('button', 'swatch'), other = tops.find((x) => x.color === c && x.id !== id);
     b.type = 'button';
