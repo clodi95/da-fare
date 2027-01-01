@@ -412,3 +412,17 @@ button:disabled { opacity: .45; cursor: default; }
 .office .sheets { display: flex; gap: .4rem; overflow-x: auto; padding-bottom: .75rem; touch-action: pan-x pan-y; }
 .office .sheets .chip { flex: none; }
 .office .sheets [aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+/* copie e originali */
+#d-check { display: flex; align-items: center; gap: .75rem; margin: 1rem .25rem 0; }
+#d-check p { flex: 1; min-width: 0; }
+#d-check + #d-list { margin-top: .75rem; }
+.file { flex-wrap: wrap; }
+.file-main { flex-basis: 0; }
+.file-text .due { overflow-wrap: anywhere; }
+.differs { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: 0 1rem .875rem; }
+.differs p { flex: 1 0 100%; font-size: .95rem; color: var(--late); overflow-wrap: anywhere; }
+.differs p.calm { color: var(--soft); }
+.both-acts { display: grid; gap: .5rem; padding-bottom: 1.25rem; }
+#both-yes.danger { color: var(--late); }
+#bulk-also { gap: .75rem; justify-content: flex-start; }

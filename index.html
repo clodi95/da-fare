@@ -104,6 +104,7 @@
     <button id="d-file" class="chip" type="button">Aggiungi file</button>
     <button id="d-mark" class="chip" type="button">Seleziona</button>
   </div>
+  <div id="d-check" class="small" hidden><p id="d-check-text" role="status"></p><button id="d-check-go" class="chip" type="button"></button></div>
   <div id="d-list"></div>
 </div>
 </div>
@@ -410,58 +411,12 @@
       <button id="sea-close" class="text" type="button">Chiudi</button><button id="sea-ok" class="primary" type="submit"></button></div>
   </form>
 </dialog>
-<dialog id="dest" aria-labelledby="dest-title">
-  <form id="dest-form" novalidate>
-    <h2 id="dest-title" tabindex="-1"></h2>
-    <div id="dest-places" class="segments" role="group" aria-label="Dove"><button id="to-phone" type="button">Telefono</button><button id="to-sea" type="button">Seafile</button></div>
-    <p id="dest-path"></p>
-    <div class="bar"><button id="dest-up" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg>Indietro</button><button id="dest-mk" class="text" type="button">Nuova cartella</button></div>
-    <ul id="dest-list" class="plain-list"></ul>
-    <p id="dest-busy" class="small" role="status"></p>
-    <p id="dest-error" class="error" role="alert" hidden></p>
-    <div class="actions"><button id="dest-no" class="text" type="button">Annulla</button><button id="dest-go" class="primary" type="submit"></button></div>
-  </form>
-</dialog>
-<dialog id="mk" aria-labelledby="mk-title">
-  <form id="mk-form" novalidate>
-    <h2 id="mk-title">Nuova cartella</h2>
-    <label class="field"><span id="mk-where"></span><input id="mk-name" type="text" maxlength="100" autocomplete="off" enterkeyhint="done"></label>
-    <p id="mk-error" class="error" role="alert" hidden></p>
-    <div class="actions"><button id="mk-no" class="text" type="button">Annulla</button><button id="mk-go" class="primary" type="submit">Crea</button></div>
-  </form>
-</dialog>
 <dialog id="grid" aria-labelledby="grid-title">
   <form id="grid-form" method="dialog">
     <h2 id="grid-title" tabindex="-1"></h2>
     <p class="small">Tocca un file per togliere o rimettere la spunta. Tieni premuto per vederlo grande.</p>
     <ul id="grid-list"></ul>
     <div class="actions"><button id="grid-name" class="text" type="button">Rinomina</button><button id="grid-del" class="text danger" type="button">Elimina</button><button id="grid-end" class="primary" type="submit">Fine</button></div>
-  </form>
-</dialog>
-<dialog id="bulk" aria-labelledby="bulk-title">
-  <form id="bulk-form" novalidate>
-    <h2 id="bulk-title" tabindex="-1"></h2>
-    <p id="bulk-text"></p>
-    <div id="bulk-rules" class="sea-page">
-      <label class="field"><span>Regola</span><select id="b-mode">
-        <option value="replace">Sostituisci una parte del nome</option><option value="add">Aggiungi prima o dopo</option><option value="number">Stesso nome e numero</option><option value="date">Metti la data davanti</option><option value="case">Maiuscole e minuscole</option>
-      </select></label>
-      <label class="field" data-mode="replace"><span>Cerca nel nome</span><input id="b-find" type="text" maxlength="100" autocapitalize="none" autocomplete="off"></label>
-      <label class="field" data-mode="replace"><span>Sostituisci con (vuoto: lo toglie)</span><input id="b-to" type="text" maxlength="100" autocapitalize="none" autocomplete="off"></label>
-      <label class="field" data-mode="add"><span>Prima del nome</span><input id="b-before" type="text" maxlength="100" autocapitalize="none" autocomplete="off"></label>
-      <label class="field" data-mode="add"><span>Dopo il nome</span><input id="b-after" type="text" maxlength="100" autocapitalize="none" autocomplete="off"></label>
-      <label class="field" data-mode="number"><span>Nome</span><input id="b-base" type="text" maxlength="100" autocomplete="off"></label>
-      <label class="field" data-mode="number"><span>Parti dal numero</span><input id="b-start" type="number" min="0" max="999999" inputmode="numeric" value="1"></label>
-      <label class="field" data-mode="number"><span>Ordine</span><select id="b-order"><option value="name">Per nome</option><option value="time">Dal più vecchio</option><option value="">Come li ho selezionati</option></select></label>
-      <p class="small" data-mode="date" id="b-date"></p>
-      <label class="field" data-mode="case"><span>Come</span><select id="b-letters"><option value="lower">tutto minuscolo</option><option value="upper">TUTTO MAIUSCOLO</option><option value="title">Iniziali Maiuscole</option></select></label>
-    </div>
-    <label id="bulk-where" class="field"><span>Relazione</span><select id="b-folder"></select></label>
-    <button id="bulk-see" class="chip" type="button">Guardali in una griglia</button>
-    <ul id="bulk-list" class="plain-list"></ul>
-    <p id="bulk-busy" class="small" role="status"></p>
-    <p id="bulk-error" class="error" role="alert" hidden></p>
-    <div class="actions"><button id="bulk-no" class="text" type="button">Annulla</button><button id="bulk-go" class="primary" type="submit"></button></div>
   </form>
 </dialog>
 <dialog id="colors" aria-labelledby="colors-title">
@@ -502,6 +457,62 @@
     <button id="peek-share" class="chip" type="button">Condividi</button>
     <button id="peek-delete" class="chip danger" type="button">Elimina</button>
   </div>
+</dialog>
+<dialog id="dest" aria-labelledby="dest-title">
+  <form id="dest-form" novalidate>
+    <h2 id="dest-title" tabindex="-1"></h2>
+    <div id="dest-places" class="segments" role="group" aria-label="Dove"><button id="to-phone" type="button">Telefono</button><button id="to-sea" type="button">Seafile</button></div>
+    <p id="dest-path"></p>
+    <div class="bar"><button id="dest-up" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg>Indietro</button><button id="dest-mk" class="text" type="button">Nuova cartella</button></div>
+    <ul id="dest-list" class="plain-list"></ul>
+    <p id="dest-busy" class="small" role="status"></p>
+    <p id="dest-error" class="error" role="alert" hidden></p>
+    <div class="actions"><button id="dest-no" class="text" type="button">Annulla</button><button id="dest-go" class="primary" type="submit"></button></div>
+  </form>
+</dialog>
+<dialog id="mk" aria-labelledby="mk-title">
+  <form id="mk-form" novalidate>
+    <h2 id="mk-title">Nuova cartella</h2>
+    <label class="field"><span id="mk-where"></span><input id="mk-name" type="text" maxlength="100" autocomplete="off" enterkeyhint="done"></label>
+    <p id="mk-error" class="error" role="alert" hidden></p>
+    <div class="actions"><button id="mk-no" class="text" type="button">Annulla</button><button id="mk-go" class="primary" type="submit">Crea</button></div>
+  </form>
+</dialog>
+<dialog id="both" aria-labelledby="both-title">
+  <form id="both-form" novalidate>
+    <h2 id="both-title" tabindex="-1"></h2>
+    <p id="both-text"></p>
+    <p id="both-busy" class="small" role="status"></p>
+    <p id="both-error" class="error" role="alert" hidden></p>
+    <div class="both-acts"><button id="both-only" class="primary" type="submit">Solo la copia qui</button><button id="both-yes" class="chip" type="button">Anche l'originale</button><button id="both-no" class="text" type="button">Annulla</button></div>
+  </form>
+</dialog>
+<dialog id="bulk" aria-labelledby="bulk-title">
+  <form id="bulk-form" novalidate>
+    <h2 id="bulk-title" tabindex="-1"></h2>
+    <p id="bulk-text"></p>
+    <div id="bulk-rules" class="sea-page">
+      <label class="field"><span>Regola</span><select id="b-mode">
+        <option value="replace">Sostituisci una parte del nome</option><option value="add">Aggiungi prima o dopo</option><option value="number">Stesso nome e numero</option><option value="date">Metti la data davanti</option><option value="case">Maiuscole e minuscole</option>
+      </select></label>
+      <label class="field" data-mode="replace"><span>Cerca nel nome</span><input id="b-find" type="text" maxlength="100" autocapitalize="none" autocomplete="off"></label>
+      <label class="field" data-mode="replace"><span>Sostituisci con (vuoto: lo toglie)</span><input id="b-to" type="text" maxlength="100" autocapitalize="none" autocomplete="off"></label>
+      <label class="field" data-mode="add"><span>Prima del nome</span><input id="b-before" type="text" maxlength="100" autocapitalize="none" autocomplete="off"></label>
+      <label class="field" data-mode="add"><span>Dopo il nome</span><input id="b-after" type="text" maxlength="100" autocapitalize="none" autocomplete="off"></label>
+      <label class="field" data-mode="number"><span>Nome</span><input id="b-base" type="text" maxlength="100" autocomplete="off"></label>
+      <label class="field" data-mode="number"><span>Parti dal numero</span><input id="b-start" type="number" min="0" max="999999" inputmode="numeric" value="1"></label>
+      <label class="field" data-mode="number"><span>Ordine</span><select id="b-order"><option value="name">Per nome</option><option value="time">Dal più vecchio</option><option value="">Come li ho selezionati</option></select></label>
+      <p class="small" data-mode="date" id="b-date"></p>
+      <label class="field" data-mode="case"><span>Come</span><select id="b-letters"><option value="lower">tutto minuscolo</option><option value="upper">TUTTO MAIUSCOLO</option><option value="title">Iniziali Maiuscole</option></select></label>
+    </div>
+    <label id="bulk-where" class="field"><span>Relazione</span><select id="b-folder"></select></label>
+    <label id="bulk-also" class="switch"><input id="bulk-both" class="tick" type="checkbox"><span><span id="bulk-also-text"></span><span id="bulk-also-note" class="due"></span></span></label>
+    <button id="bulk-see" class="chip" type="button">Guardali in una griglia</button>
+    <ul id="bulk-list" class="plain-list"></ul>
+    <p id="bulk-busy" class="small" role="status"></p>
+    <p id="bulk-error" class="error" role="alert" hidden></p>
+    <div class="actions"><button id="bulk-no" class="text" type="button">Annulla</button><button id="bulk-go" class="primary" type="submit"></button></div>
+  </form>
 </dialog>
 <script src="app.js" type="module"></script>
 </body>
