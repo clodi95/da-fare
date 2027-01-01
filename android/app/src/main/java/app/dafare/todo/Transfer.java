@@ -11,12 +11,15 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Copia e sposta file tra cartelle, e tra il telefono e un server Seafile. Non sovrascrive mai e non tiene i file in memoria. */
+/** Copia e sposta file tra cartelle, e tra il telefono e un server Seafile. Non sovrascrive mai e non tiene i file in memoria.
+ * L'unica eccezione è replace, che cambia un file solo se è ancora quello letto. */
 final class Transfer {
 
     private static final int BUFFER = 256 * 1024;
@@ -63,6 +66,26 @@ final class Transfer {
             }
             if (got != size) throw new Refused("CUT");
             if (to.exists() || !part.renameTo(to)) throw new Refused("FAILED");
+        } finally {
+            part.delete();
+        }
+    }
+
+    /**
+     * Mette il contenuto di from al posto di to: prima lo scrive tutto accanto, poi scambia i nomi in un colpo solo.
+     * Se intanto to è cambiato (byte o secondi diversi) si ferma. keep: resta la data di prima.
+     */
+    static void replace(File from, File to, long size, long time, boolean keep) throws IOException, Refused {
+        long was = to.lastModified();
+        if (!to.isFile()) throw new Refused("GONE");
+        if (to.length() != size || was / 1000 != time) throw new Refused("NEWER");
+        if (!to.canWrite()) throw new Refused("DENIED");
+        File dir = to.getParentFile(), part = new File(dir, ".dafare-" + UUID.randomUUID() + ".tmp");
+        try (InputStream in = new FileInputStream(from)) {
+            write(in, dir, part, from.length());
+            if (keep) part.setLastModified(was);
+            if (to.length() != size || to.lastModified() != was) throw new Refused("NEWER");
+            Files.move(part.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
             part.delete();
         }

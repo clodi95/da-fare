@@ -53,7 +53,7 @@ const base64 = (blob) => new Promise((ok, ko) => {
   r.onerror = () => ko(r.error);
   r.readAsDataURL(blob);
 });
-async function toCache(blob, name) {
+export async function toCache(blob, name) {
   const at = { path: `${DIR}/${crypto.randomUUID()}/${name}`, directory: Directory.Cache };
   const { uri } = await Filesystem.writeFile({ ...at, data: blob.size ? await base64(blob.slice(0, CHUNK)) : '', recursive: true });
   for (let i = CHUNK; i < blob.size; i += CHUNK) await Filesystem.appendFile({ ...at, data: await base64(blob.slice(i, i + CHUNK)) });

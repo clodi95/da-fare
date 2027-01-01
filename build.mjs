@@ -13,6 +13,8 @@ const pkg = JSON.parse(await readFile('package.json', 'utf8'));
 await writeFile('www/build.json', JSON.stringify({ build: pkg.build, version: pkg.version }));
 const opts = { bundle: true, minify: true, target: 'chrome100', legalComments: 'none', define: { __APP_VERSION__: JSON.stringify(pkg.version), __BUILD__: String(pkg.build) } };
 await build({ ...opts, entryPoints: ['src/app.js'], outfile: 'www/app.js', format: 'esm' });
+await build({ ...opts, entryPoints: ['src/pdftags.js'], outfile: 'www/pdf/tags.js', format: 'esm' });
+await cp('node_modules/@cantoo/pdf-lib/LICENSE.md', 'www/pdf/LICENSE_PDFLIB.txt');
 
 const files = (await readdir('www', { recursive: true, withFileTypes: true }))
   .filter((f) => f.isFile()).map((f) => `${f.parentPath}/${f.name}`.replace(/^www\//, '')).sort();

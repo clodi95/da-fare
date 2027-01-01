@@ -1,7 +1,7 @@
 {
   "name": "da-fare",
-  "version": "1.24.3",
-  "build": 41,
+  "version": "1.25.0",
+  "build": 42,
   "minNative": 10,
   "scripts": {
     "test": "node --test test/model.test.mjs && node test/native.mjs && node test/seafile.mjs",
@@ -11,6 +11,7 @@
     "test:android": "cd android && ./gradlew :app:testDebugUnitTest"
   },
   "dependencies": {
+    "@cantoo/pdf-lib": "^2.11.1",
     "@capacitor/android": "^9.2.1",
     "@capacitor/app": "^9.0.3",
     "@capacitor/core": "^9.2.1",

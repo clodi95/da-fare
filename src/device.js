@@ -7,7 +7,7 @@ import { typeOf } from './seafile.js';
 export const ID = 'telefono', NAME = 'Telefono';
 export const available = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('DeviceFiles');
 const plugin = available ? registerPlugin('DeviceFiles') : null;
-export const state = { granted: false, ready: false, error: false, edit: false, trash: false, move: false, hidden: false, looking: false }; // hidden: dall'APK 1.24; // edit: dall'APK 1.17, move: dall'1.19
+export const state = { granted: false, ready: false, error: false, edit: false, trash: false, move: false, write: false, hidden: false, looking: false }; // hidden: dall'APK 1.24; // edit: dall'APK 1.17, move: dall'1.19
 let all = [];
 let secret = false; // si mostrano anche i file nascosti
 export const isHidden = (path) => path.includes('/.');
@@ -82,6 +82,13 @@ export async function rename(path, name) {
   return name;
 }
 
+// Un contenuto nuovo nello stesso file, solo se è ancora quello letto (x: { size, time }). uri: la copia pronta nella cache. keep: resta la data.
+export async function write(path, uri, x, keep) {
+  const r = await plugin.write({ path: absolute(path, root), from: uri, size: x.size, time: x.time, keep: !!keep });
+  patch((l) => l.map((f) => (f.path === path ? { ...f, size: r.size, time: r.time } : f)).sort((a, b) => b.time - a.time));
+  return { size: r.size, time: r.time };
+}
+
 const BIN = 'cestino';
 const saveBin = (l) => localStorage.setItem(BIN, JSON.stringify(l));
 export function bin() { // i file eliminati da qui e ancora ripristinabili
@@ -148,7 +155,7 @@ export const mounted = (path) => !path.startsWith('/Scheda SD ') || folders.has(
 export const refresh = () => (running ??= (async () => {
   try {
     const s = await plugin.state();
-    Object.assign(state, { granted: s.granted, edit: !!s.edit, trash: !!s.trash, move: !!s.move, hidden: !!s.hidden });
+    Object.assign(state, { granted: s.granted, edit: !!s.edit, trash: !!s.trash, move: !!s.move, hidden: !!s.hidden, write: !!s.write });
     if (!state.granted) { lib = token = null; recent = []; folders = new Map(); ids = new Map(); state.ready = false; return listener(); }
     listener();
     if (!lib) { // subito gli ultimi file, poi tutto il resto

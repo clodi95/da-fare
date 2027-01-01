@@ -19,7 +19,9 @@ export const union = (lists) => { const all = new Map(); for (const l of lists) 
 // Con un tag prima, in ordine di tag; a parità decide next.
 export const byTag = (of, next) => (a, b) => { const x = of(a) ?? [], y = of(b) ?? []; return !x.length - !y.length || order(x.join(', '), y.join(', ')) || next(a, b); };
 
-const entry = (e) => { const t = clean(e?.t); return t.length ? { t, n: typeof e.n === 'string' ? e.n.slice(0, 300) : '', s: Number(e.s) || 0, m: Number(e.m) || 0, ...(Number(e.gone) && { gone: Number(e.gone) }) } : null; };
+// i: cosa c'è dentro il file (opzione avanzata, vedi embed.js): { w: tag già scritti, d: da scrivere, x: perché non si può }
+export const inside = (i) => { const w = clean(i?.w), o = { ...(w.length && { w }), ...(i?.d === true && { d: true }), ...(typeof i?.x === 'string' && { x: i.x.slice(0, 20) }) }; return Object.keys(o).length ? o : null; };
+const entry = (e) => { const t = clean(e?.t), i = inside(e?.i); return t.length || i ? { t, ...(i && { i }), n: typeof e.n === 'string' ? e.n.slice(0, 300) : '', s: Number(e.s) || 0, m: Number(e.m) || 0, ...(Number(e.gone) && { gone: Number(e.gone) }) } : null; };
 const tidy = (o) => new Map(Object.entries(o && typeof o === 'object' && !Array.isArray(o) ? o : {}).map(([k, e]) => [k, entry(e)]).filter(([k, e]) => e && k.includes('/') && k.length < 4200));
 let map = null;
 const load = () => {
@@ -34,13 +36,18 @@ export const dump = () => Object.fromEntries(load());
 export const read = (o) => Object.fromEntries(tidy(o));
 export const merge = (o) => { for (const [k, e] of tidy(o)) load().set(k, e); save(); };
 export const of = (key) => { const e = load().get(key); return e && !e.gone ? e.t : []; };
+export const insideOf = (key) => load().get(key)?.i ?? null;
+export function setInside(key, i) { const e = load().get(key); if (!e) return; const v = inside(i); if (v) e.i = v; else delete e.i; if (!e.t.length && !e.i) load().delete(key); save(); }
+// Gli originali con dentro tag diversi da quelli di ora: [chiave, tag, i]
+export const behind = () => [...load()].filter(([, e]) => !e.gone && !alike(e.t, e.i?.w)).map(([k, e]) => [k, e.t, e.i ?? {}]);
+export const alike = (a, b) => (a ?? []).join('\n') === (b ?? []).join('\n');
 export const lists = () => [...load().values()].filter((e) => !e.gone).map((e) => e.t);
 export const empty = () => !load().size;
 // list: [{ key, name, size, time, tags }], scritti una volta sola.
 export function set(list) {
   for (const x of list) {
-    const t = clean(x.tags);
-    if (t.length) load().set(x.key, { t, n: x.name, s: x.size || 0, m: x.time || 0 }); else load().delete(x.key);
+    const t = clean(x.tags), i = load().get(x.key)?.i;
+    if (t.length || i) load().set(x.key, { t, ...(i && { i }), n: x.name, s: x.size || 0, m: x.time || 0 }); else load().delete(x.key);
   }
   save();
 }
@@ -51,7 +58,7 @@ export function move(from, to, copy) {
     if (load().get(to)?.gone) { load().delete(to); save(); }
     return;
   }
-  load().set(to, { t: e.t, n: to.slice(to.lastIndexOf('/') + 1), s: e.s, m: e.m });
+  load().set(to, { t: e.t, ...(e.i && { i: e.i }), n: to.slice(to.lastIndexOf('/') + 1), s: e.s, m: e.m });
   if (!copy) load().delete(from);
   save();
 }

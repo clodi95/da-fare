@@ -25,6 +25,7 @@ import { outdated } from './apk.js';
 import { droppable } from './drop.js';
 import { exifIn, shotText, sizeIn } from './exif.js';
 import { zoomable } from './zoom.js';
+import * as E from './embed.js';
 import * as W from './note.js';
 import { decode } from './text.js';
 import * as T from './tags.js';
@@ -1041,7 +1042,8 @@ function saveNote() {
   n.name = typed;
   return serial(async () => {
     const now = n.f ? nowFile(n.f) : null, blob = new Blob([text], { type: 'text/markdown' }), name = A.cleanName((typed || W.titleOf(text)) + noteExt(now));
-    const meta = { ...(now ?? { id: crypto.randomUUID(), addedAt: Date.now(), todo: null, title: null, folder: n.folder, ...(n.dir && { dir: n.dir }) }), name, type: 'text/markdown', size: blob.size, edited: Date.now() };
+    const meta = { ...(now ?? { id: crypto.randomUUID(), addedAt: Date.now(), todo: null, title: null, folder: n.folder, ...(n.dir && { dir: n.dir }) }), name, type: 'text/markdown', size: blob.size, edited: Date.now(), inside: undefined };
+    if (inFiles() && meta.tags?.length) meta.inside = { d: true }; else delete meta.inside; // chi scrive può aver tolto i tag in testa
     await keepNote(n, meta, blob);
     if (note === n) { $('note-state').textContent = 'Salvata'; $('note-tag').hidden = false; }
   });
@@ -1063,6 +1065,7 @@ noteBox.onclose = async () => {
   if (sheet.open) renderAtts();
   if (peek.open) { const s = localSource(n.f); peekList = peekList.map((x) => (x.file?.id === n.f.id ? s : x)); if (peekList[peekAt] === s) showPeek(); }
   if (gridOf) drawGrid();
+  embedSoon();
   if (n.was && n.f === n.was.f) return; // solo letta
   const back = () => {
     if (!n.was) return void deleteFile(nowFile(n.f));
@@ -1075,19 +1078,20 @@ noteBox.onclose = async () => {
   };
   const body = noteBlob(n), o = n.was && body && originalOf(n.f), changed = o && !(await sameBytes(n.was.blob, await body));
   if (!changed) return toast(n.was ? 'Nota salvata' : `Nota salvata: ${n.f.name}`, back);
-  if (o.repo === D.ID) return toast('Nota salvata qui. L’originale sul telefono non cambia.', back);
+  const phone = o.repo === D.ID;
+  if (phone && !D.state.write) return toast('Nota salvata qui. Per cambiare anche l’originale sul telefono serve l’APK 1.25.0.', back);
   askBoth({
-    title: 'Aggiornare anche l’originale?', kept: 'Le modifiche restano nella copia qui.', only: 'Solo la copia qui', text: `La nota viene da ${o.source.origin.where}. Su Seafile la versione di prima resta nella cronologia del file.`,
-    copy: (did) => toast(did ? 'Salvata qui e su Seafile' : 'Nota salvata', did ? undefined : back),
+    title: 'Aggiornare anche l’originale?', kept: 'Le modifiche restano nella copia qui.', only: 'Solo la copia qui', text: `La nota viene da ${o.source.origin.where}. ${phone ? 'Il testo di prima viene sostituito.' : 'Su Seafile la versione di prima resta nella cronologia del file.'}`,
+    copy: (did) => toast(did ? phone ? 'Salvata qui e nell’originale' : 'Salvata qui e su Seafile' : 'Nota salvata', did ? undefined : back),
     original: async () => {
-      const dir = o.dir, at = async () => (await S.folder(o.repo, dir)).find((x) => !x.dir && x.name === o.name), now = await at();
+      const dir = o.dir, at = async () => (phone ? D.find(o.path) : (await S.folder(o.repo, dir)).find((x) => !x.dir && x.name === o.name)), now = await at();
       if (!now) throw Object.assign(new Error('manca'), { code: 'GONE' });
       const src = nowFile(n.f).src, state = O.compare(src, now);
-      if (state === 'changed' || (state === 'maybe' && !(await sameBytes(await S.download(o.repo, o.path, now.size), n.was.blob)))) throw Object.assign(new Error('cambiato'), { code: 'NEWER' });
-      await S.update(o.repo, o.path, await body);
-      const x = await at() ?? now;
+      if (state === 'changed' || (state === 'maybe' && !(await sameBytes(phone ? await D.read(o.path) : await S.download(o.repo, o.path, now.size), n.was.blob)))) throw Object.assign(new Error('cambiato'), { code: 'NEWER' });
+      const x = phone ? { ...now, ...await D.write(o.path, await A.toCache(await body, A.cleanName(o.name)), now) } : (await S.update(o.repo, o.path, await body), await at() ?? now);
+      if (inFiles()) T.setInside(o.repo + o.path, { d: true });
       await serial(async () => { const f = nowFile(n.f), next = { ...f, src: O.clean({ ...f.src, size: x.size, time: x.time, id: x.id, skip: undefined }) }; await db.putFile(next); putFiles([next]); checks.delete(next.id); });
-      resync();
+      if (!phone) resync();
     },
   });
 };
@@ -1141,7 +1145,9 @@ function retag(items, add, del) {
   }
   const put = (which) => {
     T.set([...keys.values()].map((k) => ({ ...k, tags: k[which] })));
-    const next = (f) => { const t = ids.get(f.id)?.[which]; if (!t) return f; const { tags, ...rest } = f; return { ...rest, ...(t.length && { tags: t }) }; };
+    const on = inFiles();
+    if (on) for (const k of keys.keys()) T.setInside(k, { ...T.insideOf(k), d: true, x: undefined });
+    const next = (f) => { const t = ids.get(f.id)?.[which]; if (!t) return f; const { tags, ...rest } = f; return { ...rest, ...(t.length && { tags: t }), ...(on && { inside: { ...(f.inside?.w && { w: f.inside.w }), d: true } }) }; };
     for (const n of freshFiles) if (ids.has(n.meta.id)) n.meta = next(n.meta);
     atts = atts.map(next);
     const list = files.filter((f) => ids.has(f.id)).map(next);
@@ -1152,9 +1158,135 @@ function retag(items, add, del) {
     if (sheet.open) renderAtts();
     redrawSea(true);
     if (peek.open && infoOpen) drawInfo();
+    embedSoon();
   };
   put('tags');
   return () => put('was');
+}
+/* Tag scritti dentro i file (opzione avanzata). Si scrivono poco dopo ogni modifica; quelli che non si raggiungono, più tardi. */
+const inFiles = () => localStorage.getItem('tag-nei-file') === 'si';
+const EMBED_MAX = 25 * 2 ** 20, WHY = { format: 'questo formato non lo permette', odd: 'il file ha una struttura insolita', locked: 'il PDF è protetto', signed: 'il PDF è firmato', big: 'il file è troppo grande', GONE: 'il file non è più al suo posto', apk: 'per i file del telefono serve l’APK 1.25.0', net: 'Seafile non risponde', login: 'Seafile non è collegato' };
+const whyNot = (c) => WHY[c] ?? (ORIGINAL_ERRORS[c] ? 'il file non si lascia modificare' : 'non ci riesco ora');
+const sameIn = (f) => T.alike(f.tags, f.inside?.w);
+// Da scrivere: gli originali, poi le copie. Le immagini dei todo (shot) restano fuori: l'app le tiene in un suo formato.
+const embedList = (all) => [...T.behind().filter(([, , i]) => all || (i.d && !i.x)).map(([key]) => ({ key })), ...files.filter((f) => !f.gone && !f.shot && !sameIn(f) && (all || (f.inside?.d && !f.inside.x))).map((f) => ({ id: f.id }))];
+let embedAt = 0, embedding = false, embedWhy = null, embedWait = 0;
+function embedSoon(ms = 2500) { clearTimeout(embedAt); if (inFiles()) embedAt = setTimeout(() => embedAll().catch(console.warn), ms); }
+async function embedAll() {
+  if (embedding || !inFiles()) return;
+  if (note || changing || tagger.open) return embedSoon(3000);
+  embedding = true;
+  embedWhy = null;
+  const tried = new Set();
+  let done = 0;
+  try {
+    for (let x; (x = embedList().find((i) => !tried.has(i.key ?? i.id)));) {
+      if (note || changing || !inFiles()) break;
+      tried.add(x.key ?? x.id);
+      drawEmbed(tried.size);
+      try { await (x.key ? embedOriginal(x.key) : embedCopy(x.id)); done++; } catch (e) {
+        console.warn(e);
+        const code = e.code ?? 'FAILED';
+        if (['format', 'odd', 'locked', 'signed', 'big'].includes(code)) { // inutile riprovare finché i tag non cambiano
+          if (x.key) T.setInside(x.key, { ...T.insideOf(x.key), x: code }); else await serial(async () => keepInside(x.id, (i) => ({ ...i, x: code })));
+        } else embedWhy = code;
+      }
+    }
+  } finally {
+    embedding = false;
+    drawEmbed();
+    if (done && !topDialog()) render();
+    if (peek.open && infoOpen) drawInfo();
+  }
+  const left = embedList();
+  if (!left.length) { embedWait = 0; return; }
+  // Restano quelli che ora non si raggiungono: si riprova sempre più di rado, e a ogni avvio.
+  embedSoon(left.some((i) => !tried.has(i.key ?? i.id)) ? 3000 : (embedWait = Math.min(36e5, (embedWait || 3e4) * 4)));
+}
+// Dentro serial.
+async function keepInside(id, edit, more = {}, blob = null) {
+  const f = files.find((x) => x.id === id);
+  if (!f) return;
+  const { inside: was, ...rest } = f, i = T.inside(edit(was ?? {})), next = { ...rest, ...(i && { inside: i }), ...more };
+  if (blob) await db.addFile(next, blob); else await db.putFile(next);
+  putFiles([next]);
+}
+const wrote = (tags, now) => (i) => ({ w: tags, ...(i.d && !T.alike(tags, now) && { d: true }) });
+async function embedCopy(id) {
+  const f = files.find((x) => x.id === id), tags = f.tags ?? [], old = await db.blob(id);
+  if (!old) throw Object.assign(new Error('manca'), { code: 'odd' });
+  const made = await E.embed(old, f, tags, f.inside?.w ?? []);
+  await serial(async () => {
+    const now = files.find((x) => x.id === id);
+    if (!now || now.edited !== f.edited || now.size !== f.size) return; // cambiato intanto: al prossimo giro
+    await keepInside(id, wrote(tags, now.tags), made ? { size: made.size, edited: Date.now() } : {}, made);
+  });
+}
+async function embedOriginal(key) {
+  const cut = key.indexOf('/'), id = key.slice(0, cut), p = key.slice(cut), dir = dirOf(p), name = p.slice(dir.length), phone = id === D.ID, no = (code) => { throw Object.assign(new Error(code), { code }); };
+  if (!E.formatOf({ name })) no('format');
+  if (phone ? !(D.available && D.state.write) : !S.account()) no(phone ? 'apk' : 'login');
+  if (phone) { await D.refresh(); if (!D.state.granted) no('DENIED'); }
+  const look = async () => (phone ? D.find(p) : (await S.folder(id, dir)).find((x) => !x.dir && x.name === name)), x = await look() ?? no('GONE');
+  if (x.size > EMBED_MAX) no('big');
+  const tags = T.of(key), blob = phone ? await D.read(p) : await S.download(id, p, x.size), made = await E.embed(blob, { name }, tags, T.insideOf(key)?.w ?? []), done = () => T.setInside(key, wrote(tags, T.of(key))(T.insideOf(key) ?? {}));
+  if (!made) return done();
+  // Le copie identiche all'originale lo restano. Delle altre si aggiorna solo il ricordo di com'era l'originale.
+  const twins = new Set(), known = new Set();
+  for (const f of copiesOf(key)) {
+    const how = O.compare(f.src, x), b = await db.blob(f.id), twin = !!b && b.size === blob.size && await sameBytes(b, blob);
+    if (twin) twins.add(f.id);
+    if (twin || how === 'same') known.add(f.id);
+  }
+  let error = null, after = null;
+  const free = await manyOriginals(async () => {
+    try {
+      if (phone) after = await D.write(p, await A.toCache(made, A.cleanName(name)), x, true);
+      else {
+        const now = await look();
+        if (!now || O.compare({ size: x.size, time: x.time, id: x.id }, now) !== 'same') no('NEWER');
+        await S.update(id, p, made);
+        after = await look() ?? no('GONE');
+      }
+      done();
+      const at = phone ? PHONE : { id, name: libOf(id)?.name ?? 'Libreria', encrypted: !!libOf(id)?.encrypted }, was = picked.has(key), fresh = { ...x, ...after, name, dir: false };
+      listChanged(at, dir, name, fresh);
+      if (was) picked.set(key, pickOf(at, p, fresh));
+    } catch (e) { error = e; }
+  });
+  if (free === false) no('busy');
+  if (error) throw error;
+  await serial(async () => {
+    for (const f of files.filter((c) => known.has(c.id))) {
+      const src = O.clean({ ...f.src, size: after.size, time: after.time, id: after.id, skip: undefined });
+      if (twins.has(f.id) && f.size === blob.size) await keepInside(f.id, wrote(tags, f.tags), { src, size: made.size, edited: Date.now() }, made);
+      else { const next = { ...f, src }; await db.putFile(next); putFiles([next]); }
+    }
+  });
+}
+function drawEmbed(now) {
+  $('tag-in').checked = inFiles();
+  $('tag-in-more').hidden = !inFiles();
+  if (!inFiles()) return;
+  // Una copia e il suo originale contano per uno.
+  const count = (list) => { const at = (i) => { const s = files.find((f) => f.id === i.id)?.src; return i.key ?? (s ? s.repo + s.path : i.id); }; return new Set(list.map(at)).size; };
+  const wait = count(embedList()), old = count(embedList(true).filter((i) => { const s = i.key ? T.insideOf(i.key) : files.find((f) => f.id === i.id)?.inside; return !s?.d && !s?.x; })), no = count([...T.behind().filter(([, , i]) => i.x).map(([key]) => ({ key })), ...files.filter((f) => !f.gone && f.inside?.x && !sameIn(f))]);
+  $('tag-in-state').textContent = [now ? `Scrivo i tag nei file, ne mancano ${wait}…` : wait ? `${files_(wait)} in attesa${embedWhy ? `: ${whyNot(embedWhy)}` : ''}. Riprovo da solo.` : 'Ogni nuovo tag viene scritto anche nel file.', no && `${files_(no)} no, perché il formato non lo permette o il file è protetto.`].filter(Boolean).join(' ');
+  $('tag-in-all').hidden = !old || !!now;
+  $('tag-in-all').textContent = `Scrivi anche ${old === 1 ? 'nel file già taggato' : `nei ${old} file già taggati`}`;
+}
+$('tag-in').onchange = () => { localStorage.setItem('tag-nei-file', $('tag-in').checked ? 'si' : 'no'); drawEmbed(); embedSoon(); };
+$('tag-in-all').onclick = () => serial(async () => {
+  for (const i of embedList(true)) if (i.key) T.setInside(i.key, { ...T.insideOf(i.key), d: true }); else await keepInside(i.id, (x) => ({ ...x, d: true }));
+  drawEmbed();
+  embedSoon(0);
+});
+// Per i dettagli dell'anteprima.
+function insideText(s) {
+  const f = s.file && nowFile(s.file), i = s.origin ? T.insideOf(s.origin.key) : f?.inside, now = tagsOfSource(s);
+  if (f?.shot) return inFiles() && now.length ? 'Solo nell’app: è un’immagine del todo' : null;
+  if (!inFiles() || (!now.length && !i)) return null;
+  return T.alike(now, i?.w) ? 'Scritti anche nel file' : i?.x ? `Solo nell’app: ${whyNot(i.x)}` : i?.d ? 'Da scrivere nel file' : 'Solo nell’app';
 }
 const tagger = $('tagger');
 let tagJob = null; // { items, did, picks: [{ name, was, on }] }, was e on: true, false o null (solo alcuni)
@@ -1459,7 +1591,7 @@ async function updateCopies(list) {
       await serial(async () => {
         const now = files.find((x) => x.id === f.id);
         if (!now?.src || now.src.path !== f.src.path || now.src.repo !== f.src.repo) return;
-        const next = { ...now, size: meta.size, type: meta.type, src: O.clean({ ...now.src, size: meta.size, time: c.x.time, id: c.x.id, skip: undefined }) };
+        const { inside: _, ...kept } = now, i = T.insideOf(f.src.repo + f.src.path), next = { ...kept, ...(i && { inside: i }), size: meta.size, type: meta.type, src: O.clean({ ...now.src, size: meta.size, time: c.x.time, id: c.x.id, skip: undefined }) };
         await db.addFile(next, blob);
         putFiles([next]);
         checks.delete(f.id);
@@ -1698,6 +1830,7 @@ async function drawInfo() {
     const rel = f && folders.find((d) => d.id === f.folder), rows = [
       ['Nome', src.name],
       ['Tag', (() => { const t = tagsOfSource(src), b = el('button', 'text', t.length ? 'Modifica' : 'Aggiungi'); b.type = 'button'; b.onclick = tagPeek; const s = el('span'); s.append(...tagLine(t), b); return s; })()],
+      ['Tag nel file', insideText(src)],
       ['Tipo', A.ext(src.name) + (src.type && src.type !== 'application/octet-stream' ? `, ${src.type}` : '')],
       ['Dimensione', A.fmtSize(src.size)],
       ['Risoluzione', px && `${px[0]} × ${px[1]}${px[0] * px[1] >= 1e6 ? ` (${(px[0] * px[1] / 1e6).toLocaleString('it-IT', { maximumFractionDigits: 1 })} megapixel)` : ''}`],
@@ -2582,6 +2715,7 @@ async function renderSettings() {
   $('web-note').hidden = isNative;
   $('about').textContent = isNative ? 'I dati restano sul telefono. Se usi il backup di Google, Android può includere i todo.' : 'I tuoi dati restano su questo dispositivo.';
   renderReading();
+  drawEmbed();
   renderSeaState();
   const ok = await allowed();
   $('notify-state').textContent = ok ? 'Attive' : 'Disattivate: non vedrai né scadenze né todo fissati.';
@@ -2951,7 +3085,7 @@ function relationSink() {
 async function takeFiles(list, sink, src) { // src: da dove viene, se si sa (vedi origin.js)
   for (const file of list) {
     let n;
-    try { n = await A.fromFile(file); if (src) { n.meta.src = src; const t = T.of(src.repo + src.path); if (t.length) n.meta.tags = t; } } catch (e) {
+    try { n = await A.fromFile(file); if (src) { n.meta.src = src; const t = T.of(src.repo + src.path); if (t.length) n.meta.tags = t; const i = T.insideOf(src.repo + src.path); if (i) n.meta.inside = i; } } catch (e) {
       console.warn(e);
       sink.fail(e instanceof RangeError ? `"${A.cleanName(file.name)}" è troppo grande: il massimo è 50 MB.` : 'Non riesco a leggere questo file. Prova con un altro.');
       continue;
@@ -4234,6 +4368,7 @@ async function start() {
   if (isNative) A.cleanCache().catch(console.warn);
   await takeInbox().catch(console.warn);
   await load();
+  embedSoon(8000); // quelli rimasti in attesa
   if (isNative) await readApk();
   await takeArrivals();
   await sendRules().catch(console.warn);

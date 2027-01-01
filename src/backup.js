@@ -6,7 +6,7 @@ import { cleanDirs } from './folders.js';
 import { cleanName } from './files.js';
 import { clean, extras } from './people.js';
 import { cleanPlace } from './arrivals.js';
-import { clean as cleanTags, read as readTags, readColors } from './tags.js';
+import { clean as cleanTags, inside as cleanInside, read as readTags, readColors } from './tags.js';
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
 const num = (v) => (Number.isFinite(v) ? v : null);
 const FAIRMAIL = /^https:\/\/link\.fairemail\.net\/#\d+$/;
@@ -101,6 +101,7 @@ export async function unpack(file) {
     ...(num(f.edited) && { edited: f.edited }),
     ...(str(f.dir, 100) && { dir: str(f.dir, 100) }),
     ...(cleanTags(f.tags).length && { tags: cleanTags(f.tags) }),
+    ...(cleanInside(f.inside) && { inside: cleanInside(f.inside) }),
     ...(cleanSrc(f.src) && { src: cleanSrc(f.src) }),
     id: f.id, name: cleanName(f.name), type: /^[\w.+-]+\/[\w.+-]+$/.test(f.type) ? f.type : 'application/octet-stream', size: f.blob.size,
     addedAt: num(f.addedAt) ?? Date.now(), todo: str(f.todo, 100), title: str(f.title, 300), folder: folderIds.has(f.folder) ? f.folder : null, blob: f.blob,

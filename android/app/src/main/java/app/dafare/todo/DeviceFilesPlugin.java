@@ -41,7 +41,7 @@ import java.util.concurrent.Executors;
 
 /**
  * Elenca i file del telefono per la schermata "Aggiungi file", dall'archivio che Android tiene già aggiornato (MediaStore).
- * L'accesso si dà nelle impostazioni di sistema, solo se l'utente lo chiede. I file cambiano solo se è lui a rinominarli, spostarli, copiarli o eliminarli.
+ * L'accesso si dà nelle impostazioni di sistema, solo se l'utente lo chiede. I file cambiano solo se è lui a rinominarli, spostarli, copiarli, modificarli o eliminarli.
  */
 @CapacitorPlugin(name = "DeviceFiles", permissions = @Permission(alias = "files", strings = { Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE }))
 public class DeviceFilesPlugin extends Plugin {
@@ -55,7 +55,7 @@ public class DeviceFilesPlugin extends Plugin {
 
     @PluginMethod
     public void state(PluginCall call) {
-        call.resolve(new JSObject().put("granted", granted()).put("edit", true).put("move", true).put("hidden", true).put("trash", Build.VERSION.SDK_INT >= 30));
+        call.resolve(new JSObject().put("granted", granted()).put("edit", true).put("move", true).put("hidden", true).put("write", true).put("trash", Build.VERSION.SDK_INT >= 30));
     }
 
     @PluginMethod
@@ -235,6 +235,18 @@ public class DeviceFilesPlugin extends Plugin {
             File[] all = dir.listFiles();
             if (all != null) for (File f : all) if ((hidden || !f.getName().startsWith(".")) && f.isDirectory()) names.put(f.getName());
             return new JSObject().put("names", names);
+        });
+    }
+
+    /** Un contenuto nuovo per un file che c'è già. from è una copia pronta nella cache dell'app. */
+    @PluginMethod
+    public void write(PluginCall call) {
+        change(transfers, call, () -> {
+            File to = file(call.getString("path")), from = new File(String.valueOf(Uri.parse(call.getString("from", "")).getPath())).getCanonicalFile();
+            if (!from.getPath().startsWith(getContext().getCacheDir().getCanonicalPath() + "/") || !from.isFile()) throw new Refused("DENIED");
+            Transfer.replace(from, to, call.getData().optLong("size", -1), call.getData().optLong("time", -1), call.getBoolean("keep", false));
+            scan(to);
+            return new JSObject().put("size", to.length()).put("time", to.lastModified() / 1000);
         });
     }
 

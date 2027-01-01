@@ -237,4 +237,25 @@ public class DeviceFilesTest {
         assertTrue(Transfer.upload(made("Da telefono è & 100%.txt", "ciao"), up, "/").startsWith("Da telefono è & 100%"));
         assertEquals(Long.parseLong(System.getenv("SEA_SIZE")), Transfer.download(down, tmp.newFolder("v"), "v", Long.parseLong(System.getenv("SEA_SIZE"))).length());
     }
+
+    @Test
+    public void contenutoNuovo() throws Exception {
+        File dir = tmp.newFolder("foto"), to = new File(dir, "a.jpg"), from = tmp.newFile("nuovo");
+        java.nio.file.Files.write(to.toPath(), new byte[] { 1, 2, 3 });
+        java.nio.file.Files.write(from.toPath(), new byte[] { 9, 8, 7, 6 });
+        assertTrue(to.setLastModified(1_700_000_000_000L));
+        for (long[] bad : new long[][] { { 4, 1_700_000_000L }, { 3, 1_700_000_001L } }) {
+            DeviceFilesPlugin.Refused e = assertThrows(DeviceFilesPlugin.Refused.class, () -> Transfer.replace(from, to, bad[0], bad[1], true));
+            assertEquals("NEWER", e.getMessage());
+            assertEquals(3, to.length());
+        }
+        Transfer.replace(from, to, 3, 1_700_000_000L, true);
+        assertArrayEquals(new byte[] { 9, 8, 7, 6 }, java.nio.file.Files.readAllBytes(to.toPath()));
+        assertEquals(1_700_000_000_000L, to.lastModified());
+        Transfer.replace(from, to, 4, 1_700_000_000L, false);
+        assertTrue(to.lastModified() > 1_700_000_000_000L);
+        assertArrayEquals(new String[] { "a.jpg" }, dir.list());
+        assertTrue(from.exists());
+        assertEquals("GONE", assertThrows(DeviceFilesPlugin.Refused.class, () -> Transfer.replace(from, new File(dir, "no"), 1, 1, true)).getMessage());
+    }
 }

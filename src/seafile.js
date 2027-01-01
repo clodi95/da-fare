@@ -204,18 +204,19 @@ export async function upload(repo, dir, send) {
 export async function update(repo, path, blob) {
   const link = await api(`repos/${repo}/update-link/?p=${encodeURIComponent(path.slice(0, path.lastIndexOf('/') + 1))}`);
   if (!/^https?:\/\//.test(link)) throw new SeaError('server');
-  const bytes = isNative && btoa(Array.from(new Uint8Array(await blob.arrayBuffer()), (c) => String.fromCharCode(c)).join(''));
+  const bytes = isNative && await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+  links.delete(repo + path); // l'indirizzo di prima porta al contenuto di prima
   await eitherWay(sameHttps(link), async (url) => {
     let status;
     try {
       if (isNative) {
         const edge = `----nota${crypto.randomUUID()}`; // il nome vero sta in target_file: qui il telefono scriverebbe male gli accenti
         ({ status } = await CapacitorHttp.request({ url, method: 'POST', headers: { 'Content-Type': `multipart/form-data; boundary=${edge}` }, dataType: 'formData', connectTimeout: 12000, readTimeout: 60000,
-          data: [{ key: 'target_file', value: path, type: 'string' }, { key: 'file', value: bytes, type: 'base64File', contentType: 'text/markdown', fileName: 'nota.md' }] }));
+          data: [{ key: 'target_file', value: path, type: 'string' }, { key: 'file', value: bytes, type: 'base64File', contentType: blob.type || 'application/octet-stream', fileName: 'file' }] }));
       } else {
         const f = new FormData();
         f.append('target_file', path);
-        f.append('file', blob, 'nota.md');
+        f.append('file', blob, 'file');
         ({ status } = await fetch(url, { method: 'POST', body: f, credentials: 'omit' }));
       }
     } catch (e) { console.warn(e); throw new SeaError('net'); }

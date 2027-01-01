@@ -1,6 +1,7 @@
 // Note in Markdown: dal testo ai nodi della pagina, e i comandi per scriverle.
 // I nodi si creano uno per uno dai pezzi riconosciuti da marked: l'HTML scritto in una nota resta testo, non si esegue mai.
 import { lexer } from 'marked';
+import { bodyOf } from './embed.js';
 export const isNote = ({ name = '', type = '' }) => type === 'text/markdown' || /\.(md|markdown)$/i.test(name);
 const safe = (href) => (/^(https?:|mailto:|tel:|geo:)/i.test(href ?? '') ? href : null);
 const plainOf = (s) => (/&[#\w]+;/.test(s) ? new DOMParser().parseFromString(`x${s.replace(/</g, '&lt;')}`, 'text/html').documentElement.textContent.slice(1) : s);
@@ -63,7 +64,7 @@ export function draw(text, onTask) {
       default: return document.createTextNode(t.raw ?? ''); // html compreso
     }
   };
-  add(root, lexer(text, { gfm: true, breaks: true }));
+  add(root, lexer(bodyOf(text), { gfm: true, breaks: true }));
   // Le caselle nell'ordine in cui si vedono. Si possono toccare solo se corrispondono una a una alle righe del testo.
   boxes.push(...root.querySelectorAll('li.task input'));
   if (onTask && boxes.length === taskLines(text).length) boxes.forEach((b, n) => { b.disabled = false; b.onchange = () => onTask(n); });
@@ -103,7 +104,7 @@ export function enter(text, a, b) {
 }
 // Il nome di una nota senza nome: la sua prima riga.
 export function titleOf(text, now = Date.now()) {
-  const line = text.split('\n').map((l) => l.replace(ANY, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`~#\\/:"<>|?]+/g, ' ').replace(/\s+/g, ' ').trim()).find(Boolean);
+  const line = bodyOf(text).split('\n').map((l) => l.replace(ANY, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`~#\\/:"<>|?]+/g, ' ').replace(/\s+/g, ' ').trim()).find(Boolean);
   return line ? [...line].slice(0, 50).join('').trim() : `Nota del ${new Date(now).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })}`;
 }
 // Due tasti per passare dalla vista formattata al testo.
