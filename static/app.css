@@ -147,14 +147,14 @@ legend { font-weight: 700; padding: 0 0 .5rem; }
 textarea, select, input[type=text], input[type=search], input[type=password], input[type=number], input[type=date], input[type=time] { width: 100%; min-height: 52px; border: 1.5px solid var(--line); border-radius: 12px; padding: .7rem .7rem; background: var(--bg); }
 textarea { resize: none; field-sizing: content; max-height: 30vh; display: block; }
 .wheels { display: flex; align-items: center; gap: .5rem; position: relative; padding: 0 1rem; margin-bottom: 1rem; border: 1.5px solid var(--line); border-radius: 12px; background: var(--bg); }
-.wheels::before { content: ''; position: absolute; inset: 3.75rem .375rem; border-radius: 9px; background: var(--panel); border: 1.5px solid var(--line); }
+.wheels::before { content: ''; position: absolute; inset: 5.5rem .375rem; border-radius: 9px; background: var(--panel); border: 1.5px solid var(--line); }
 .wheels > * { position: relative; }
-.wheels > span { font-weight: 700; font-size: 1.25rem; }
-.wheel { flex: 2; height: 11.25rem; padding: 3.75rem 0; overflow-y: scroll; overscroll-behavior: contain; scroll-snap-type: y mandatory; scrollbar-width: none; text-align: center; user-select: none; -webkit-user-select: none; cursor: grab; border-radius: 9px; mask-image: linear-gradient(transparent, #000 35% 65%, transparent); -webkit-mask-image: linear-gradient(transparent, #000 35% 65%, transparent); }
+.wheels > span { font-weight: 700; }
+.wheel { flex: 2; height: 13.75rem; padding: 5.5rem 0; overflow-y: scroll; overscroll-behavior: contain; scroll-snap-type: y mandatory; scrollbar-width: none; text-align: center; user-select: none; -webkit-user-select: none; cursor: grab; border-radius: 9px; mask-image: linear-gradient(rgb(0 0 0 / .3), #000 40% 60%, rgb(0 0 0 / .3)); -webkit-mask-image: linear-gradient(rgb(0 0 0 / .3), #000 40% 60%, rgb(0 0 0 / .3)); }
 .wheel::-webkit-scrollbar { display: none; }
 .wheel.unit { flex: 3; }
-.wheel div { height: 3.75rem; line-height: 3.75rem; white-space: nowrap; scroll-snap-align: center; color: var(--soft); font-size: 1.4rem; font-variant-numeric: tabular-nums; }
-.wheel .on { color: var(--ink); font-weight: 700; font-size: 1.75rem; }
+.wheel div { height: 2.75rem; line-height: 2.75rem; white-space: nowrap; scroll-snap-align: center; color: var(--soft); font-size: 1.125rem; font-variant-numeric: tabular-nums; }
+.wheel .on { color: var(--ink); font-weight: 700; font-size: 1.3rem; }
 .chip { border: 1.5px solid var(--line); border-radius: 99px; min-height: 44px; padding: 0 1rem; font-weight: 600; font-size: .95rem; }
 .chip:active { background: var(--line); }
 .when { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }

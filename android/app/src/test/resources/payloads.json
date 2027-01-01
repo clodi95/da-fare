@@ -28,9 +28,9 @@
     }
   ],
   "pin": {
-    "id": 1920572314,
+    "id": 1533908452,
     "title": "Comprare il latte",
-    "body": "Scade oggi alle 15:46",
+    "body": "Scade oggi alle 15:49",
     "channelId": "fissati",
     "actionTypeId": "pin",
     "ongoing": true,
@@ -38,23 +38,23 @@
     "isExactNotification": false,
     "group": "fissati",
     "extra": {
-      "id": "ce197298-4143-43da-a613-70011e4bcf98"
+      "id": "7e7f19f3-6a50-4e37-bac7-833cf2061ea8"
     }
   },
   "reminder": {
-    "id": 1920572315,
+    "id": 1533908453,
     "title": "Comprare il latte",
-    "body": "Scadenza: oggi alle 15:46",
+    "body": "Scadenza: oggi alle 15:49",
     "largeBody": "Comprare il latte",
     "channelId": "scadenze",
     "actionTypeId": "rem",
     "autoCancel": true,
     "schedule": {
-      "at": "2027-01-01T15:46:00.000Z",
+      "at": "2027-01-01T15:49:00.000Z",
       "allowWhileIdle": true
     },
     "extra": {
-      "id": "ce197298-4143-43da-a613-70011e4bcf98"
+      "id": "7e7f19f3-6a50-4e37-bac7-833cf2061ea8"
     }
   }
 }
