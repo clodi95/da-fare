@@ -21,6 +21,7 @@ import { fromShare, sourceOf } from './mail.js';
 import * as N from './arrivals.js';
 import * as R from './bulk.js';
 import * as O from './origin.js';
+import { outdated } from './apk.js';
 
 const isNative = Capacitor.isNativePlatform();
 const $ = (id) => document.getElementById(id);
@@ -2110,11 +2111,22 @@ const autoUpdate = () => localStorage.getItem('aggiorna') !== 'no';
 let outside = false, checkedAt = 0; // outside: si sta scegliendo un file o un'impostazione fuori dall'app
 const leaving = () => { outside = true; };
 const applyUpdate = async () => (await Update.apply({ running: __BUILD__ })).applied;
+let apk = null, old = null; // APK installato, e cosa gli manca (null = va bene)
+async function readApk() {
+  try { apk = await App.getInfo(); old = outdated(apk); } catch (e) { console.warn(e); }
+}
+function renderApk() {
+  $('u-apk').hidden = !old;
+  if (!old) return;
+  $('u-apk-title').textContent = `Serve il nuovo APK ${old.version}`;
+  $('u-apk-text').textContent = `Hai installato l’APK ${old.installed}. Il resto dell’app è aggiornato, ma finché non installi il nuovo mancano:`;
+  $('u-apk-list').replaceChildren(...old.missing.map((t) => el('li', '', t)));
+}
 async function checkUpdate(byHand) {
   if (!byHand && (!autoUpdate() || Date.now() - checkedAt < 36e5)) return;
   checkedAt = Date.now();
   if (byHand) $('u-state').textContent = 'Cerco…';
-  let text = 'Hai già l’ultima versione.';
+  let text = old ? `Da sola l’app non può aggiornarsi oltre: serve l’APK ${old.version}.` : 'Hai già l’ultima versione.';
   try {
     const r = await Update.check();
     if (r.status === 'native') text = `La versione ${r.version} richiede un nuovo APK.`;
@@ -2136,7 +2148,7 @@ $('updates').hidden = !isNative;
 function sayUpdated() {
   const before = localStorage.getItem('versione');
   localStorage.setItem('versione', __APP_VERSION__);
-  if (before && before !== __APP_VERSION__) toast(`App aggiornata alla versione ${__APP_VERSION__}`);
+  if (before && before !== __APP_VERSION__) toast(`App aggiornata alla versione ${__APP_VERSION__}${old ? `. Serve anche l’APK ${old.version}: vedi Impostazioni` : ''}`);
 }
 
 /* ---------- sezione Impostazioni ---------- */
@@ -2157,7 +2169,8 @@ for (const r of document.querySelectorAll('[name=tema]')) {
 applyTheme();
 
 async function renderSettings() {
-  $('version').textContent = `Versione ${__APP_VERSION__}`;
+  $('version').textContent = `Versione ${__APP_VERSION__}${apk ? `, APK ${apk.version}` : ''}`;
+  renderApk();
   $('web-note').hidden = isNative;
   $('about').textContent = isNative ? 'I dati restano sul telefono. Se usi il backup di Google, Android può includere i todo.' : 'I tuoi dati restano su questo dispositivo.';
   renderReading();
@@ -3710,6 +3723,7 @@ async function start() {
   if (isNative) A.cleanCache().catch(console.warn);
   await takeInbox().catch(console.warn);
   await load();
+  if (isNative) await readApk();
   await takeArrivals();
   await sendRules().catch(console.warn);
   render();

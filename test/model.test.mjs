@@ -343,3 +343,13 @@ test('gruppi e ordini delle notifiche', () => {
   assert.deepEqual([go({}), go({ g1: 'app' }), go({ g1: 'app', g2: 'day', s1: 'old' }), go({ g1: 'day', g2: 'app', s1: 'title' }), go({ s1: 'title', s2: 'recent' })], ['aCbd', 'Cdab', 'dCba', 'Cadb', 'abCd']); // come HistoryStore
   assert.deepEqual(N.viewOf({ g1: 'app', g2: 'app', s1: 'x', s2: 'old' }, { g1: 'day' }), { g1: 'app', g2: '', s1: 'recent', s2: 'old' });
 });
+
+test('APK installato e APK richiesto', async () => {
+  const { APKS, outdated } = await import('../src/apk.js'), { readFile } = await import('node:fs/promises');
+  const g = await readFile('android/app/build.gradle', 'utf8'), last = APKS.at(-1);
+  assert.deepEqual([last.code, last.version], [+/versionCode (\d+)/.exec(g)[1], /versionName "(.+)"/.exec(g)[1]]);
+  assert.equal(outdated({ build: String(last.code), version: last.version }), null);
+  assert.equal(outdated(null), null);
+  const o = outdated({ build: '16', version: '1.15' }, APKS.filter((a) => a.code < 21));
+  assert.deepEqual([o.version, o.installed, o.missing.length, o.missing[0]], ['1.19', '1.15', 2, 'spostare e copiare i file del telefono']);
+});

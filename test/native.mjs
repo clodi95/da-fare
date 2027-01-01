@@ -14,7 +14,7 @@ const browser = await chromium.launch({ executablePath: process.env.PW_EXE });
 const p = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'it-IT' });
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
 await p.addInitScript(() => {
-  const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['writeFile', 'appendFile', 'readdir', 'rmdir'], FileOpen: ['open'], Arrivals: ['state', 'configure', 'openAccess', 'openInfo', 'apps', 'list', 'remove', 'putBack', 'rules', 'history', 'older', 'past', 'forget', 'restore', 'links', 'open'], Update: ['check', 'apply', 'ready'], Contacts: ['list', 'photo', 'photos'], Share: ['share'], SystemBars: ['setStyle'] };
+  const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp', 'getInfo'], Filesystem: ['writeFile', 'appendFile', 'readdir', 'rmdir'], FileOpen: ['open'], Arrivals: ['state', 'configure', 'openAccess', 'openInfo', 'apps', 'list', 'remove', 'putBack', 'rules', 'history', 'older', 'past', 'forget', 'restore', 'links', 'open'], Update: ['check', 'apply', 'ready'], Contacts: ['list', 'photo', 'photos'], Share: ['share'], SystemBars: ['setStyle'] };
   window.androidBridge = {}; window.shown = new Map(); window.pending = new Map(); window.calls = []; window.prefs = {}; window.cb = {}; window.perm = 'prompt'; window.noApp = false; window.arr = { granted: false, on: false, all: true, except: [], items: [] }; window.upd = { status: 'none', version: '1' };
   window.Capacitor = {
     PluginHeaders: Object.entries(P).map(([name, ms]) => ({ name, methods: [...ms.map((n) => ({ name: n, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }, { name: 'removeListener' }] })),
@@ -46,6 +46,7 @@ await p.addInitScript(() => {
       if (pl === 'Contacts' && m === 'photo') return { data: window.phonePics?.[o.key] ?? null };
       if (pl === 'Contacts') { if (window.noContacts) throw Object.assign(new Error('x'), { code: 'DENIED' }); return { contacts: [{ name: 'Anna Bianchi', phones: ['+41 79 123 45 67'], emails: ['anna@example.com'], key: 'kA' }, { name: 'Bruno', phones: ['091 1'], emails: [], key: 'kB' }, { name: '', phones: ['000 11'], emails: [] }] }; }
       if (pl === 'Update') return m === 'check' ? upd : m === 'apply' ? { applied: upd.status === 'ready' } : {};
+      if (m === 'getInfo') { const v = localStorage.getItem('prova-apk') ?? '21 1.22.0'; return { build: v.split(' ')[0], version: v.split(' ')[1] }; }
       if (m === 'keys') return { keys: Object.keys(prefs) };
       if (m === 'get') return { value: prefs[o.key] ?? null };
       if (m === 'remove') delete prefs[o.key];
@@ -219,6 +220,8 @@ await called('ready'); const applied = () => p.evaluate(() => calls.filter((c) =
 await p.evaluate(() => cb.resume({})); await p.evaluate(() => { upd = { status: 'ready', version: '2.0' }; }); await p.click('#u-check'); await p.waitForSelector('#u-state:text("Aggiorno")'); assert.equal(await applied(), 1);
 await p.evaluate(() => { upd = { status: 'native', version: '3.0' }; }); await p.click('#u-check'); await p.waitForSelector('#u-state:text("nuovo APK")'); await p.locator('#updates').scrollIntoViewIfNeeded(); await shot('aggiornamenti');
 await p.click('#tabs [data-view=todo]'); await p.click('#add'); await p.evaluate(() => cb.pause({})); assert.equal(await applied(), 1); await p.click('#cancel'); await p.evaluate(() => cb.pause({})); assert.equal(await applied(), 2);
+// parte web aggiornata ma APK vecchio: lo dice, e non dice mai "ultima versione"
+await p.click('#tabs [data-view=impostazioni]'); await p.evaluate(() => { upd = { status: 'none', version: '1' }; }); await p.click('#u-check'); await p.waitForSelector('#u-state:text("ultima versione")'); assert.equal(await p.isVisible('#u-apk'), false); assert.match(await p.textContent('#version'), /^Versione [\d.]+, APK 1\.22\.0$/);
 // contatti del telefono
 await p.click('#tabs [data-view=dossier]'); await p.click('#a-people'); await p.evaluate(() => { noContacts = true; }); await p.click('#from-phone'); await p.waitForSelector('#toast-text:text("Senza permesso")');
 await p.evaluate(() => { noContacts = false; }); await p.click('#from-phone'); await p.waitForSelector('#pick-list li:nth-child(3)'); await p.click('#pick-list li:has-text("000 11") label'); assert.equal(await p.textContent('#pick-save'), 'Aggiungi 2'); await p.click('#pick-save');
@@ -251,4 +254,6 @@ await p.click('#tabs [data-view=todo]'); await p.click('#add'); await p.fill('#f
 const pill = async () => p.evaluate(() => [...pending.values()].find((n) => n.title === 'Pastiglia')); await p.waitForFunction(() => [...pending.values()].some((n) => n.title === 'Pastiglia'));
 const first = await pill(); await fire(first, 'done'); await p.waitForFunction((at) => [...pending.values()].some((n) => n.title === 'Pastiglia' && n.schedule.at !== at), first.schedule.at);
 const hours = (new Date((await pill()).schedule.at) - new Date(first.schedule.at)) / 36e5; assert.ok(hours >= 23 && hours <= 25); await p.waitForSelector('#toast-text:text("Fatto. Prossima volta")');
+await p.evaluate(() => { localStorage.setItem('prova-apk', '20 1.19'); localStorage.setItem('versione', '1.0.0'); }); await p.reload(); await p.waitForSelector('#toast-text:text("Serve anche l’APK")'); await p.click('#tabs [data-view=impostazioni]'); await p.waitForSelector('#u-apk:not([hidden])');
+assert.match(await p.textContent('#u-apk-text'), /APK 1\.19\./); assert.equal(await p.locator('#u-apk-list li').count(), 4); assert.match(await p.textContent('#version'), /APK 1\.19$/); await p.click('#u-check'); await p.waitForSelector('#u-state:text("serve l’APK")'); assert.doesNotMatch(await p.textContent('#updates'), /ultima versione/); await p.locator('#updates').scrollIntoViewIfNeeded(); await shot('apk-vecchio');
 assert.deepEqual(errs, []); console.log('ponte nativo ok'); await browser.close(); srv.close();

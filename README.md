@@ -103,6 +103,8 @@ Il numero viene dalla notifica o dalla rubrica, e solo se non c'è dubbio su chi
 L'app scarica da GitHub Pages la parte web più nuova (`app/update.json` e `bundle-N.zip`) e la usa se la firma è valida: vedi `WebUpdate.java`.
 Se la versione nuova non parte, torna a quella dentro l'APK. Le modifiche in Java richiedono invece un nuovo APK.
 
+Quando serve un nuovo APK, aggiungi una voce in `src/apk.js`: chi ha quello vecchio vede in Impostazioni cosa gli manca.
+
 Le versioni sono `1.x.y`. `x` aumenta quando serve un nuovo APK, e `y` riparte da 0. Negli altri casi aumenta `y`. Il passaggio a `2` lo decide
 il proprietario. L'aggiornamento automatico non guarda questi numeri ma `build`, un intero che aumenta a ogni pubblicazione.
 

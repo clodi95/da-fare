@@ -470,3 +470,7 @@ button:disabled { opacity: .45; cursor: default; }
 #cover .chip { width: 100%; justify-content: center; margin-top: .75rem; overflow-wrap: anywhere; }
 #cover .chip:disabled { opacity: .45; }
 #cover .small { margin-top: .4rem; }
+
+#u-apk { display: grid; gap: .5rem; width: 100%; border-bottom: 1px solid var(--line); padding-bottom: .75rem; }
+#u-apk-title { font-weight: 700; color: var(--pin); }
+#u-apk-list { list-style: disc; padding-left: 1.25rem; background: none; border-radius: 0; overflow: visible; }
