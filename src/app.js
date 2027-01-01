@@ -25,6 +25,8 @@ import { outdated } from './apk.js';
 import { droppable } from './drop.js';
 import { exifIn, shotText, sizeIn } from './exif.js';
 import { zoomable } from './zoom.js';
+import * as W from './note.js';
+import { decode } from './text.js';
 import * as T from './tags.js';
 import { nearest, resizable, sizeOf } from './pinch.js';
 
@@ -964,6 +966,7 @@ $('m-share').onclick = async () => {
     await (isNative ? A.shareAll : A.shareWeb)(items);
   } catch (e) { fileFailed(e); } finally { renderMarks(); }
 };
+$('d-note').onclick = () => openNote(null);
 $('m-tag').onclick = () => openTags(marked().map((f) => ({ file: f })), toast);
 $('m-move').onclick = () => moveLocal(marked(), toast);
 function moveLocal(list, did) {
@@ -1002,6 +1005,121 @@ $('m-del').onclick = () => {
     },
   });
 };
+
+/* ---------- note in Markdown ---------- */
+// Si salvano da sole mentre si scrive. n: { f: i dati del file, o null finché la nota nuova è vuota; was: com'era all'apertura, per annullare }
+const noteBox = $('note'), noteText = $('note-text');
+let note = null, noteTimer = 0, noteView = null;
+const noteExt = (f) => /\.(md|markdown)$/i.exec(f?.name ?? '')?.[0] ?? '.md';
+async function openNote(f) {
+  let text = '', blob = null;
+  if (f) {
+    try { blob = await blobOf(f); text = decode(await blob.arrayBuffer()).replace(/^\ufeff/, ''); } catch (e) { return fileFailed(e); }
+  }
+  note = { f, fresh: !!f && freshFiles.some((n) => n.meta.id === f.id), was: f && { f, blob }, text, name: f ? f.name.replace(/\.(md|markdown)$/i, '') : '', folder: inside === F.NONE ? null : inside, dir: cwd };
+  $('note-name').value = note.name;
+  noteText.value = text;
+  $('note-tag').hidden = !f;
+  $('note-state').textContent = f ? '' : 'Si salva da sola mentre scrivi.';
+  noteView = W.switcher(!!text, showNote);
+  $('note-view').replaceChildren(noteView.node);
+  noteBox.showModal();
+  if (text) { $('note-body').scrollTop = 0; $('note-body').focus({ preventScroll: true }); } else noteText.focus();
+}
+function showNote(nice) {
+  $('note-tools').hidden = noteText.hidden = nice;
+  $('note-body').hidden = !nice;
+  if (nice) $('note-body').replaceChildren(W.draw(noteText.value, (n) => { const top = $('note-body').scrollTop; noteText.value = W.toggleTask(noteText.value, n); noteSoon(0); showNote(true); $('note-body').scrollTop = top; }));
+}
+const noteSoon = (ms = 700) => { clearTimeout(noteTimer); noteTimer = setTimeout(saveNote, ms); };
+// Risponde quando la nota è salvata. Il testo si legge subito: la finestra può chiudersi prima.
+function saveNote() {
+  clearTimeout(noteTimer);
+  const n = note, text = noteText.value, typed = $('note-name').value.trim();
+  if (!n || (text === n.text && typed === n.name) || (!n.f && !text.trim() && !typed)) return queue;
+  n.text = text;
+  n.name = typed;
+  return serial(async () => {
+    const now = n.f ? nowFile(n.f) : null, blob = new Blob([text], { type: 'text/markdown' }), name = A.cleanName((typed || W.titleOf(text)) + noteExt(now));
+    const meta = { ...(now ?? { id: crypto.randomUUID(), addedAt: Date.now(), todo: null, title: null, folder: n.folder, ...(n.dir && { dir: n.dir }) }), name, type: 'text/markdown', size: blob.size, edited: Date.now() };
+    await keepNote(n, meta, blob);
+    if (note === n) { $('note-state').textContent = 'Salvata'; $('note-tag').hidden = false; }
+  });
+}
+// Dentro serial. Un file scelto per un todo non ancora salvato resta nella scheda.
+async function keepNote(n, meta, blob) {
+  const fresh = freshFiles.find((x) => x.meta.id === meta.id);
+  if (fresh) { fresh.meta = meta; fresh.blob = blob; } else if (!n.fresh || files.some((x) => x.id === meta.id)) { await db.addFile(meta, blob); putFiles([meta]); } else return; // la scheda è stata chiusa
+  n.f = meta;
+  atts = atts.map((f) => (f.id === meta.id ? meta : f));
+}
+noteBox.onclose = async () => {
+  const n = note;
+  saveNote();
+  await queue;
+  if (note === n) note = null;
+  if (!n.f) return;
+  render();
+  if (sheet.open) renderAtts();
+  if (peek.open) { const s = localSource(n.f); peekList = peekList.map((x) => (x.file?.id === n.f.id ? s : x)); if (peekList[peekAt] === s) showPeek(); }
+  if (gridOf) drawGrid();
+  if (n.was && n.f === n.was.f) return; // solo letta
+  const back = () => {
+    if (!n.was) return void deleteFile(nowFile(n.f));
+    serial(async () => {
+      const { edited, ...now } = nowFile(n.f), { name, type, size, edited: then } = n.was.f;
+      await keepNote(n, { ...now, name, type, size, ...(then && { edited: then }) }, n.was.blob);
+      render();
+      if (sheet.open) renderAtts();
+    });
+  };
+  const body = noteBlob(n), o = n.was && body && originalOf(n.f), changed = o && !(await sameBytes(n.was.blob, await body));
+  if (!changed) return toast(n.was ? 'Nota salvata' : `Nota salvata: ${n.f.name}`, back);
+  if (o.repo === D.ID) return toast('Nota salvata qui. L’originale sul telefono non cambia.', back);
+  askBoth({
+    title: 'Aggiornare anche l’originale?', kept: 'Le modifiche restano nella copia qui.', only: 'Solo la copia qui', text: `La nota viene da ${o.source.origin.where}. Su Seafile la versione di prima resta nella cronologia del file.`,
+    copy: (did) => toast(did ? 'Salvata qui e su Seafile' : 'Nota salvata', did ? undefined : back),
+    original: async () => {
+      const dir = o.dir, at = async () => (await S.folder(o.repo, dir)).find((x) => !x.dir && x.name === o.name), now = await at();
+      if (!now) throw Object.assign(new Error('manca'), { code: 'GONE' });
+      const src = nowFile(n.f).src, state = O.compare(src, now);
+      if (state === 'changed' || (state === 'maybe' && !(await sameBytes(await S.download(o.repo, o.path, now.size), n.was.blob)))) throw Object.assign(new Error('cambiato'), { code: 'NEWER' });
+      await S.update(o.repo, o.path, await body);
+      const x = await at() ?? now;
+      await serial(async () => { const f = nowFile(n.f), next = { ...f, src: O.clean({ ...f.src, size: x.size, time: x.time, id: x.id, skip: undefined }) }; await db.putFile(next); putFiles([next]); checks.delete(next.id); });
+      resync();
+    },
+  });
+};
+const noteBlob = (n) => blobOf(n.f);
+$('note-end').onclick = () => noteBox.close();
+$('note-tag').onclick = async () => { const n = note; await saveNote(); if (note === n && n.f) openTags([{ file: n.f }], (t, back) => { n.f = nowFile(n.f); $('note-state').textContent = t; }); };
+$('note-name').oninput = () => noteSoon();
+$('note-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); if (noteText.hidden) $('note-name').blur(); else noteText.focus(); } };
+noteText.oninput = () => { $('note-state').textContent = ''; noteSoon(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden && note) saveNote(); });
+// insertText tiene in vita l'annulla della tastiera.
+function typeNote({ from, to, put, sel }) {
+  noteText.focus();
+  noteText.setSelectionRange(from, to);
+  if (!(put ? document.execCommand('insertText', false, put) : from === to || document.execCommand('delete'))) { noteText.setRangeText(put, from, to, 'end'); noteText.oninput(); }
+  noteText.setSelectionRange(...sel);
+}
+noteText.addEventListener('beforeinput', (e) => {
+  if (e.inputType !== 'insertLineBreak' || e.isComposing) return;
+  const r = W.enter(noteText.value, noteText.selectionStart, noteText.selectionEnd);
+  if (r) { e.preventDefault(); typeNote(r); }
+});
+noteText.addEventListener('keydown', (e) => { const k = (e.ctrlKey || e.metaKey) && { b: 'bold', i: 'italic', k: 'link' }[e.key]; if (k) { e.preventDefault(); typeNote(W.command(k, noteText.value, noteText.selectionStart, noteText.selectionEnd)); } });
+$('note-tools').append(...[['title', 'Titolo', 'H'], ['bold', 'Grassetto', 'B'], ['italic', 'Corsivo', 'I'], ['strike', 'Barrato', 'S'], ['list', 'Elenco', '•'], ['number', 'Elenco numerato', '1.'], ['task', 'Casella da spuntare', '☑'], ['quote', 'Citazione', '❝'], ['link', 'Collegamento', 'Link'], ['code', 'Codice', '</>']].map(([k, label, t]) => {
+  const b = el('button', k, t);
+  b.type = 'button';
+  b.setAttribute('aria-label', label);
+  b.onpointerdown = (e) => e.preventDefault(); // la tastiera resta aperta
+  b.onclick = () => typeNote(W.command(k, noteText.value, noteText.selectionStart, noteText.selectionEnd));
+  return b;
+}));
+$('peek-write').onclick = () => { const f = nowFile(peekList[peekAt].file); openNote(f).then(() => noteView?.show(false)); };
 
 /* ---------- tag dei file ---------- */
 const tagLine = (tags) => { if (!tags?.length) return []; const s = el('span', 'tags'); s.append(...tags.map((t) => tintTag(el('span', 'tag', `#${t}`), t))); return [s]; };
@@ -1152,6 +1270,7 @@ function askBoth(j) {
   $('both-title').textContent = j.title;
   $('both-text').textContent = j.text;
   $('both-yes').classList.toggle('danger', !!j.late);
+  $('both-no').hidden = !!j.kept; // è già salvata: non c'è niente da annullare
   $('both-only').hidden = !j.copy; // senza: una domanda sola
   $('both-only').textContent = j.only ?? 'Solo la copia qui';
   $('both-yes').textContent = j.yes ?? 'Anche l’originale';
@@ -1175,7 +1294,7 @@ $('both-yes').onclick = async () => {
   $('both-busy').textContent = '';
   for (const b of ['only', 'yes', 'no']) $(`both-${b}`).disabled = false;
   if (ok === false) return fail('Sto già modificando altri originali. Riprova tra poco.');
-  if (error) return fail(`${originalText(error)} La copia non è cambiata.`);
+  if (error) return fail(`${originalText(error)} ${j.kept ?? 'La copia non è cambiata.'}`);
   both.close();
   j.copy(undo ?? (() => {}));
 };
@@ -1522,7 +1641,7 @@ function openRename(items, o) {
 /* ---------- anteprima tenendo premuto ---------- */
 const peek = $('peek'), peeks = new WeakMap(); // riga o tasto -> da dove leggere il file
 // file: la copia nell'app. origin: l'originale sul telefono o su Seafile. Entrambi si rinominano ed eliminano dall'anteprima.
-const localSource = (f) => ({ key: `${f.id} ${f.size} ${f.src?.time ?? ''}`, file: f, name: f.name, type: f.type, size: f.size, all: () => blobOf(f), head: async (n) => (await blobOf(f)).slice(0, n),
+const localSource = (f) => ({ key: `${f.id} ${f.size} ${f.src?.time ?? ''} ${f.edited ?? ''}`, file: f, name: f.name, type: f.type, size: f.size, all: () => blobOf(f), head: async (n) => (await blobOf(f)).slice(0, n),
   video: { noFull: isNative && !S.nativeVideo(), play: async () => URL.createObjectURL(await blobOf(f)), other: async () => (isNative ? A.openNative(await blobOf(f), f) : A.download(await blobOf(f), f.name)) } });
 // Un video su Seafile: in streaming, o scaricato nella cache (nel browser, in memoria).
 const seaVideo = (at, full, x) => ({
@@ -1724,6 +1843,7 @@ function drawPeek() {
   $('peek-add').disabled = !!o && adds.has(o.key);
   $('peek-move').hidden = !o && sheet.open; // un file della scheda segue il suo todo
   $('peek-copy').hidden = !o;
+  $('peek-write').hidden = !!o || !W.isNote(src) || src.size >= 2 ** 20;
   $('peek-acts').dataset.n = [...$('peek-acts').children].filter((b) => !b.hidden).length;
 }
 $('peek-on').onchange = () => {
@@ -1864,7 +1984,7 @@ $('peek-rename').onsubmit = (e) => {
 };
 
 /* Originali sul telefono e su Seafile. origin: { where, trash, ready(), rename(nome), remove() -> annulla | null, moved(nome) } */
-const ORIGINAL_ERRORS = { denied: 'Su Seafile non hai il permesso di modificare questo file.', EXISTS: 'Lì c’è già un file con questo nome.', GONE: 'Il file non c’è più: forse è stato spostato o eliminato.', DENIED: 'Android non permette di modificare questo file.', FAILED: 'Non riesco a modificare questo file.', NO_DIR: 'La cartella di arrivo non c’è più.', FULL: 'Nella cartella di arrivo non c’è abbastanza spazio.', SEA_FULL: 'Su Seafile non c’è abbastanza spazio.', CUT: 'La copia si è interrotta. L’originale è rimasto al suo posto.', SEA_DENIED: 'Su Seafile non hai il permesso di scrivere in questa cartella.', SERVER: 'Il server non ha accettato il file.' };
+const ORIGINAL_ERRORS = { NEWER: 'L’originale è cambiato dopo che l’hai copiato, quindi non lo sovrascrivo.', denied: 'Su Seafile non hai il permesso di modificare questo file.', EXISTS: 'Lì c’è già un file con questo nome.', GONE: 'Il file non c’è più: forse è stato spostato o eliminato.', DENIED: 'Android non permette di modificare questo file.', FAILED: 'Non riesco a modificare questo file.', NO_DIR: 'La cartella di arrivo non c’è più.', FULL: 'Nella cartella di arrivo non c’è abbastanza spazio.', SEA_FULL: 'Su Seafile non c’è abbastanza spazio.', CUT: 'La copia si è interrotta. L’originale è rimasto al suo posto.', SEA_DENIED: 'Su Seafile non hai il permesso di scrivere in questa cartella.', SERVER: 'Il server non ha accettato il file.' };
 const originalText = (e) => ORIGINAL_ERRORS[e?.code] ?? (e?.code ? seaText(e) : ORIGINAL_ERRORS.FAILED);
 let changing = false; // una modifica alla volta
 async function original(src, text, fn) {
@@ -1955,6 +2075,7 @@ async function sendFile(f) {
   } catch (e) { fileFailed(e); }
 }
 async function openFile(f) {
+  if (W.isNote(f) && f.size < 2 ** 20) return openNote(nowFile(f));
   try {
     const b = await contentOf(f);
     if (A.isImage(f)) return showImages([b], 0);
@@ -3541,7 +3662,7 @@ function seaFile(at, full, x, name, where) {
   t.append(name, el('span', 'due', about.filter(Boolean).join(' · ')));
   if (where) t.append(el('span', 'due', where));
   const here = seaSink?.has(key) ?? [], other = [...new Set(copiesOf(key).filter((f) => !here.some((h) => h.id === f.id)).map((f) => F.pathOf(folders, F.placeOf(f, todos)) || 'Senza relazione'))];
-  const edited = [...here, ...copiesOf(key)].every((f) => f.size !== x.size) ? '. Poi l’originale è cambiato' : '';
+  const edited = [...here, ...copiesOf(key)].every((f) => (f.edited ? f.src.size : f.size) !== x.size) ? '. Poi l’originale è cambiato' : '';
   if (here.length || other.length) t.append(el('span', 'due added', `Già aggiunto ${[here.length && seaSink.where, other.length && `in ${other.join(', ')}`].filter(Boolean).join(' e ')}${edited}`));
   t.append(...tagLine(T.of(key)));
   const device = at.id === D.ID, kind = K.kindOf(x);
@@ -3696,7 +3817,7 @@ function indexChanged() {
   if (sea.open && $('sea-list').dataset.found) searchSea(true);
 }
 const originOf = (p) => O.clean({ repo: p.repo, path: p.path, size: p.size, time: p.time, id: p.id });
-const isHere = (p) => !!seaSink?.has(p.repo + p.path).some((f) => f.size === p.size);
+const isHere = (p) => !!seaSink?.has(p.repo + p.path).some((f) => (f.edited ? f.src.size : f.size) === p.size);
 const addable = () => [...picked.values()].filter((p) => !p.big && !isHere(p));
 function countSea() {
   const n = picked.size, ok = addable().length, had = [...picked.values()].filter(isHere).length, list = ticks();

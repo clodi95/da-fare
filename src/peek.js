@@ -1,6 +1,7 @@
 import { decode } from './text.js';
 import { officeOf, draw as office, text as officeText } from './office.js';
 import { video } from './video.js';
+import { draw as note, isNote, switcher } from './note.js';
 export { decode };
 // Anteprima lampo: si tiene premuto un file. Si comincia a leggere appena il dito si ferma, prima ancora di mostrare qualcosa.
 // Una fonte è { key, name, type, size, thumb?(), all(), head(n), range?(da, a) }: per i file lontani si scarica solo il necessario.
@@ -117,8 +118,14 @@ async function image(src) {
 }
 async function text(src) {
   const pre = document.createElement('pre'), b = src.size ? await src.head(HEAD) : new Blob([]);
-  pre.textContent = decode(await b.arrayBuffer(), src.size > b.size) || 'Il file è vuoto.';
-  return { node: pre, note: src.size > b.size ? 'Solo l’inizio del file' : '' };
+  const words = decode(await b.arrayBuffer(), src.size > b.size), about = src.size > b.size ? 'Solo l’inizio del file' : '';
+  pre.textContent = words || 'Il file è vuoto.';
+  if (!words || !isNote(src)) return { node: pre, note: about };
+  // Markdown: formattato, o il testo com'è.
+  const box = document.createElement('div'), body = document.createElement('div'), nice = note(words);
+  box.className = 'md-peek';
+  box.append(switcher(true, (on) => body.replaceChildren(on ? nice : pre)).node, body);
+  return { node: box, note: about };
 }
 
 async function none(src) {

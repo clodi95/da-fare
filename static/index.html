@@ -128,6 +128,7 @@
   </div>
   <div id="d-add" class="pair" hidden>
     <button id="d-file" class="chip" type="button">Aggiungi file</button>
+    <button id="d-note" class="chip" type="button">Nuova nota</button>
     <button id="d-mkdir" class="chip" type="button">Nuova cartella</button>
     <button id="d-mark" class="chip" type="button">Seleziona</button>
   </div>
@@ -531,6 +532,7 @@
   </div>
   <div id="peek-acts" class="acts">
     <button id="peek-add" class="chip" type="button" aria-pressed="false">Aggiungi</button>
+    <button id="peek-write" class="chip" type="button">Modifica</button>
     <button id="peek-edit" class="chip" type="button">Rinomina</button>
     <button id="peek-move" class="chip" type="button">Sposta</button>
     <button id="peek-copy" class="chip" type="button">Copia</button>
@@ -549,6 +551,14 @@
     <p id="dest-error" class="error" role="alert" hidden></p>
     <div class="actions"><button id="dest-no" class="text" type="button">Annulla</button><button id="dest-go" class="primary" type="submit"></button></div>
   </form>
+</dialog>
+<dialog id="note" aria-label="Nota">
+  <div class="peek-top"><input id="note-name" type="text" maxlength="57" autocomplete="off" enterkeyhint="done" aria-label="Nome della nota" placeholder="Nome della nota"><button id="note-tag" class="round" type="button" aria-label="Tag"><svg aria-hidden="true"><use href="#i-tag"/></svg></button><button id="note-end" class="chip" type="button">Fine</button></div>
+  <div id="note-view"></div>
+  <div id="note-tools" role="toolbar" aria-label="Formattazione"></div>
+  <textarea id="note-text" aria-label="Testo della nota, in Markdown" placeholder="Scrivi qui. Puoi usare il Markdown."></textarea>
+  <div id="note-body" tabindex="-1"></div>
+  <p id="note-state" class="small" role="status"></p>
 </dialog>
 <dialog id="tagger" aria-labelledby="tagger-title">
   <form id="tagger-form" novalidate>

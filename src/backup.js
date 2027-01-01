@@ -98,6 +98,7 @@ export async function unpack(file) {
   const files = arr(d.files).filter((f) => f.shot !== true || fulls.has(f.id)).map((f) => (f.shot === true ? { ...f, blob: fulls.get(f.id) } : f)).map((f) => ({
     ...(f.shot === true && { shot: true }),
     ...(f.moved === true && { moved: true }),
+    ...(num(f.edited) && { edited: f.edited }),
     ...(str(f.dir, 100) && { dir: str(f.dir, 100) }),
     ...(cleanTags(f.tags).length && { tags: cleanTags(f.tags) }),
     ...(cleanSrc(f.src) && { src: cleanSrc(f.src) }),

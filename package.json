@@ -1,7 +1,7 @@
 {
   "name": "da-fare",
-  "version": "1.24.2",
-  "build": 40,
+  "version": "1.24.3",
+  "build": 41,
   "minNative": 10,
   "scripts": {
     "test": "node --test test/model.test.mjs && node test/native.mjs && node test/seafile.mjs",
@@ -17,7 +17,8 @@
     "@capacitor/filesystem": "^9.0.0",
     "@capacitor/local-notifications": "^9.0.1",
     "@capacitor/preferences": "^9.0.3",
-    "@capacitor/share": "^9.0.3"
+    "@capacitor/share": "^9.0.3",
+    "marked": "^18.4.5"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.1",

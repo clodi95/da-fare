@@ -200,6 +200,28 @@ export async function upload(repo, dir, send) {
   if (!/^https?:\/\//.test(link)) throw new SeaError('server');
   return eitherWay(sameHttps(link), (url) => send(`${url}?ret-json=1`));
 }
+// Scrive un contenuto nuovo nello stesso file. Il server tiene la versione di prima nella cronologia.
+export async function update(repo, path, blob) {
+  const link = await api(`repos/${repo}/update-link/?p=${encodeURIComponent(path.slice(0, path.lastIndexOf('/') + 1))}`);
+  if (!/^https?:\/\//.test(link)) throw new SeaError('server');
+  const bytes = isNative && btoa(Array.from(new Uint8Array(await blob.arrayBuffer()), (c) => String.fromCharCode(c)).join(''));
+  await eitherWay(sameHttps(link), async (url) => {
+    let status;
+    try {
+      if (isNative) {
+        const edge = `----nota${crypto.randomUUID()}`; // il nome vero sta in target_file: qui il telefono scriverebbe male gli accenti
+        ({ status } = await CapacitorHttp.request({ url, method: 'POST', headers: { 'Content-Type': `multipart/form-data; boundary=${edge}` }, dataType: 'formData', connectTimeout: 12000, readTimeout: 60000,
+          data: [{ key: 'target_file', value: path, type: 'string' }, { key: 'file', value: bytes, type: 'base64File', contentType: 'text/markdown', fileName: 'nota.md' }] }));
+      } else {
+        const f = new FormData();
+        f.append('target_file', path);
+        f.append('file', blob, 'nota.md');
+        ({ status } = await fetch(url, { method: 'POST', body: f, credentials: 'omit' }));
+      }
+    } catch (e) { console.warn(e); throw new SeaError('net'); }
+    if (status < 200 || status >= 300) throw new SeaError(status === 403 ? 'denied' : 'server', status);
+  });
+}
 // Va nel cestino della libreria. Risponde con la versione di prima, da cui si può ripristinare.
 // head: se si conosce già, per eliminarne tanti senza richiederla ogni volta.
 export async function remove(repo, path, known) {

@@ -419,3 +419,13 @@ test('tag dei file', async () => {
   assert.deepEqual(back.tagColors, { uno: 5, due: b });
   assert.deepEqual(back.files[0].tags, ['Uno']); assert.deepEqual(back.tags['m/y.pdf'].t, ['due', 'Uno']); assert.deepEqual(T.read({ x: 1, 'a/b': { t: 'no' } }), {});
 });
+
+test('note in Markdown', async () => {
+  const W = await import('../src/note.js'), run = (k, t, a, b = a) => { const r = k === 'enter' ? W.enter(t, a, b) : W.command(k, t, a, b); return r && t.slice(0, r.from) + r.put + t.slice(r.to); };
+  assert.equal(run('bold', 'a b c', 2, 3), 'a **b** c'); assert.equal(run('bold', 'a **b** c', 4, 5), 'a b c'); assert.equal(run('bold', 'a **b** c', 2, 7), 'a b c'); assert.equal(run('italic', '**b**', 2, 3), '***b***'); assert.equal(run('bold', 'a b ', 2, 4), 'a **b** ');
+  assert.equal(run('list', 'x\ny', 0, 3), '- x\n- y'); assert.equal(run('list', '- x\n- y', 0, 7), 'x\ny'); assert.equal(run('task', '- x', 3), '- [ ] x'); assert.equal(run('number', 'x\n\ny', 0, 4), '1. x\n\n2. y'); assert.equal(run('title', '', 0), '## '); assert.equal(run('list', '- [ ] x', 4), '- x');
+  assert.equal(run('link', 'https://a.it', 0, 12), '[](https://a.it)'); assert.equal(run('link', 'qui', 0, 3), '[qui](https://)');
+  assert.equal(run('enter', '- [x] a', 7), '- [x] a\n- [ ] '); assert.equal(run('enter', '  9. a', 6), '  9. a\n  10. '); assert.equal(run('enter', '- a\n- ', 6), '- a\n'); assert.equal(run('enter', 'a', 1), null);
+  const t = '- [ ] a\n```\n- [ ] b\n```\n1. [x] c\n> - [ ] d\n- [ ]\n'; assert.equal(W.toggleTask(t, 1), t.replace('[x] c', '[ ] c')); assert.equal(W.toggleTask(t, 2), t.replace('[ ] d', '[x] d')); assert.equal(W.toggleTask(t, 3), t);
+  assert.equal(W.titleOf('\n## Spesa: *casa* [x](y)'), 'Spesa casa x'); assert.match(W.titleOf(' \n', 0), /^Nota del 1 gen 1970$/);
+});
