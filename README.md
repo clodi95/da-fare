@@ -49,6 +49,8 @@ Da Seafile si scaricano solo la miniatura o i pezzi necessari.
 Word ed Excel, nuovi (docx, xlsx) e vecchi (doc, xls), si vedono senza impaginazione: testo, titoli, elenchi, tabelle e fogli (`src/office.js`,
 senza librerie). Dei file nuovi si leggono solo le parti che servono.
 
+L'anteprima ha gli stessi comandi dell'elenco (seleziona, aggiungi, rinomina, sposta, copia, condividi, elimina), che valgono solo per il file mostrato.
+
 Dall'anteprima si rinominano ed eliminano anche gli originali, sempre con una conferma prima di eliminare. Su Seafile vanno nel cestino
 della libreria; sul telefono nel cestino di Android per 30 giorni (`.trashed-…`), da cui l'app li ripristina. Prima di Android 11 il cestino
 non c'è e l'app lo dice. Le copie già aggiunte all'app restano.
@@ -83,6 +85,9 @@ in una cartella esclusa dal backup di Google. Nessun servizio online.
 
 L'app scarica da GitHub Pages la parte web più nuova (`app/update.json` e `bundle-N.zip`) e la usa se la firma è valida: vedi `WebUpdate.java`.
 Se la versione nuova non parte, torna a quella dentro l'APK. Le modifiche in Java richiedono invece un nuovo APK.
+
+Le versioni sono `1.x.y`. `x` aumenta quando serve un nuovo APK, e `y` riparte da 0. Negli altri casi aumenta `y`. Il passaggio a `2` lo decide
+il proprietario. L'aggiornamento automatico non guarda questi numeri ma `build`, un intero che aumenta a ogni pubblicazione.
 
 Per pubblicare: alza `version` e `build` in `package.json` (e `minNative`, se la parte web usa codice Java nuovo), poi
 

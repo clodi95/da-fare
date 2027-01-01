@@ -673,17 +673,17 @@ $('m-share').onclick = async () => {
     await (isNative ? A.shareAll : A.shareWeb)(items);
   } catch (e) { fileFailed(e); } finally { renderMarks(); }
 };
-$('m-move').onclick = () => {
-  const list = marked();
+$('m-move').onclick = () => moveLocal(marked(), toast);
+function moveLocal(list, did) {
   options($('b-folder'), 'Senza relazione', F.tree(folders), (f) => F.pathOf(folders, f.id), inside);
   openBulk({
     title: `Sposta ${files_(list.length)}`, text: list.some((f) => f.todo && byId(f.todo)) ? 'I file attaccati a un todo restano anche lì.' : '', part: 'where', go: 'Sposta',
     run: () => {
       const folder = $('b-folder').value || null, back = changeFiles(list, (f) => ({ ...f, folder, moved: true }));
-      toast(`${files_(list.length)} in ${folder ? F.pathOf(folders, folder) : 'Senza relazione'}`, back);
+      did(`${files_(list.length)} in ${folder ? F.pathOf(folders, folder) : 'Senza relazione'}`, back);
     },
   });
-};
+}
 $('m-del').onclick = () => {
   const list = marked();
   openBulk({
@@ -837,12 +837,14 @@ const peek = $('peek'), peeks = new WeakMap(); // riga o tasto -> da dove legger
 // file: la copia nell'app. origin: l'originale sul telefono o su Seafile. Entrambi si rinominano ed eliminano dall'anteprima.
 const localSource = (f) => ({ key: f.id, file: f, name: f.name, type: f.type, size: f.size, all: () => blobOf(f), head: async (n) => (await blobOf(f)).slice(0, n) });
 const peekWidth = () => Math.round(Math.min(innerWidth, 640) * Math.min(devicePixelRatio, 2));
-let peekRun = 0, peekList = [], peekAt = 0, unwatch = null; // peekList: i file dello stesso elenco, per andare avanti e indietro
+let peekRun = 0, peekList = [], peekAt = 0, unwatch = null, peekMarks = false, markedHere = false; // peekList: i file dello stesso elenco, per andare avanti e indietro
 function openPeek({ src, row }) {
   peekList = [...(row.closest('ul') ?? row).querySelectorAll('.file-main, .sea-file, .tile')].map((n) => peeks.get(n)).filter(Boolean);
   peekAt = peekList.indexOf(src);
   if (peekAt < 0) { peekList = [src]; peekAt = 0; }
-  $('peek-undo').hidden = true;
+  peekMarks = !!src.origin || !!gridOf || !!row.closest('#d-list'); // qui si possono selezionare i file?
+  markedHere = false;
+  peekDid('');
   showPeek();
 }
 function clearPeek() {
@@ -860,11 +862,10 @@ async function showPeek() {
   $('peek-rename').hidden = true;
   $('peek-name').hidden = false;
   $('peek-note').textContent = 'Carico…';
-  $('peek-count').textContent = peekList.length > 1 ? `File ${peekAt + 1} di ${peekList.length}` : '';
   $('peek-prev').disabled = peekAt === 0;
   $('peek-next').disabled = peekAt === peekList.length - 1;
-  $('peek-edit').hidden = $('peek-delete').hidden = false;
   $('peek-ask').hidden = true;
+  drawPeek();
   if (!peek.open) { peek.showModal(); $('peek-body').focus({ preventScroll: true }); }
   try {
     const { node, note, watch } = await K.load(src, peekWidth());
@@ -884,7 +885,7 @@ async function showPeek() {
 function stepPeek(by) {
   if (!peekList[peekAt + by]) return;
   peekAt += by;
-  $('peek-undo').hidden = true;
+  peekDid('');
   showPeek();
 }
 K.holdable(document.body, (at) => { const row = at.closest?.('.file-main, .sea-file, .tile'), src = row && peeks.get(row); return src && { src, row }; }, ({ src }) => K.load(src, peekWidth()).catch(() => {}), openPeek);
@@ -894,7 +895,7 @@ $('peek-close').onclick = () => peek.close();
 peek.onclick = (e) => { if (e.target === peek) peek.close(); };
 peek.onclose = () => { clearPeek(); peekList = []; if (gridOf) drawGrid(); };
 peek.onkeydown = (e) => {
-  if (e.target.matches('input') || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+  if (e.target.matches('#peek-new') || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
   e.preventDefault();
   stepPeek(e.key === 'ArrowLeft' ? -1 : 1);
 };
@@ -907,6 +908,154 @@ $('peek-body').onpointerup = (e) => {
   if (Math.abs(x) > 50 && Math.abs(x) > 2 * Math.abs(y)) stepPeek(x < 0 ? 1 : -1);
 };
 $('peek-body').onpointercancel = () => { swipe = null; };
+
+/* I comandi dell'anteprima valgono solo per il file mostrato. */
+function peekDid(text, undo) {
+  $('peek-did').hidden = !text;
+  $('peek-did-text').textContent = text;
+  $('peek-undo').hidden = !undo;
+  $('peek-undo').onclick = undo || null;
+}
+// Il file non fa più parte dell'elenco: si passa al vicino. Risponde se l'anteprima è ancora aperta.
+function outOfPeek(src) {
+  const at = peekList.indexOf(src);
+  if (at < 0 || !peek.open) return false;
+  peekList.splice(at, 1);
+  if (!peekList.length) { peek.close(); return false; }
+  if (peekAt > at || peekAt === peekList.length) peekAt--;
+  showPeek();
+  return true;
+}
+function intoPeek(src, at) {
+  if (!peek.open || at < 0) return;
+  peekList.splice(at, 0, src);
+  peekAt = at;
+  showPeek();
+}
+function repick(p) {
+  if (!p || !sea.open) return;
+  picked.set(`${p.repo}${p.path}`, p);
+  browseKeep();
+  countSea();
+}
+const adds = new Set(); // originali che si stanno aggiungendo
+function drawPeek() {
+  const src = peekList[peekAt];
+  if (!src) return;
+  const o = src.origin, n = !peekMarks ? 0 : o ? picked.size : marks?.size ?? 0, here = o && !!seaSink?.has(o.key).length;
+  $('peek-mark').hidden = !peekMarks;
+  $('peek-on').checked = peekMarks && (o ? picked.has(o.key) : !!marks?.has(src.file.id));
+  $('peek-count').textContent = [peekList.length > 1 && `File ${peekAt + 1} di ${peekList.length}`, n && (n === 1 ? '1 selezionato' : `${n} selezionati`)].filter(Boolean).join(', ');
+  $('peek-add').hidden = !o || !seaSink;
+  $('peek-add').textContent = here ? 'Già aggiunto' : o && adds.has(o.key) ? 'Aggiungo…' : 'Aggiungi';
+  $('peek-add').setAttribute('aria-pressed', here);
+  $('peek-add').disabled = !!o && adds.has(o.key);
+  $('peek-move').hidden = !o && sheet.open; // un file della scheda segue il suo todo
+  $('peek-copy').hidden = !o;
+  $('peek-acts').dataset.n = [...$('peek-acts').children].filter((b) => !b.hidden).length;
+}
+$('peek-on').onchange = () => {
+  const src = peekList[peekAt], on = $('peek-on').checked, o = src.origin;
+  if (o) {
+    if (on) picked.set(o.key, o.pick()); else picked.delete(o.key);
+    browseKeep();
+    countSea();
+  } else {
+    if (!marks) { marks = new Set(); marksIn = inside; markedHere = true; }
+    if (on) marks.add(src.file.id); else marks.delete(src.file.id);
+    if (!marks.size && markedHere) marks = null; // la selezione era cominciata qui
+    render();
+  }
+  drawPeek();
+};
+$('peek-add').onclick = async () => {
+  const src = peekList[peekAt], { key } = src.origin, to = seaSink, here = to.has(key), again = () => serial(async () => { redrawSea(true); drawPeek(); });
+  const did = (text, undo) => { const back = undo && (() => { did(''); undo(); again(); }); seaDid(text, back); if (peek.open) peekDid(text, back); };
+  if (here.length) {
+    const back = to.drop(here);
+    again();
+    return did(`Tolto ${to.from}. L’originale resta dov’è.`, back);
+  }
+  const p = src.origin.pick();
+  if (p.big) return peekDid(`Troppo grande da aggiungere: il massimo è ${S.maxSize(src.origin.at, A.MAX) / 2 ** 20} MB.`);
+  if (adds.has(key)) return;
+  adds.add(key);
+  peekDid('');
+  drawPeek();
+  let text;
+  try {
+    await takeFiles([await readOriginal(p)], to, originOf(p));
+    text = to.has(key).length ? `Aggiunto ${to.where}: ${p.name}` : 'Non aggiunto. Riprova.';
+  } catch (e) { console.warn(e); text = `"${p.name}": ${seaText(e)}`; }
+  adds.delete(key);
+  if (to !== seaSink || !sea.open) return;
+  did(text);
+  again();
+};
+$('peek-move').onclick = () => {
+  const src = peekList[peekAt];
+  if (src.origin) return peekTransfer(src, true);
+  const f = currentFile(src.file), on = marks?.has(f.id);
+  moveLocal([f], (text, back) => {
+    let at = -1;
+    const undo = () => {
+      $('toast').hidden = true;
+      peekDid('');
+      back();
+      serial(async () => { if (on && peek.open) { (marks ??= new Set()).add(f.id); marksIn = inside; render(); } intoPeek(src, at); drawPeek(); });
+    };
+    toast(text, undo);
+    peekDid(`${f.name}: ora è ${text.replace('1 file ', '')}`, undo);
+    serial(async () => { // se non è più nella relazione aperta, si passa al prossimo
+      if (gridOf || markable().some((x) => x.id === f.id)) return drawPeek();
+      const i = peekList.indexOf(src);
+      if (i < 0) return;
+      at = i;
+      if (outOfPeek(src)) peekDid(`${f.name}: ora è ${text.replace('1 file ', '')}`, undo);
+    });
+  });
+};
+$('peek-copy').onclick = () => peekTransfer(peekList[peekAt], false);
+function peekTransfer(src, move) {
+  const p = src.origin.pick(), key = src.origin.key;
+  if (p.repo === D.ID && !D.state.move) return peekDid('Per spostare e copiare i file del telefono serve l’APK 1.19.');
+  const did = (text, undo) => { seaDid(text, undo); if (peek.open) peekDid(text, undo); };
+  did('');
+  openDest(`${move ? 'Sposta' : 'Copia'} 1 file`, move ? 'Sposta qui' : 'Copia qui', (to, tick) => manyOriginals(async () => {
+    if (!tick(`${move ? 'Sposto' : 'Copio'} ${p.name} (${A.fmtSize(p.size)})`)) return;
+    const was = picked.get(key), at = peekList.indexOf(src);
+    let r;
+    try { r = await transferOne(p, to, move); } catch (e) { console.warn(e); return did(originalText(e)); }
+    if (!r) return did('Il file era già lì.');
+    gridPicks?.delete(`${to.at.id}${to.dir}${r.name}`); // la griglia resta sui file scelti
+    const text = `${move ? 'Spostato' : 'Copiato'} in ${placeText(to.at, to.dir)}: ${r.name}`, undo = r.undo && (() => manyOriginals(async () => {
+      did('');
+      $('peek-note').textContent = $('sea-busy').textContent = 'Torno indietro…';
+      let end = 'Tutto come prima.';
+      try { await r.undo(); if (move) { repick(was); intoPeek(src, at); } } catch (e) { console.warn(e); end = originalText(e); }
+      $('sea-busy').textContent = '';
+      if ($('peek-note').textContent === 'Torno indietro…') $('peek-note').textContent = '';
+      did(end);
+    }));
+    if (move) outOfPeek(src);
+    did(text, undo);
+  }));
+}
+$('peek-share').onclick = async () => {
+  const src = peekList[peekAt], p = src.origin?.pick(), note = $('peek-note'), before = note.textContent, wait = 'Preparo il file…';
+  if (p?.big && !direct(p)) return peekDid('Questo file è troppo grande da condividere da qui.');
+  peekDid('');
+  note.textContent = wait;
+  $('peek-share').disabled = true;
+  try {
+    const f = p ? null : currentFile(src.file), item = p ? await shareItem(p) : { blob: await contentOf(f), name: f.name };
+    leaving();
+    await (isNative ? A.shareAll : A.shareWeb)([item]);
+  } catch (e) { console.warn(e); peekDid(p ? originalText(e) : 'Non riesco a condividere questo file.'); } finally {
+    $('peek-share').disabled = false;
+    if (note.textContent === wait) note.textContent = before;
+  }
+};
 
 const extension = (name) => { const i = name.lastIndexOf('.'); return i > 0 && name.length - i <= 12 ? name.slice(i) : ''; };
 $('peek-edit').onclick = () => {
@@ -975,26 +1124,19 @@ function askOriginal(src) {
   $('peek-yes').onclick = () => {
     $('peek-ask').hidden = true;
     original(src, 'Elimino…', async () => {
-      const undo = await src.origin.remove(), at = peekList.indexOf(src);
+      const was = picked.get(src.origin.key), undo = await src.origin.remove(), at = peekList.indexOf(src);
       const back = undo && (() => {
-        $('toast').hidden = $('peek-undo').hidden = true;
+        $('toast').hidden = true;
+        peekDid('');
         original({ ...src }, 'Ripristino…', async () => {
           await undo();
+          repick(was);
           if (!peek.open) return toast('File ripristinato');
-          if (at < 0) return;
-          peekList.splice(at, 0, src);
-          peekAt = at;
-          showPeek();
+          intoPeek(src, at);
         });
       });
       toast('Originale eliminato', back);
-      if (at < 0 || !peek.open) return;
-      peekList.splice(at, 1);
-      if (!peekList.length) return peek.close();
-      if (peekAt > at || peekAt === peekList.length) peekAt--;
-      showPeek();
-      $('peek-undo').hidden = !back;
-      $('peek-undo').onclick = back;
+      if (outOfPeek(src)) peekDid(`Eliminato: ${src.name}`, back);
     });
   };
 }
@@ -1009,28 +1151,21 @@ function swapFresh(f) {
 }
 $('peek-delete').onclick = () => {
   if (peekList[peekAt].origin) return askOriginal(peekList[peekAt]);
-  const src = peekList[peekAt], at = peekAt, f = currentFile(src.file), n = freshFiles.findIndex((x) => x.meta.id === f.id), a = atts.findIndex((x) => x.id === f.id), mine = freshFiles, kept = freshFiles[n];
+  const src = peekList[peekAt], at = peekAt, f = currentFile(src.file), n = freshFiles.findIndex((x) => x.meta.id === f.id), a = atts.findIndex((x) => x.id === f.id), mine = freshFiles, kept = freshFiles[n], on = marks?.has(f.id);
   if (n >= 0) freshFiles.splice(n, 1);
   const back = n >= 0 ? () => { if (mine === freshFiles) freshFiles.push(kept); } : deleteFile(f);
   atts = atts.filter((x) => x.id !== f.id);
   if (sheet.open) renderAtts();
-  peekList.splice(at, 1);
   const undo = () => {
-    $('toast').hidden = $('peek-undo').hidden = true;
+    $('toast').hidden = true;
+    peekDid('');
+    if (on) marks?.add(f.id);
     back();
     if (a >= 0 && mine === freshFiles) { atts = atts.toSpliced(a, 0, f); if (sheet.open) renderAtts(); }
-    if (!peek.open) return;
-    peekList.splice(at, 0, src);
-    peekAt = at;
-    showPeek();
+    intoPeek(src, at);
   };
   toast('File eliminato', undo);
-  if (!peekList.length) return peek.close();
-  peekAt = Math.min(at, peekList.length - 1);
-  showPeek();
-  // L'avviso in basso resta coperto dall'anteprima: "Annulla" sta anche qui.
-  $('peek-undo').hidden = false;
-  $('peek-undo').onclick = undo;
+  if (outOfPeek(src)) peekDid(`Eliminato: ${f.name}`, undo); // l'avviso in basso resta coperto dall'anteprima
 };
 const fileFailed = (e) => { console.error(e); const m = 'Non riesco ad aprire questo file.'; if (sheet.open) sheetError(m); else toast(m); };
 async function sendFile(f) {
@@ -2108,19 +2243,20 @@ $('sea-grid').onclick = () => {
     done: () => { gridPicks = null; browseKeep(); countSea(); }, rename: $('sea-name'), remove: $('sea-del'),
   });
 };
+const direct = (p) => isNative && p.repo === D.ID && D.uri(p.path); // dal telefono si passa l'indirizzo, senza copiare
+const readOriginal = (p) => (p.repo === D.ID ? D.read(p.path) : S.download(p.repo, p.path, p.size));
+const shareItem = async (p) => (direct(p) ? { uri: direct(p) } : { blob: await readOriginal(p), name: A.cleanName(p.name, 120) });
 $('sea-share').onclick = () => {
-  const list = pickedList(), direct = (p) => isNative && p.repo === D.ID && D.uri(p.path), ok = list.filter((p) => direct(p) || !p.big);
+  const list = pickedList(), ok = list.filter((p) => direct(p) || !p.big);
   if (!ok.length) return seaError('Questi file sono troppo grandi da condividere da qui.');
   seaDid('');
   seaBusy('Preparo i file…', async (live) => {
     try {
       const items = [];
       for (const [i, p] of ok.entries()) {
-        if (direct(p)) { items.push({ uri: direct(p) }); continue; }
-        $('sea-busy').textContent = `Preparo ${i + 1} di ${ok.length}: ${p.name}`;
-        const blob = await (p.repo === D.ID ? D.read(p.path) : S.download(p.repo, p.path, p.size));
+        if (!direct(p)) $('sea-busy').textContent = `Preparo ${i + 1} di ${ok.length}: ${p.name}`;
+        items.push(await shareItem(p));
         if (!live()) return;
-        items.push({ blob, name: A.cleanName(p.name, 120) });
       }
       leaving();
       await (isNative ? A.shareAll : A.shareWeb)(items);
@@ -2142,7 +2278,7 @@ async function transferOne(p, { at, dir }, move) {
     name = await (phone ? D.transfer(p.path, dir, move) : S.transfer(p.repo, p.path, at.id, dir, move));
     arrived(name);
     if (move) left_();
-    return { undo: async () => {
+    return { name, undo: async () => {
       if (!move) { await (phone ? D.remove(dir + name) : S.remove(at.id, dir + name)); return listChanged(at, dir, name, null); }
       let n = await (phone ? D.transfer(dir + name, from, true) : S.transfer(at.id, dir + name, p.repo, from, true));
       if (n !== old) n = await (phone ? D : S).rename(...(phone ? [from + n, old] : [p.repo, from + n, old]));
@@ -2158,7 +2294,7 @@ async function transferOne(p, { at, dir }, move) {
     key = await (phone ? D.remove(p.path) : S.remove(p.repo, p.path));
     left_();
   }
-  return { undo: move && !key ? null : async () => {
+  return { name, undo: move && !key ? null : async () => {
     if (move) { await (phone ? D.restore(key) : S.restore(p.repo, p.path, key)); follow(at.id, dir + name, p.repo, p.path); back(); }
     await (toPhone ? D.remove(dir + name) : S.remove(at.id, dir + name));
     listChanged(at, dir, name, null);
@@ -2320,7 +2456,8 @@ function originalSource(at, full, x) {
   return {
     ...base, ...(phone && K.kindOf(x) !== 'text' && x.size > 150 * 2 ** 20 && { big: true }),
     origin: {
-      at,
+      at, key: `${at.id}${full}`,
+      pick: () => pickOf(at, full, x),
       where: phone ? place : `Seafile (${place})`,
       ready: () => !phone || D.state.edit,
       trash: () => (!phone ? 'Sparisce anche dagli altri dispositivi e per chi condivide la libreria. Resta nel cestino della libreria su Seafile.'
@@ -2469,6 +2606,7 @@ function indexChanged() {
   if ($('q-lib').selectedIndex < 0) $('q-lib').value = '';
   if (sea.open && $('sea-list').dataset.found) searchSea(true);
 }
+const originOf = (p) => O.clean({ repo: p.repo, path: p.path, size: p.size, time: p.time, id: p.id });
 const isHere = (p) => !!seaSink?.has(p.repo + p.path).some((f) => f.size === p.size);
 const addable = () => [...picked.values()].filter((p) => !p.big && !isHere(p));
 function countSea() {
@@ -2514,9 +2652,9 @@ $('sea-form').onsubmit = async (e) => {
     for (const [n, f] of list.entries()) {
       $('sea-busy').textContent = `${f.repo === D.ID ? 'Copio' : 'Scarico'} ${n + 1} di ${list.length}: ${f.name}`;
       try {
-        const file = await (f.repo === D.ID ? D.read(f.path) : S.download(f.repo, f.path, f.size));
+        const file = await readOriginal(f);
         if (!live()) return;
-        await takeFiles([file], to, O.clean({ repo: f.repo, path: f.path, size: f.size, time: f.time, id: f.id }));
+        await takeFiles([file], to, originOf(f));
         picked.delete(`${f.repo}${f.path}`);
       } catch (err) {
         console.warn(err);
