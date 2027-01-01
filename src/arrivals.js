@@ -14,11 +14,23 @@ export function titleOf({ title, text, app }) {
 // L'id resta quello della notifica: così salvarla due volte non crea doppioni.
 export const toTodo = (a) => ({
   ...newTodo({ title: titleOf(a) }), id: a.id, proposed: true,
-  mail: { from: null, app: a.app, text: [a.title, a.text].filter(Boolean).join('\n').slice(0, 4000), link: null,
+  mail: { from: null, app: a.app, text: noticeText(a), link: null,
     // Per il tasto "Apri": ref è la notifica, anche se il todo poi si ripete con un altro id.
     ref: a.id, pkg: a.pkg, who: a.title ?? null, at: a.at, ...(a.place && { place: a.place }) },
 });
 export const sourceFrom = (m) => (m?.pkg ? { id: m.ref, pkg: m.pkg, app: m.app, title: m.who, text: m.text, at: m.at, place: m.place } : null);
+
+const noticeText = (a) => [a.title, a.text].filter(Boolean).join('\n').slice(0, 4000);
+/* Prima della 1.22 il todo ricordava solo il nome dell'app. known: notifiche ancora note, apps: [{ pkg, name }].
+   La stessa notifica, se è una sola; altrimenti l'app con quel nome, se è una sola. */
+export function guessSource(t, known, apps) {
+  const m = t.mail, same = [...new Map(known.filter((a) => a.app === m.app && noticeText(a) === m.text).map((a) => [a.id, a])).values()];
+  if (same.length === 1) return same[0];
+  const own = apps.filter((a) => a.name === m.app);
+  if (own.length !== 1) return null;
+  const pkg = own[0].pkg, who = m.text?.includes('\n') ? m.text.split('\n')[0] : null;
+  return { id: t.id, pkg, app: m.app, title: who, text: m.text, at: t.createdAt, ...(/^com\.whatsapp(\.w4b)?$/.test(pkg) && { place: { kind: 'wa' } }) };
+}
 
 const PLACES = ['mail', 'wa', 'sms', 'tel', 'cal'], MESSAGE = /^message:\/\/email\.faircode\.eu\/link\/#\d{1,18}$/;
 export const cleanPlace = (p) => (!PLACES.includes(p?.kind) || (p.kind === 'mail' && !MESSAGE.test(p.link)) ? null

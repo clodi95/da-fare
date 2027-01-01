@@ -353,3 +353,11 @@ test('APK installato e APK richiesto', async () => {
   const o = outdated({ build: '16', version: '1.15' }, APKS.filter((a) => a.code < 21));
   assert.deepEqual([o.version, o.installed, o.missing.length, o.missing[0]], ['1.19', '1.15', 2, 'spostare e copiare i file del telefono']);
 });
+
+test('todo nati da notifiche prima della 1.22', () => {
+  const t = { id: 't', createdAt: 1, mail: { app: 'Posta', text: 'Anna\nCiao' } }, n = { id: 'n', app: 'Posta', pkg: 'p', title: 'Anna', text: 'Ciao' }, apps = [{ pkg: 'p', name: 'Posta' }];
+  assert.equal(N.guessSource(t, [n, { ...n }], apps).id, 'n'); // in arrivo e in cronologia è la stessa
+  assert.deepEqual([N.guessSource(t, [n, { ...n, id: 'm' }], apps).id, N.guessSource(t, [], apps).pkg], ['t', 'p']);
+  assert.equal(N.guessSource(t, [], [...apps, { pkg: 'q', name: 'Posta' }]), null);
+  assert.equal(N.guessSource(t, [], []), null);
+});

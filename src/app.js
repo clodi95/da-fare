@@ -1763,11 +1763,25 @@ function wayButton(a, way, short) {
   };
   return b;
 }
+// Per i todo nati prima che si salvasse l'app: si ritrova adesso.
+let named = null; // app del telefono, chieste una volta per avvio
+async function sourceOld(t) {
+  named ??= (await N.reader.apps()).apps;
+  const find = (t.mail.text ?? '').split('\n')[0].slice(0, 100), old = reading.history?.count ? (await N.reader.past({ find, group: [], sort: ['recent'], offset: 0, limit: PAGE })).items : [];
+  return N.guessSource(t, [...arrivals, ...old], named);
+}
 // Nella scheda del todo: il modo più preciso, e uno di riserva se quello è solo un ripiego.
 async function showWays(t) {
-  const box = $('mail-ways'), a = N.sourceFrom(t?.mail);
+  const box = $('mail-ways');
+  let a = N.sourceFrom(t?.mail);
   box.replaceChildren();
   box.hidden = true;
+  if (isNative && t?.mail?.app && !reading?.open) {
+    box.append(el('p', 'small', 'Per aprire da qui l’app della notifica serve il nuovo APK: lo trovi in Impostazioni, Aggiornamenti.'));
+    box.hidden = false;
+    return;
+  }
+  if (!a && isNative && t?.mail?.app) a = await sourceOld(t).catch(console.warn);
   if (!a) return;
   if (isNative) await findWays([a]).catch(console.warn);
   if (editing !== t) return;
