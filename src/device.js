@@ -7,7 +7,7 @@ import { typeOf } from './seafile.js';
 export const ID = 'telefono', NAME = 'Telefono';
 export const available = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('DeviceFiles');
 const plugin = available ? registerPlugin('DeviceFiles') : null;
-export const state = { granted: false, ready: false, error: false, edit: false, trash: false }; // edit: dall'APK 1.17
+export const state = { granted: false, ready: false, error: false, edit: false, trash: false, move: false }; // edit: dall'APK 1.17, move: dall'1.19
 let all = [];
 let lib = null, folders = new Map(), ids = new Map(), recent = [], root = '', token = null, running = null, listener = () => {};
 export const onChange = (f) => { listener = f; };
@@ -53,11 +53,23 @@ function index(list) {
   remember(list);
 }
 // Dopo una modifica fatta da qui l'elenco si corregge subito, senza rileggere il telefono.
+let batching = null, dirty = false;
 function patch(change) {
-  index(change(all));
   edits++;
   token = null;
+  if (batching) { all = change(all); dirty = true; return; }
+  index(change(all));
   listener();
+}
+// Tante modifiche insieme: l'elenco si ricostruisce una volta sola, alla fine.
+export async function batch(fn) {
+  let end;
+  batching = new Promise((r) => { end = r; });
+  try { await fn(); } finally {
+    batching = null;
+    end();
+    if (dirty) { dirty = false; index(all); listener(); }
+  }
 }
 const inDir = (path, name) => path.slice(0, path.lastIndexOf('/') + 1) + name;
 export async function rename(path, name) {
@@ -91,10 +103,42 @@ export async function restore(trashed) {
   patch((l) => [...l, { id: f.id, size: f.size, time: f.time, path: f.path }].sort((a, b) => b.time - a.time));
 }
 
+// Sposta (move) o copia in un'altra cartella. Risponde con il nome nuovo: se era già preso ne sceglie un altro.
+const local = (full) => parse(`0\t0\t0\t${full}`, root)[0].path;
+export async function transfer(path, dir, move) {
+  const r = await plugin.transfer({ path: absolute(path, root), dir: absolute(dir, root), move }), to = local(r.path), old = all.find((f) => f.path === path) ?? { size: 0, time: 0 };
+  patch((l) => (move ? l.map((f) => (f.path === path ? { ...f, path: to } : f)) : [{ ...old, id: -1, path: to }, ...l]));
+  return nameOf(to);
+}
+const remote = (p) => p.catch((e) => { throw e.code === 'NET' ? Object.assign(new Error('net'), { code: 'net' }) : e; });
+export async function save(url, dir, { name, size, time }) {
+  const to = local((await remote(plugin.save({ url, dir: absolute(dir, root), name, size }))).path);
+  patch((l) => [{ id: -1, size, time: Math.floor(Date.now() / 1000), path: to }, ...l]);
+  return nameOf(to);
+}
+export const send = async (path, url, dir) => (await remote(plugin.send({ path: absolute(path, root), url, dir }))).name;
+// Le cartelle vuote non risultano dall'elenco dei file: si chiedono quando se ne apre una.
+const empty = new Map();
+export async function look(path) {
+  if (!state.move) return;
+  const { names } = await plugin.dirs({ path: absolute(path, root) }), had = (empty.get(path) ?? []).join('/');
+  empty.set(path, names.filter((n) => path !== '/' || n !== 'Android'));
+  if (empty.get(path).join('/') !== had) listener();
+}
+export async function mkdir(path, name) {
+  await plugin.mkdir({ path: absolute(path + name, root) });
+  empty.set(path, [...(empty.get(path) ?? []), name]);
+  listener();
+  return name;
+}
+export const exists = (path) => path === '/' || folders.has(path) || (empty.get(path.slice(0, path.lastIndexOf('/', path.length - 2) + 1)) ?? []).includes(path.split('/').at(-2));
+// Per condividere un originale senza copiarlo. Le schede SD restano fuori.
+export const uri = (path) => (path.startsWith('/Scheda SD ') ? null : `file://${absolute(path, root).split('/').map(encodeURIComponent).join('/')}`);
+
 export const refresh = () => (running ??= (async () => {
   try {
     const s = await plugin.state();
-    Object.assign(state, { granted: s.granted, edit: !!s.edit, trash: !!s.trash });
+    Object.assign(state, { granted: s.granted, edit: !!s.edit, trash: !!s.trash, move: !!s.move });
     if (!state.granted) { lib = token = null; recent = []; folders = new Map(); ids = new Map(); state.ready = false; return listener(); }
     listener();
     if (!lib) { // subito gli ultimi file, poi tutto il resto
@@ -107,7 +151,7 @@ export const refresh = () => (running ??= (async () => {
       listener();
     }
     let r, n;
-    do { n = edits; r = await plugin.list({ known: token }); } while (n !== edits); // un elenco letto prima di una modifica è già vecchio
+    do { await batching; n = edits; r = await plugin.list({ known: token }); } while (n !== edits || batching); // un elenco letto prima di una modifica è già vecchio
     if (!r.same) {
       root = r.root;
       index(parse(r.files, root));
@@ -122,8 +166,9 @@ export const ask = () => plugin.ask();
 
 const byName = (a, b) => a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' });
 export function folder(path) {
-  const d = folders.get(path);
-  return d ? d.n.map((name, i) => ({ name, dir: d.s[i] < 0, size: Math.max(0, d.s[i]), time: d.m[i] })).sort((a, b) => b.dir - a.dir || byName(a, b)) : [];
+  const d = folders.get(path), list = d ? d.n.map((name, i) => ({ name, dir: d.s[i] < 0, size: Math.max(0, d.s[i]), time: d.m[i] })) : [], had = new Set(list.map((x) => x.name));
+  for (const name of empty.get(path) ?? []) if (!had.has(name)) list.push({ name, dir: true, size: 0, time: 0 });
+  return list.sort((a, b) => b.dir - a.dir || byName(a, b));
 }
 
 const open = async (path, signal) => {
@@ -135,6 +180,7 @@ const nameOf = (path) => path.slice(path.lastIndexOf('/') + 1);
 export const read = async (path) => new File([await (await open(path)).blob()], nameOf(path), { type: typeOf(path) });
 export const source = (x) => ({
   key: `${ID}${x.path} ${x.time}`, name: x.name, size: x.size, all: async () => (await open(x.path)).blob(),
+  mini: async () => { const t = await thumb(x.path, 400); return t && (await fetch(t)).blob(); },
   // Di un testo lungo si legge solo l'inizio.
   head: async (n) => {
     const stop = new AbortController(), reader = (await open(x.path, stop.signal)).body.getReader(), parts = [];
@@ -144,9 +190,9 @@ export const source = (x) => ({
     return new Blob(parts).slice(0, n);
   },
 });
-export async function thumb(path) {
+export async function thumb(path, side) {
   const id = ids.get(path);
   if (id === undefined) return null;
-  const { data } = await plugin.thumb({ id, path: absolute(path, root) });
+  const { data } = await plugin.thumb({ id, path: absolute(path, root), ...(side && { side }) });
   return data ? `data:image/jpeg;base64,${data}` : null;
 }

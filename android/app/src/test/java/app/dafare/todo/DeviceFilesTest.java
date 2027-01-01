@@ -87,7 +87,7 @@ public class DeviceFilesTest {
         try (FileOutputStream o = new FileOutputStream(f)) {
             Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, o);
         }
-        Bitmap b = DeviceFilesPlugin.small(RuntimeEnvironment.getApplication().getContentResolver(), 1, f.getPath());
+        Bitmap b = DeviceFilesPlugin.small(RuntimeEnvironment.getApplication().getContentResolver(), 1, f.getPath(), 144);
         assertNotNull(b);
     }
 
@@ -123,5 +123,101 @@ public class DeviceFilesTest {
             assertThrows(p, DeviceFilesPlugin.Refused.class, () -> DeviceFilesPlugin.file(p));
         }
         assertEquals("/storage/emulated/0/Download/a.pdf", DeviceFilesPlugin.file("/storage/emulated/0/Download/a.pdf").getPath());
+    }
+
+    private static String text(File f) throws Exception {
+        return new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8");
+    }
+
+    private File made(String name, String text) throws Exception {
+        File f = new File(tmp.getRoot(), name);
+        java.nio.file.Files.write(f.toPath(), text.getBytes("UTF-8"));
+        return f;
+    }
+
+    @Test
+    public void copiaESpostaSenzaSovrascrivere() throws Exception {
+        File a = made("a è.txt", "uno"), dir = tmp.newFolder("dir");
+        a.setLastModified(1600000000000L);
+        File c = Transfer.toFolder(a, dir, false), d = Transfer.toFolder(a, dir, false);
+        assertEquals("a è.txt", c.getName());
+        assertEquals("a è (2).txt", d.getName());
+        assertEquals("uno", text(d));
+        assertEquals(1600000000000L, d.lastModified());
+        File m = Transfer.toFolder(a, dir, true);
+        assertEquals("a è (3).txt", m.getName());
+        assertFalse(a.exists());
+        assertEquals(3, dir.list().length);
+        try {
+            Transfer.toFolder(a, dir, true);
+            fail();
+        } catch (DeviceFilesPlugin.Refused e) {
+            assertEquals("GONE", e.getMessage());
+        }
+    }
+
+    private static String code(java.util.concurrent.Callable<?> c) throws Exception {
+        try {
+            c.call();
+            return null;
+        } catch (DeviceFilesPlugin.Refused e) {
+            return e.getMessage();
+        }
+    }
+
+    private static void answer(java.net.Socket x, String[] got) throws java.io.IOException {
+        java.io.InputStream in = x.getInputStream();
+        java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+        while (!b.toString("UTF-8").endsWith("\r\n\r\n")) b.write(in.read());
+        String head = b.toString("UTF-8");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)content-length: (\\d+)").matcher(head);
+        b.reset();
+        for (int n = m.find() ? Integer.parseInt(m.group(1)) : 0; n > 0; n--) b.write(in.read());
+        boolean no = head.contains("/no"), up = head.contains("/su");
+        if (up) got[0] = b.toString("UTF-8");
+        String body = no ? "" : up ? "[{\"name\": \"a (1).txt\", \"id\": \"x\", \"size\": 4}]" : "cinqu";
+        x.getOutputStream().write(("HTTP/1.1 " + (no ? "403 No" : "200 OK") + "\r\nContent-Length: " + body.length() + "\r\nConnection: close\r\n\r\n" + body).getBytes("UTF-8"));
+    }
+
+    @Test
+    public void daEVersoUnServer() throws Exception {
+        String[] got = new String[1];
+        java.net.ServerSocket s = new java.net.ServerSocket(0, 9, java.net.InetAddress.getByName("127.0.0.1"));
+        new Thread(() -> {
+            while (true) {
+                try (java.net.Socket x = s.accept()) {
+                    answer(x, got);
+                } catch (java.io.IOException e) {
+                    if (s.isClosed()) return;
+                }
+            }
+        }).start();
+        String at = "http://127.0.0.1:" + s.getLocalPort();
+        try {
+            File dir = tmp.newFolder("giu");
+            assertEquals("cinqu", text(Transfer.download(at + "/giu", dir, "x.txt", 5)));
+            assertEquals("x (2).txt", Transfer.download(at + "/giu", dir, "x.txt", 5).getName());
+            assertEquals("CUT", code(() -> Transfer.download(at + "/giu", dir, "x.txt", 6)));
+            assertEquals("SERVER", code(() -> Transfer.download(at + "/no", dir, "x.txt", 5)));
+            assertEquals("NET", code(() -> Transfer.download("http://127.0.0.1:1/", dir, "x.txt", 5)));
+            assertEquals(2, dir.list().length); // niente pezzi a metà
+            File f = made("a.txt", "ciao");
+            assertEquals("a (1).txt", Transfer.upload(f, at + "/su", "/Così è"));
+            assertTrue(got[0], got[0].contains("name=\"parent_dir\"\r\n\r\n/Così è\r\n") && got[0].contains("filename=\"a.txt\"") && got[0].contains("\r\n\r\nciao\r\n--"));
+            assertEquals("SEA_DENIED", code(() -> Transfer.upload(f, at + "/no", "/")));
+            assertEquals("NET", code(() -> Transfer.upload(f, "http://127.0.0.1:1/", "/")));
+            assertEquals("CUT", code(() -> Transfer.upload(made("b.txt", "troppo"), at + "/su", "/")));
+        } finally {
+            s.close();
+        }
+    }
+
+    /** Solo con un vero server di prova: SEA_UP e SEA_DOWN sono gli indirizzi che dà Seafile. */
+    @Test
+    public void veroSeafile() throws Exception {
+        String up = System.getenv("SEA_UP"), down = System.getenv("SEA_DOWN");
+        org.junit.Assume.assumeTrue(up != null);
+        assertTrue(Transfer.upload(made("Da telefono è & 100%.txt", "ciao"), up, "/").startsWith("Da telefono è & 100%"));
+        assertEquals(Long.parseLong(System.getenv("SEA_SIZE")), Transfer.download(down, tmp.newFolder("v"), "v", Long.parseLong(System.getenv("SEA_SIZE"))).length());
     }
 }

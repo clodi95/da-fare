@@ -84,6 +84,7 @@ export async function unpack(file) {
   const fulls = new Map(images.map((i) => [i.id, i.full]));
   const files = arr(d.files).filter((f) => f.shot !== true || fulls.has(f.id)).map((f) => (f.shot === true ? { ...f, blob: fulls.get(f.id) } : f)).map((f) => ({
     ...(f.shot === true && { shot: true }),
+    ...(f.moved === true && { moved: true }),
     id: f.id, name: cleanName(f.name), type: /^[\w.+-]+\/[\w.+-]+$/.test(f.type) ? f.type : 'application/octet-stream', size: f.blob.size,
     addedAt: num(f.addedAt) ?? Date.now(), todo: str(f.todo, 100), title: str(f.title, 300), folder: folderIds.has(f.folder) ? f.folder : null, blob: f.blob,
   }));

@@ -50,6 +50,10 @@ Dall'anteprima si rinominano ed eliminano anche gli originali, sempre con una co
 della libreria; sul telefono nel cestino di Android per 30 giorni (`.trashed-…`), da cui l'app li ripristina. Prima di Android 11 il cestino
 non c'è e l'app lo dice. Le copie già aggiunte all'app restano.
 
+Selezionando più file si rinominano con una regola (`src/bulk.js`), si guardano in una griglia, si condividono, si eliminano, si spostano e si
+copiano, anche tra telefono e Seafile (`Transfer.java`). Spostando tra i due, l'originale va nel cestino solo quando la copia è completa.
+Nella scheda File le stesse azioni valgono per le copie nell'app.
+
 ## Percorso
 
 Ogni todo va da inizio a concluso, con in mezzo gli stati intermedi: tappe raggiunte e cambi di scopo, con data e ora. Il nuovo scopo diventa il titolo

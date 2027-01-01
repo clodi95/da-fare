@@ -130,6 +130,41 @@ export function load(src, width) {
   return p;
 }
 
+// Miniatura per la griglia: un'immagine leggera o l'inizio di un testo. Una alla volta per tre file, e niente resta in memoria oltre al risultato.
+const SIDE = 400;
+let running = 0;
+const queue = [];
+export const tile = (src) => new Promise((ok, no) => { queue.push({ src, ok, no }); pump(); });
+export const dropTiles = () => { for (const q of queue.splice(0)) q.no(new Error('chiusa')); };
+function pump() {
+  while (running < 3 && queue.length) {
+    const { src, ok, no } = queue.shift();
+    running++;
+    small(src).then(ok, no).finally(() => { running--; pump(); });
+  }
+}
+const shrink = (c) => new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('immagine'))), 'image/jpeg', .85));
+async function small(src) {
+  const kind = src.big && !src.mini ? null : kindOf(src);
+  if (kind === 'text') { const b = src.size ? await src.head(1500) : new Blob([]); return decode(await b.arrayBuffer(), src.size > b.size); }
+  if (kind === 'pdf') {
+    const p = await pdf(src, SIDE);
+    try { return await shrink(p.node.querySelector('canvas')); } finally { p.free(); }
+  }
+  if (kind !== 'image') return null;
+  const b = await (src.mini?.().catch(() => null)) ?? (src.big ? null : await src.all());
+  if (!b) return null;
+  const whole = await createImageBitmap(b), k = Math.min(1, SIDE / Math.max(whole.width, whole.height)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(whole.width * k));
+  c.height = Math.max(1, Math.round(whole.height * k));
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; // il JPEG non ha trasparenza
+  x.fillRect(0, 0, c.width, c.height);
+  x.drawImage(whole, 0, 0, c.width, c.height);
+  whole.close();
+  return shrink(c);
+}
+
 // Dito fermo per HOLD ms: anteprima. Muoversi per scorrere annulla.
 const EARLY = 90, HOLD = 280;
 export function holdable(root, sourceOf, prepare, show) {

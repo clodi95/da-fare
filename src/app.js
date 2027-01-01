@@ -19,6 +19,7 @@ import * as F from './folders.js';
 import { wheel } from './wheel.js';
 import { fromShare, sourceOf } from './mail.js';
 import * as N from './arrivals.js';
+import * as R from './bulk.js';
 
 const isNative = Capacitor.isNativePlatform();
 const $ = (id) => document.getElementById(id);
@@ -58,7 +59,7 @@ const putFiles = (list) => { files = [...files.filter((f) => !list.some((n) => n
 const attached = (t) => files.filter((f) => f.todo === t.id);
 const filesOf = (t) => attached(t).filter((f) => !f.shot); // le immagini il todo le mostra a parte
 // I file restano nel dossier e ricordano da quale todo vengono.
-const left = (f, t) => ({ ...f, folder: t.folder ?? null, title: t.title });
+const left = (f, t) => ({ ...f, folder: f.moved ? f.folder : t.folder ?? null, title: t.title });
 const remove = (t) => serial(async () => {
   const kept = attached(t).map((f) => left(f, t));
   await db.del(t.id, kept);
@@ -285,6 +286,8 @@ function render() {
   $('list').replaceChildren();
   $('calendar').replaceChildren();
   $('a-list').replaceChildren();
+  if (marks && (view !== 'dossier' || part !== 'file' || inside !== marksIn)) marks = null;
+  renderMarks();
   if (view === 'arrivi') renderArrivals();
   if (view === 'todo') renderList();
   if (view === 'dossier') renderDossiers();
@@ -352,7 +355,8 @@ function renderDossier() {
   $('p-todo').textContent = open ? `Todo (${open})` : 'Todo';
   $('p-file').textContent = list.length ? `File (${list.length})` : 'File';
   for (const p of ['todo', 'file']) $(`p-${p}`).setAttribute('aria-pressed', p === part);
-  $('d-add').hidden = part !== 'file' && !none;
+  $('d-add').hidden = (part !== 'file' && !none) || !!marks;
+  $('d-mark').hidden = !list.length;
   if (part === 'todo') return todoSections($('d-list'), inside);
   if (list.length) {
     const ul = el('ul');
@@ -544,9 +548,9 @@ const importPeople = (list) => serial(async () => {
 for (const d of [person, who, pick]) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
 
 /* ---------- file ---------- */
-function fileMain(f, meta) {
-  const b = el('button', 'file-main');
-  b.type = 'button';
+function fileMain(f, meta, mark_) {
+  const b = el(mark_ ? 'label' : 'button', mark_ ? 'file-main switch' : 'file-main');
+  if (!mark_) b.type = 'button';
   const text = el('span', 'file-text');
   text.append(el('span', 'title', f.name), ...meta.filter(Boolean).map((m) => el('span', 'due', m)));
   let mark = el('span', 'ext', A.ext(f.name));
@@ -555,8 +559,8 @@ function fileMain(f, meta) {
     mark.alt = '';
     img.thumbUrl(f.id).then((u) => { if (u) mark.src = u; }).catch(console.warn);
   }
-  b.append(mark, text);
-  b.onclick = () => openFile(f);
+  b.append(mark, text, ...(mark_ ? [mark_] : []));
+  if (!mark_) b.onclick = () => openFile(f);
   peeks.set(b, localSource(f));
   return b;
 }
@@ -569,7 +573,7 @@ const iconButton = (name, label, act) => {
   return b;
 };
 // Risponde con la funzione che annulla.
-function deleteFile(f) {
+function deleteFile(f, draw = true) {
   // Un'immagine sparisce anche dal suo todo, al suo posto se si annulla.
   const at = f.shot && f.todo ? byId(f.todo)?.images?.indexOf(f.id) ?? -1 : -1;
   const change = (meta, edit) => serial(async () => {
@@ -577,7 +581,7 @@ function deleteFile(f) {
     if (next) { await db.put(next, [], [meta]); todos = todos.map((x) => (x.id === next.id ? next : x)); } else await db.putFile(meta);
     files = files.filter((x) => x.id !== f.id);
     if (!meta.gone) putFiles([meta]);
-    render();
+    if (draw) render();
   });
   change({ ...f, gone: true }, (l) => l.filter((x) => x !== f.id));
   return () => change(f, (l) => l.toSpliced(at, 0, f.id));
@@ -586,9 +590,17 @@ function fileRow(f) {
   const li = el('li', 'file');
   const t = f.todo && byId(f.todo), from = t?.title ?? f.title;
   const place = F.placeOf(f, todos);
-  li.append(fileMain(f, [`${A.fmtSize(f.size)} · ${new Date(f.addedAt).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })}`,
-    from && `Dal todo: ${from}`, place && place !== inside && F.pathOf(folders, place)]),
-  iconButton('down', `${isNative ? 'Salva o invia' : 'Scarica'}: ${f.name}`, () => sendFile(f)),
+  let tick = null;
+  if (marks) {
+    tick = el('input');
+    tick.type = 'checkbox';
+    tick.checked = marks.has(f.id);
+    tick.onchange = () => { if (tick.checked) marks.add(f.id); else marks.delete(f.id); renderMarks(); };
+  }
+  const main = fileMain(f, [`${A.fmtSize(f.size)} · ${new Date(f.addedAt).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })}`,
+    from && `Dal todo: ${from}`, place && place !== inside && F.pathOf(folders, place)], tick);
+  li.append(main);
+  if (!marks) li.append(iconButton('down', `${isNative ? 'Salva o invia' : 'Scarica'}: ${f.name}`, () => sendFile(f)),
   iconButton('trash', `Elimina: ${f.name}`, () => { const back = deleteFile(f); toast('File eliminato', back); }));
   return li;
 }
@@ -599,6 +611,224 @@ async function blobOf(f) {
 }
 const contentOf = (f) => { leaving(); return blobOf(f); };
 
+/* ---------- selezione multipla nella scheda File ---------- */
+let marks = null, marksIn = null; // id dei file selezionati, e la relazione in cui si stanno scegliendo
+const markable = () => F.filesIn(files, todos, folders, inside);
+const marked = () => [...marks].map((id) => files.find((f) => f.id === id)).filter(Boolean); // nell'ordine in cui sono stati toccati
+function renderMarks() {
+  $('marks').hidden = !marks;
+  if (!marks) return;
+  const all = markable();
+  marks = new Set([...marks].filter((id) => all.some((f) => f.id === id)));
+  if (!all.length) { marks = null; $('marks').hidden = true; return; }
+  const n = marks.size;
+  $('m-count').textContent = n === 1 ? '1 selezionato' : `${n} selezionati`;
+  $('m-all').textContent = n === all.length ? 'Nessuno' : 'Tutti';
+  for (const b of ['grid', 'name', 'move', 'share', 'del']) $(`m-${b}`).disabled = !n;
+}
+$('d-mark').onclick = () => { marks = new Set(); marksIn = inside; render(); };
+$('m-end').onclick = () => { marks = null; render(); };
+$('m-all').onclick = () => { const all = markable(); marks = new Set(marks.size === all.length ? [] : all.map((f) => f.id)); render(); };
+// Cambia i dati di più file insieme. Risponde con la funzione che annulla.
+function changeFiles(list, edit) {
+  const ids = new Map(list.map((f) => [f.id, f]));
+  const put = (next) => serial(async () => {
+    const now = files.filter((f) => ids.has(f.id)).map(next);
+    for (const f of now) await db.putFile(f);
+    putFiles(now);
+    render();
+  });
+  put(edit);
+  return () => put((f) => { const was = ids.get(f.id), { moved, ...rest } = f; return { ...rest, name: was.name, folder: was.folder, ...(was.moved && { moved: true }) }; });
+}
+const files_ = (n) => (n === 1 ? '1 file' : `${n} file`);
+$('m-name').onclick = () => {
+  const list = marked();
+  openRename(list.map((f) => ({ key: f.id, dir: '', name: f.name, time: f.addedAt })), {
+    text: 'Cambia il nome delle copie nell’app, non degli originali.', max: 60, see: $('m-grid'), date: 'La data è quella in cui il file è stato aggiunto.',
+    run: (pairs) => {
+      const names = new Map(pairs.map((p) => [p.item.key, p.name])), n = pairs.filter((p) => p.name !== p.item.name).length;
+      const back = changeFiles(list, (f) => ({ ...f, name: names.get(f.id) ?? f.name }));
+      toast(n === 1 ? '1 file rinominato' : `${n} file rinominati`, back);
+    },
+  });
+};
+$('m-grid').onclick = () => {
+  const ids = [...marks];
+  openGrid({
+    list: () => ids.map((id) => files.find((f) => f.id === id)).filter(Boolean).map((f) => ({ key: f.id, name: f.name, source: localSource(f), on: marks?.has(f.id) })),
+    toggle: (id, on) => { if (on) marks.add(id); else marks.delete(id); },
+    done: () => render(), rename: $('m-name'), remove: $('m-del'),
+  });
+};
+$('m-share').onclick = async () => {
+  const list = marked();
+  $('m-share').disabled = true;
+  try {
+    const items = [];
+    for (const f of list) items.push({ blob: await contentOf(f), name: f.name });
+    await (isNative ? A.shareAll : A.shareWeb)(items);
+  } catch (e) { fileFailed(e); } finally { renderMarks(); }
+};
+$('m-move').onclick = () => {
+  const list = marked();
+  options($('b-folder'), 'Senza relazione', F.tree(folders), (f) => F.pathOf(folders, f.id), inside);
+  openBulk({
+    title: `Sposta ${files_(list.length)}`, text: list.some((f) => f.todo && byId(f.todo)) ? 'I file attaccati a un todo restano anche lì.' : '', part: 'where', go: 'Sposta',
+    run: () => {
+      const folder = $('b-folder').value || null, back = changeFiles(list, (f) => ({ ...f, folder, moved: true }));
+      toast(`${files_(list.length)} in ${folder ? F.pathOf(folders, folder) : 'Senza relazione'}`, back);
+    },
+  });
+};
+$('m-del').onclick = () => {
+  const list = marked();
+  openBulk({
+    title: `Eliminare ${files_(list.length)}?`, text: `Si eliminano le copie nell’app. Gli originali sul telefono e su Seafile restano.${list.some((f) => f.todo && byId(f.todo)) ? ' Quelli attaccati a un todo spariscono anche da lì.' : ''}`,
+    names: list.map((f) => f.name), go: 'Elimina', late: true, see: $('m-grid'),
+    run: () => {
+      const backs = list.map((f) => deleteFile(f, false));
+      serial(async () => render());
+      toast(list.length === 1 ? 'File eliminato' : `${list.length} file eliminati`, () => { for (const b of backs.toReversed()) b(); serial(async () => render()); });
+    },
+  });
+};
+
+/* ---------- griglia dei file selezionati ---------- */
+// g: { list() -> { key, name, source, on }, toggle(key, on), done(), rename, remove (i tasti che avviano l'azione) }
+const grid = $('grid');
+let gridOf = null, tiles = new Map(); // tiles: miniature già fatte
+const gridEye = new IntersectionObserver((list) => {
+  for (const { target, isIntersecting } of list) {
+    if (!isIntersecting) continue;
+    gridEye.unobserve(target);
+    const { key, source } = target.item;
+    if (!tiles.has(key)) tiles.set(key, K.tile(source).then((r) => (r instanceof Blob ? URL.createObjectURL(r) : { text: r })).catch((e) => { if (gridOf) console.warn(e); return null; }));
+    tiles.get(key).then((r) => {
+      if (!r || !target.isConnected || (typeof r !== 'string' && r.text === null)) return;
+      const n = typeof r === 'string' ? el('img') : el('pre', '', r.text || 'Vuoto');
+      if (n.tagName === 'IMG') { n.alt = ''; n.src = r; }
+      target.replaceChildren(n);
+    });
+  }
+}, { root: grid, rootMargin: '50% 0px' });
+function openGrid(g) {
+  gridOf = g;
+  drawGrid();
+  grid.showModal();
+  grid.scrollTop = 0;
+  $('grid-title').focus();
+}
+function drawGrid() {
+  const list = gridOf.list();
+  if (!list.length) return grid.close();
+  $('grid-list').replaceChildren(...list.map((x) => {
+    const li = el('li'), l = el('label', 'tile'), v = el('div', 'view'), i = el('input');
+    v.append(el('span', '', A.ext(x.name)));
+    v.item = { key: x.source.key + x.source.name, source: x.source };
+    i.type = 'checkbox';
+    i.checked = !!x.on;
+    i.onchange = () => { gridOf.toggle(x.key, i.checked); countGrid(); };
+    l.append(v, el('span', 'name', x.name), i);
+    peeks.set(l, x.source);
+    gridEye.observe(v);
+    li.append(l);
+    return li;
+  }));
+  countGrid();
+}
+function countGrid() {
+  const n = $('grid-list').querySelectorAll(':checked').length;
+  $('grid-title').textContent = n === 1 ? '1 selezionato' : `${n} selezionati`;
+  $('grid-name').disabled = $('grid-del').disabled = !n;
+}
+grid.onclose = () => {
+  const g = gridOf;
+  gridOf = null;
+  K.dropTiles();
+  gridEye.disconnect();
+  $('grid-list').replaceChildren();
+  for (const t of tiles.values()) t.then((u) => { if (typeof u === 'string') URL.revokeObjectURL(u); });
+  tiles = new Map();
+  g?.done();
+};
+const fromGrid = (what) => { const b = gridOf[what]; grid.close(); setTimeout(() => b.click()); };
+$('grid-name').onclick = () => fromGrid('rename');
+$('grid-del').onclick = () => fromGrid('remove');
+
+/* ---------- finestra delle azioni in massa ---------- */
+// job: { title, text, part: rules | where, names, go, late, run(tick) }. tick(testo) risponde false se ci si è fermati.
+const bulk = $('bulk');
+let job = null;
+function openBulk(j) {
+  job = j;
+  $('bulk-title').textContent = j.title;
+  $('bulk-text').textContent = j.text;
+  $('bulk-rules').hidden = j.part !== 'rules';
+  $('bulk-where').hidden = j.part !== 'where';
+  $('bulk-see').hidden = !j.see;
+  $('bulk-see').onclick = () => { bulk.close(); setTimeout(() => j.see.click()); };
+  bulkList((j.names ?? []).map((n) => [el('span', '', n)]));
+  $('bulk-busy').textContent = '';
+  bulkError('');
+  $('bulk-go').textContent = j.go;
+  $('bulk-go').classList.toggle('late', !!j.late);
+  $('bulk-go').disabled = false;
+  $('bulk-no').textContent = 'Annulla';
+  j.ready?.();
+  bulk.showModal();
+  bulk.scrollTop = 0;
+  $('bulk-title').focus();
+}
+const bulkError = (text) => { $('bulk-error').textContent = text; $('bulk-error').hidden = !text; };
+function bulkList(rows) {
+  $('bulk-list').replaceChildren(...rows.slice(0, 100).map((r) => { const li = el('li'); li.append(...r); return li; }), ...(rows.length > 100 ? [el('li', 'due', `e altri ${rows.length - 100}`)] : []));
+}
+$('bulk-form').onsubmit = async (e) => {
+  e.preventDefault();
+  if ($('bulk-go').disabled) return;
+  const mine = job;
+  $('bulk-go').disabled = true;
+  $('bulk-no').textContent = 'Ferma';
+  for (const x of bulk.querySelectorAll('input, select')) x.disabled = true;
+  try {
+    await mine.run((text) => { if (job === mine) $('bulk-busy').textContent = text; return job === mine; });
+  } finally {
+    for (const x of bulk.querySelectorAll('input, select')) x.disabled = false;
+    if (job === mine) bulk.close();
+  }
+};
+$('bulk-no').onclick = () => bulk.close();
+bulk.onclose = () => { job = null; }; // a metà lavoro: si ferma dopo il file in corso
+
+const RULE = { find: 'find', to: 'to', before: 'before', after: 'after', base: 'base', order: 'order', letters: 'letters', mode: 'mode' };
+// items: { key, dir, name, time }. o: { text, max, date, taken, run(coppie, tick) }
+function openRename(items, o) {
+  let pairs = [];
+  const draw = () => {
+    const rule = Object.fromEntries(Object.entries(RULE).map(([k, id]) => [k, $(`b-${id}`).value]));
+    rule.start = Math.min(999999, Math.max(0, Math.trunc(Number($('b-start').value)) || 0));
+    for (const x of bulk.querySelectorAll('[data-mode]')) x.hidden = x.dataset.mode !== rule.mode;
+    pairs = R.plan(items, rule, o.taken, o.max);
+    const changed = pairs.filter((p) => p.name !== p.item.name);
+    bulkList(changed.map((p) => [el('span', 'due', p.item.name), el('span', 'new', p.name)]));
+    $('bulk-busy').textContent = changed.length === items.length ? '' : changed.length ? `${files_(items.length - changed.length)} con il nome di prima.` : 'Così nessun nome cambia.';
+    $('bulk-go').textContent = changed.length ? `Rinomina ${changed.length}` : 'Rinomina';
+    $('bulk-go').disabled = !changed.length;
+  };
+  openBulk({
+    title: `Rinomina ${files_(items.length)}`, text: o.text, see: o.see, part: 'rules', go: 'Rinomina',
+    ready: () => {
+      for (const id of ['find', 'to', 'before', 'after', 'base']) $(`b-${id}`).value = '';
+      $('b-start').value = '1';
+      $('b-date').textContent = o.date;
+      $('bulk-rules').oninput = draw;
+      draw();
+    },
+    run: (tick) => o.run(pairs, tick),
+  });
+}
+
 /* ---------- anteprima tenendo premuto ---------- */
 const peek = $('peek'), peeks = new WeakMap(); // riga o tasto -> da dove leggere il file
 // file: la copia nell'app. origin: l'originale sul telefono o su Seafile. Entrambi si rinominano ed eliminano dall'anteprima.
@@ -606,7 +836,7 @@ const localSource = (f) => ({ key: f.id, file: f, name: f.name, type: f.type, si
 const peekWidth = () => Math.round(Math.min(innerWidth, 640) * Math.min(devicePixelRatio, 2));
 let peekRun = 0, peekList = [], peekAt = 0, unwatch = null; // peekList: i file dello stesso elenco, per andare avanti e indietro
 function openPeek({ src, row }) {
-  peekList = [...(row.closest('ul') ?? row).querySelectorAll('.file-main, .sea-file')].map((n) => peeks.get(n)).filter(Boolean);
+  peekList = [...(row.closest('ul') ?? row).querySelectorAll('.file-main, .sea-file, .tile')].map((n) => peeks.get(n)).filter(Boolean);
   peekAt = peekList.indexOf(src);
   if (peekAt < 0) { peekList = [src]; peekAt = 0; }
   $('peek-undo').hidden = true;
@@ -654,12 +884,12 @@ function stepPeek(by) {
   $('peek-undo').hidden = true;
   showPeek();
 }
-K.holdable(document.body, (at) => { const row = at.closest?.('.file-main, .sea-file'), src = row && peeks.get(row); return src && { src, row }; }, ({ src }) => K.load(src, peekWidth()).catch(() => {}), openPeek);
+K.holdable(document.body, (at) => { const row = at.closest?.('.file-main, .sea-file, .tile'), src = row && peeks.get(row); return src && { src, row }; }, ({ src }) => K.load(src, peekWidth()).catch(() => {}), openPeek);
 $('peek-prev').onclick = () => stepPeek(-1);
 $('peek-next').onclick = () => stepPeek(1);
 $('peek-close').onclick = () => peek.close();
 peek.onclick = (e) => { if (e.target === peek) peek.close(); };
-peek.onclose = () => { clearPeek(); peekList = []; };
+peek.onclose = () => { clearPeek(); peekList = []; if (gridOf) drawGrid(); };
 peek.onkeydown = (e) => {
   if (e.target.matches('input') || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
   e.preventDefault();
@@ -707,7 +937,7 @@ $('peek-rename').onsubmit = (e) => {
 };
 
 /* Originali sul telefono e su Seafile. origin: { where, trash, ready(), rename(nome), remove() -> annulla | null, moved(nome) } */
-const ORIGINAL_ERRORS = { denied: 'Su Seafile non hai il permesso di modificare questo file.', EXISTS: 'Lì c’è già un file con questo nome.', GONE: 'Il file non c’è più: forse è stato spostato o eliminato.', DENIED: 'Android non permette di modificare questo file.', FAILED: 'Non riesco a modificare questo file.' };
+const ORIGINAL_ERRORS = { denied: 'Su Seafile non hai il permesso di modificare questo file.', EXISTS: 'Lì c’è già un file con questo nome.', GONE: 'Il file non c’è più: forse è stato spostato o eliminato.', DENIED: 'Android non permette di modificare questo file.', FAILED: 'Non riesco a modificare questo file.', NO_DIR: 'La cartella di arrivo non c’è più.', FULL: 'Nella cartella di arrivo non c’è abbastanza spazio.', SEA_FULL: 'Su Seafile non c’è abbastanza spazio.', CUT: 'La copia si è interrotta. L’originale è rimasto al suo posto.', SEA_DENIED: 'Su Seafile non hai il permesso di scrivere in questa cartella.', SERVER: 'Il server non ha accettato il file.' };
 const originalText = (e) => ORIGINAL_ERRORS[e?.code] ?? (e?.code ? seaText(e) : ORIGINAL_ERRORS.FAILED);
 let changing = false; // una modifica alla volta
 async function original(src, text, fn) {
@@ -1484,6 +1714,7 @@ function openSea(to) {
   $('sea-places').hidden = !to; // dalle impostazioni si arriva solo a Seafile
   $('at-recent').hidden = !D.available;
   picked = new Map();
+  seaDid('');
   repo = null;
   path = '/';
   shownList = [];
@@ -1533,6 +1764,7 @@ function browsePhone(at) {
   seaPage('browse');
   repo = at === null ? null : PHONE;
   path = at ?? '/';
+  if (at && at !== TRASH) D.look(at).catch(console.warn);
   renderSea(at === null ? D.latest() : phoneList(at));
 }
 const phoneList = (at) => (at === TRASH ? D.bin() : D.folder(at));
@@ -1546,7 +1778,7 @@ D.onChange(() => {
   indexChanged();
   if (!sea.open || place === 'sea' || $('sea-browse').hidden) return;
   if ($('sea-list').dataset.found) return searchSea(true);
-  if (path !== '/' && path !== TRASH && !D.folder(path).length) path = '/';
+  if (path !== '/' && path !== TRASH && !D.exists(path)) path = '/';
   const top = sea.scrollTop;
   renderSea(place === 'recent' ? D.latest() : phoneList(path));
   sea.scrollTop = top;
@@ -1555,6 +1787,7 @@ function seaPage(name) {
   for (const p of ['login', 'browse', 'lock']) $(`sea-${p}`).hidden = p !== name;
   $('sea-ok').hidden = false;
   $('sea-ok').disabled = false;
+  $('sea-marks').hidden = name !== 'browse' || !picked.size;
   $('sea-ok').textContent = name === 'login' ? 'Collega' : name === 'lock' ? 'Apri' : 'Aggiungi';
   seaError('');
 }
@@ -1570,7 +1803,7 @@ async function seaBusy(text, fn) {
   $('sea-busy').textContent = text;
   $('sea-ok').disabled = true;
   try { return await fn(() => run === seaRun); } finally {
-    if (run === seaRun) { $('sea-busy').textContent = ''; $('sea-ok').disabled = !$('sea-browse').hidden && !picked.size; }
+    if (run === seaRun) { $('sea-busy').textContent = ''; $('sea-ok').disabled = !$('sea-browse').hidden && !addable().length; }
   }
 }
 // where: { repo, path } da aprire; null = elenco delle librerie. Si cambia posto solo se la risposta arriva.
@@ -1662,22 +1895,350 @@ async function resync() {
 }
 // Corregge subito l'elenco sotto l'anteprima. to: l'elemento nuovo, o null se è stato eliminato.
 function listChanged(at, dir, from, to) {
+  if (gridPicks) { // la griglia aperta mostra anche i file a cui si è tolta la spunta
+    if (from) gridPicks.delete(`${at.id}${dir}${from}`);
+    if (to) gridPicks.set(`${at.id}${dir}${to.name}`, pickOf(at, dir + to.name, to));
+  }
   if (from) { if (at.id !== D.ID) gone.add(`${at.id}${dir}${from}`); picked.delete(`${at.id}${dir}${from}`); }
   if (to) gone.delete(`${at.id}${dir}${to.name}`);
+  if (sea.open && repo?.id === at.id && path === dir && at.id !== D.ID) shownList = [...shownList.filter((x) => x.name !== from), ...(to ? [to] : [])].sort((a, b) => !!b.dir - !!a.dir || a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' }));
+  if (quiet) { if (at.id !== D.ID) stale = true; return; }
   if (at.id !== D.ID) resync();
+  redrawSea(at.id !== D.ID);
+}
+function redrawSea(folder) {
   if (!sea.open || $('sea-browse').hidden) return;
-  if (repo?.id === at.id && path === dir && at.id !== D.ID) shownList = [...shownList.filter((x) => x.name !== from), ...(to ? [to] : [])].sort((a, b) => !!b.dir - !!a.dir || a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' }));
   const top = sea.scrollTop;
-  if ($('sea-list').dataset.found) searchSea(true); else if (at.id !== D.ID) renderSea(shownList);
+  if ($('sea-list').dataset.found) searchSea(true); else if (folder) renderSea(shownList);
   countSea();
   sea.scrollTop = top;
 }
+// Molte modifiche agli originali: elenchi e indice si aggiornano una volta sola, alla fine.
+let quiet = false, stale = false;
+async function manyOriginals(fn) {
+  if (changing) return;
+  changing = quiet = true;
+  stale = false;
+  try { await D.batch(fn); } finally {
+    changing = quiet = false;
+    if (stale) resync();
+    redrawSea(stale);
+  }
+}
+const seaDid = (text, undo) => {
+  $('sea-did').hidden = !text;
+  $('sea-did-text').textContent = text;
+  $('sea-did-undo').hidden = !undo;
+  $('sea-did-undo').onclick = () => { seaDid(''); undo(); };
+};
+const outcome = (done, n, bad) => [n || !bad.length ? `${done} ${files_(n)}.` : '', bad.length && `${files_(bad.length)} no. ${originalText(bad[0])}`].filter(Boolean).join(' ');
+const hopeless = (e) => ['net', 'login', 'slow'].includes(e?.code); // inutile provare con gli altri
+const pickedList = () => [...picked.values()];
+function oldApk(list) {
+  if (list.every((p) => p.source.origin.ready())) return false;
+  seaError('Per modificare i file del telefono serve l’APK 1.17.');
+  return true;
+}
+// pairs: { item: { key, dir, name, source }, name }. Risponde con quelli fatti, pronti per tornare indietro.
+async function renameOriginals(pairs, tick, done) {
+  await manyOriginals(async () => {
+    const todo = R.steps(pairs), now = new Map(pairs.map((p) => [p.item.key, { ...p.item, old: p.item.name }])), bad = new Map(), temps = new Set();
+    let n = 0;
+    for (const s of todo) {
+      const x = now.get(s.key);
+      if (bad.has(s.key)) continue;
+      if (!tick(`Rinomino ${++n} di ${todo.length}: ${x.name}`) && !temps.size) break;
+      try {
+        x.name = await x.source.origin.rename(s.to);
+        x.source = x.source.origin.moved(x.name);
+        if (s.temp) temps.add(s.key); else temps.delete(s.key);
+      } catch (e) {
+        console.warn(e);
+        bad.set(s.key, e);
+        temps.delete(s.key);
+        if (hopeless(e)) break;
+      }
+    }
+    done([...now.values()].filter((x) => x.name !== x.old).map((x) => ({ item: { key: x.key, dir: x.dir, name: x.name, source: x.source }, name: x.old })), [...bad.values()]);
+  });
+}
+$('sea-name').onclick = () => {
+  const list = pickedList();
+  if (oldApk(list)) return;
+  seaDid('');
+  const here = repo && shownList.map((x) => x.name), at = repo && `${repo.id}${path}`;
+  openRename(list.map((p) => ({ key: `${p.repo}${p.path}`, dir: `${p.repo}${p.path.slice(0, p.path.lastIndexOf('/') + 1)}`, name: p.name, time: p.time && p.time * 1000, source: p.source })), {
+    text: 'Cambia il nome degli originali.', max: 200, see: $('sea-grid'), date: 'La data è quella dell’ultima modifica del file.',
+    taken: (dir) => (dir.startsWith(D.ID) ? D.folder(dir.slice(D.ID.length)).map((x) => x.name) : dir === at ? here : []),
+    run: (pairs, tick) => renameOriginals(pairs, tick, (back, bad) => seaDid(outcome('Rinominati', back.length, bad), back.length && (() => {
+      $('sea-busy').textContent = 'Rimetto i nomi di prima…';
+      renameOriginals(back, () => true, (again, no) => { $('sea-busy').textContent = ''; seaDid(no.length ? outcome('Ripristinati', again.length, no) : 'Nomi di prima ripristinati.'); });
+    }))),
+  });
+};
+$('sea-del').onclick = () => {
+  const list = pickedList(), places = new Map();
+  if (oldApk(list)) return;
+  seaDid('');
+  for (const p of list) places.set(p.source.origin.where, (places.get(p.source.origin.where) ?? 0) + 1);
+  const where = [...places].map(([w, n]) => `${n} da ${w}`), phone = list.some((p) => p.repo === D.ID), server = list.some((p) => p.repo !== D.ID);
+  openBulk({
+    title: `Eliminare ${list.length === 1 ? '1 originale' : `${list.length} originali`}?`,
+    text: [`${where.slice(0, 5).join(', ')}${where.length > 5 ? ` e da altre ${where.length - 5} cartelle` : ''}.`,
+      phone && (D.state.trash ? 'Quelli del telefono restano 30 giorni nel cestino, da cui puoi ripristinarli.' : 'Quelli del telefono si eliminano per sempre, perché questo telefono non ha un cestino.'),
+      server && 'Quelli su Seafile spariscono anche dagli altri dispositivi e per chi condivide la libreria. Restano nel cestino della libreria.',
+      'Le copie già aggiunte all’app restano.'].filter(Boolean).join(' '),
+    names: list.map((p) => p.name), go: 'Elimina gli originali', late: true, see: $('sea-grid'),
+    run: (tick) => manyOriginals(async () => {
+      const heads = new Map(), backs = [], bad = [];
+      let n = 0;
+      for (const [i, p] of list.entries()) {
+        if (!tick(`Elimino ${i + 1} di ${list.length}: ${p.name}`)) break;
+        try {
+          if (p.repo !== D.ID && !heads.has(p.repo)) heads.set(p.repo, (await S.about(p.repo)).head);
+          const back = await p.source.origin.remove(heads.get(p.repo));
+          n++;
+          if (back) backs.push(back);
+        } catch (e) {
+          console.warn(e);
+          bad.push(e);
+          if (hopeless(e)) break;
+        }
+      }
+      seaDid(outcome('Eliminati', n, bad), backs.length && (() => manyOriginals(async () => {
+        const no = [];
+        let ok = 0;
+        for (const b of backs) {
+          $('sea-busy').textContent = `Ripristino ${ok + no.length + 1} di ${backs.length}…`;
+          try { await b(); ok++; } catch (e) { console.warn(e); no.push(e); if (hopeless(e)) break; }
+        }
+        $('sea-busy').textContent = '';
+        seaDid(outcome('Ripristinati', ok, no));
+      })));
+    }),
+  });
+};
+let gridPicks = null;
+$('sea-grid').onclick = () => {
+  gridPicks = new Map(picked);
+  openGrid({
+    list: () => [...gridPicks].map(([key, p]) => ({ key, name: p.name, source: p.source, on: picked.has(key) })),
+    toggle: (key, on) => { if (on) picked.set(key, gridPicks.get(key)); else picked.delete(key); },
+    done: () => { gridPicks = null; browseKeep(); countSea(); }, rename: $('sea-name'), remove: $('sea-del'),
+  });
+};
+$('sea-share').onclick = () => {
+  const list = pickedList(), direct = (p) => isNative && p.repo === D.ID && D.uri(p.path), ok = list.filter((p) => direct(p) || !p.big);
+  if (!ok.length) return seaError('Questi file sono troppo grandi da condividere da qui.');
+  seaDid('');
+  seaBusy('Preparo i file…', async (live) => {
+    try {
+      const items = [];
+      for (const [i, p] of ok.entries()) {
+        if (direct(p)) { items.push({ uri: direct(p) }); continue; }
+        $('sea-busy').textContent = `Preparo ${i + 1} di ${ok.length}: ${p.name}`;
+        const blob = await (p.repo === D.ID ? D.read(p.path) : S.download(p.repo, p.path, p.size));
+        if (!live()) return;
+        items.push({ blob, name: A.cleanName(p.name, 120) });
+      }
+      leaving();
+      await (isNative ? A.shareAll : A.shareWeb)(items);
+      if (ok.length < list.length) seaDid(`${files_(list.length - ok.length)} no: troppo grandi da condividere da qui.`);
+    } catch (e) { console.warn(e); if (live()) seaError(originalText(e)); }
+  });
+};
+
+/* ---------- sposta e copia gli originali ---------- */
+// Un file p verso { at, dir }. Risponde { undo } oppure null se era già lì.
+async function transferOne(p, { at, dir }, move) {
+  const cut = p.path.lastIndexOf('/') + 1, from = p.path.slice(0, cut), old = p.path.slice(cut), phone = p.repo === D.ID, toPhone = at.id === D.ID;
+  if (move && p.repo === at.id && from === dir) return null;
+  const here = p.source.origin.at, x = { name: old, dir: false, size: p.size, time: p.time };
+  const arrived = (name) => listChanged(at, dir, null, { ...x, name }), left_ = () => listChanged(here, from, old, null);
+  const back = () => listChanged(here, from, null, x);
+  let name;
+  if (phone === toPhone) { // dentro il telefono, o dentro Seafile
+    name = await (phone ? D.transfer(p.path, dir, move) : S.transfer(p.repo, p.path, at.id, dir, move));
+    arrived(name);
+    if (move) left_();
+    return { undo: async () => {
+      if (!move) { await (phone ? D.remove(dir + name) : S.remove(at.id, dir + name)); return listChanged(at, dir, name, null); }
+      let n = await (phone ? D.transfer(dir + name, from, true) : S.transfer(at.id, dir + name, p.repo, from, true));
+      if (n !== old) n = await (phone ? D : S).rename(...(phone ? [from + n, old] : [p.repo, from + n, old]));
+      listChanged(at, dir, name, null);
+      back();
+    } };
+  }
+  name = phone ? await S.upload(at.id, dir, (url) => D.send(p.path, url, dir)) : await S.withLink(p.repo, p.path, (url) => D.save(url, dir, p));
+  arrived(name);
+  let key = null;
+  if (move) { // solo adesso che la copia è completa; l'originale va nel cestino
+    key = await (phone ? D.remove(p.path) : S.remove(p.repo, p.path));
+    left_();
+  }
+  return { undo: move && !key ? null : async () => {
+    if (move) { await (phone ? D.restore(key) : S.restore(p.repo, p.path, key)); back(); }
+    await (toPhone ? D.remove(dir + name) : S.remove(at.id, dir + name));
+    listChanged(at, dir, name, null);
+  } };
+}
+function startTransfer(move) {
+  const list = pickedList();
+  if (list.some((p) => p.repo === D.ID) && !D.state.move) return seaError('Per spostare e copiare i file del telefono serve l’APK 1.19.');
+  seaDid('');
+  seaError('');
+  openDest(`${move ? 'Sposta' : 'Copia'} ${files_(list.length)}`, move ? 'Sposta qui' : 'Copia qui', (to, tick) => manyOriginals(async () => {
+    const undos = [], bad = [];
+    let n = 0, same = 0;
+    for (const [i, p] of list.entries()) {
+      if (!tick(`${move ? 'Sposto' : 'Copio'} ${i + 1} di ${list.length}: ${p.name} (${A.fmtSize(p.size)})`)) break;
+      try {
+        const r = await transferOne(p, to, move);
+        picked.delete(`${p.repo}${p.path}`);
+        if (!r) { same++; continue; }
+        n++;
+        undos.push(r.undo);
+      } catch (e) {
+        console.warn(e);
+        bad.push(e);
+        if (hopeless(e) || e?.code === 'FULL') break;
+      }
+    }
+    browseKeep();
+    const text = n || bad.length ? `${outcome(move ? 'Spostati' : 'Copiati', n, bad)} In ${placeText(to.at, to.dir)}.` : same ? 'I file erano già lì.' : '';
+    seaDid(text, n && undos.every(Boolean) && (() => manyOriginals(async () => {
+      const no = [];
+      let ok = 0;
+      for (const u of undos.toReversed()) {
+        $('sea-busy').textContent = `Torno indietro: ${ok + no.length + 1} di ${undos.length}…`;
+        try { await u(); ok++; } catch (e) { console.warn(e); no.push(e); if (hopeless(e)) break; }
+      }
+      $('sea-busy').textContent = '';
+      seaDid(no.length ? outcome('Annullati', ok, no) : 'Tutto come prima.');
+    })));
+  }));
+}
+$('sea-move').onclick = () => startTransfer(true);
+$('sea-copy').onclick = () => startTransfer(false);
+
+/* ---------- scelta della cartella di arrivo ---------- */
+const dest = $('dest'), mk = $('mk');
+const placeText = (at, dir) => [at.id === D.ID ? D.NAME : at.name, ...dir.split('/').filter(Boolean)].join(' / ');
+let to_ = { at: null, dir: '/' }, destRun = 0, destThen = null; // at: null = elenco delle librerie
+const destError = (t) => { $('dest-error').textContent = t; $('dest-error').hidden = !t; };
+const phoneReady = () => D.available && D.state.granted && D.state.move;
+function openDest(title, go, then) {
+  destThen = then;
+  $('dest-title').textContent = title;
+  $('dest-go').textContent = go;
+  $('dest-no').textContent = 'Annulla';
+  $('to-phone').hidden = !phoneReady();
+  $('to-sea').hidden = !S.account();
+  $('dest-places').hidden = !phoneReady() || !S.account();
+  const start = repo && path !== TRASH ? { at: repo, dir: path } : phoneReady() && place !== 'sea' ? { at: PHONE, dir: '/' } : { at: null, dir: '/' };
+  dest.showModal();
+  showDest(start.at?.id === D.ID && !phoneReady() ? { at: null, dir: '/' } : start);
+  $('dest-title').focus();
+}
+async function showDest(next) {
+  const run = ++destRun;
+  destError('');
+  $('dest-go').disabled = true;
+  $('dest-busy').textContent = next.at?.id === D.ID ? '' : 'Carico…';
+  let list;
+  try {
+    if (!next.at) list = (await S.libraries()).map((r) => ({ name: r.name, to: { at: r, dir: '/' } }));
+    else {
+      if (next.at.id === D.ID) await D.look(next.dir).catch(console.warn);
+      const all = next.at.id === D.ID ? D.folder(next.dir) : await S.folder(next.at.id, next.dir);
+      list = all.filter((x) => x.dir).map((x) => ({ name: x.name, to: { at: next.at, dir: `${next.dir}${x.name}/` } }));
+    }
+  } catch (e) {
+    if (run !== destRun) return;
+    console.warn(e);
+    $('dest-busy').textContent = '';
+    $('dest-go').disabled = !to_.at;
+    return destError(e.code === 'password' ? 'Questa libreria è cifrata: aprila prima da Seafile con la sua password, poi riprova.' : originalText(e));
+  }
+  if (run !== destRun) return;
+  to_ = next;
+  const phone = next.at?.id === D.ID;
+  $('to-phone').setAttribute('aria-pressed', phone);
+  $('to-sea').setAttribute('aria-pressed', !phone);
+  $('dest-path').textContent = next.at ? placeText(next.at, next.dir) : 'Scegli una libreria';
+  $('dest-up').hidden = !next.at || (phone && next.dir === '/');
+  $('dest-mk').hidden = !next.at;
+  $('dest-busy').textContent = list.length ? '' : 'Qui non ci sono altre cartelle.';
+  $('dest-go').disabled = !next.at;
+  $('dest-list').replaceChildren(...list.map((x) => {
+    const li = el('li'), b = el('button', 'sea-dir');
+    b.type = 'button';
+    b.append(icon('dossier'), el('span', 'pick-text', x.name), icon('right'));
+    b.onclick = () => showDest(x.to);
+    li.append(b);
+    return li;
+  }));
+  dest.scrollTop = 0;
+}
+$('to-phone').onclick = () => showDest({ at: PHONE, dir: '/' });
+$('to-sea').onclick = () => showDest({ at: null, dir: '/' });
+$('dest-up').onclick = () => showDest(to_.dir === '/' ? { at: null, dir: '/' } : { at: to_.at, dir: up(to_.dir) });
+$('dest-mk').onclick = () => newFolder(to_.at, to_.dir, (name) => showDest({ at: to_.at, dir: `${to_.dir}${name}/` }));
+$('dest-no').onclick = () => dest.close();
+dest.onclose = () => { destRun++; destThen = null; }; // a metà lavoro: si ferma dopo il file in corso
+$('dest-form').onsubmit = async (e) => {
+  e.preventDefault();
+  if ($('dest-go').disabled) return;
+  const then = destThen, run = ++destRun, lock = [...dest.querySelectorAll('button:not(#dest-no)')];
+  for (const b of lock) b.disabled = true;
+  $('dest-no').textContent = 'Ferma';
+  destError('');
+  try { await then(to_, (t) => { if (destThen === then) $('dest-busy').textContent = t; return destThen === then; }); } finally {
+    for (const b of lock) b.disabled = false;
+    if (destThen === then && run === destRun) dest.close();
+  }
+};
+let mkJob = null;
+function newFolder(at, dir, then) {
+  mkJob = { at, dir, then };
+  $('mk-where').textContent = `Nome, in ${placeText(at, dir)}`;
+  $('mk-name').value = '';
+  $('mk-error').hidden = true;
+  $('mk-go').disabled = false;
+  mk.showModal();
+  $('mk-name').focus();
+}
+$('mk-form').onsubmit = async (e) => {
+  e.preventDefault();
+  if ($('mk-go').disabled) return;
+  const { at, dir, then } = mkJob, name = $('mk-name').value.replace(/[\u0000-\u001f\\/:*?"<>|]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '');
+  if (!name) return $('mk-name').focus();
+  const fail = (t) => { $('mk-error').textContent = t; $('mk-error').hidden = false; };
+  $('mk-go').disabled = true;
+  try {
+    if (at.id !== D.ID && (await S.folder(at.id, dir)).some((x) => x.name.toLowerCase() === name.toLowerCase())) return fail('Qui c’è già qualcosa con questo nome.');
+    const got = await (at.id === D.ID ? D.mkdir(dir, name) : S.mkdir(at.id, dir, name));
+    if (at.id !== D.ID) listChanged(at, dir, null, { name: got, dir: true, size: 0, time: 0 });
+    mk.close();
+    then?.(got);
+  } catch (err) { console.warn(err); fail(err?.code === 'EXISTS' ? 'Qui c’è già qualcosa con questo nome.' : originalText(err)); } finally { $('mk-go').disabled = false; }
+};
+$('mk-no').onclick = () => mk.close();
+$('sea-mk').onclick = () => newFolder(repo, path, (name) => seaDid(`Creata la cartella "${name}".`));
+for (const d of [dest, mk]) d.addEventListener('click', (e) => { if (e.target === d && $('dest-no').textContent === 'Annulla') d.close(); });
+$('sea-none').onclick = () => { picked.clear(); browseKeep(); countSea(); };
+const ticks = () => [...$('sea-list').querySelectorAll('input')];
+$('sea-all').onclick = () => {
+  const list = ticks(), on = list.some((i) => !i.checked);
+  for (const i of list) if (i.checked !== on) { i.checked = on; i.onchange(); }
+};
 function originalSource(at, full, x) {
   const phone = at.id === D.ID, cut = full.lastIndexOf('/') + 1, dir = full.slice(0, cut), place = [at.name, ...dir.split('/').filter(Boolean)].join(' / ');
   const base = phone ? D.source({ ...x, path: full }) : S.source(at, full, x);
   return {
     ...base, ...(phone && K.kindOf(x) !== 'text' && x.size > 150 * 2 ** 20 && { big: true }),
     origin: {
+      at,
       where: phone ? place : `Seafile (${place})`,
       ready: () => !phone || D.state.edit,
       trash: () => (!phone ? 'Sparisce anche dagli altri dispositivi e per chi condivide la libreria. Resta nel cestino della libreria su Seafile.'
@@ -1685,12 +2246,12 @@ function originalSource(at, full, x) {
       rename: async (name) => {
         const was = picked.has(`${at.id}${full}`), got = await (phone ? D : S).rename(...(phone ? [full, name] : [at.id, full, name]));
         listChanged(at, dir, x.name, { ...x, name: got });
-        if (was) { picked.set(`${at.id}${dir}${got}`, { repo: at.id, path: dir + got, size: x.size, name: got }); browseKeep(); countSea(); }
+        if (was) { picked.set(`${at.id}${dir}${got}`, pickOf(at, dir + got, { ...x, name: got })); browseKeep(); countSea(); }
         return got;
       },
       moved: (name) => originalSource(at, dir + name, { ...x, name, path: dir + name }),
-      remove: async () => {
-        const key = await (phone ? D.remove(full) : S.remove(at.id, full));
+      remove: async (head) => {
+        const key = await (phone ? D.remove(full) : S.remove(at.id, full, head));
         listChanged(at, dir, x.name, null);
         return key && (async () => {
           await (phone ? D.restore(key) : S.restore(at.id, full, key));
@@ -1700,14 +2261,14 @@ function originalSource(at, full, x) {
     },
   };
 }
+const pickOf = (at, full, x) => ({ repo: at.id, path: full, size: x.size, name: x.name, time: x.time, big: x.size > S.maxSize(at, A.MAX), source: originalSource(at, full, x) });
 function seaFile(at, full, x, name, where) {
   const li = el('li'), l = el('label', 'switch sea-file'), i = el('input'), t = el('span', 'pick-text');
   const key = `${at.id}${full}`, max = S.maxSize(at, A.MAX), big = x.size > max;
   i.type = 'checkbox';
   i.dataset.key = key;
   i.checked = picked.has(key);
-  i.disabled = big;
-  i.onchange = () => { if (i.checked) picked.set(key, { repo: at.id, path: full, size: x.size, name: x.name }); else picked.delete(key); countSea(); };
+  i.onchange = () => { if (i.checked) picked.set(key, pickOf(at, full, x)); else picked.delete(key); countSea(); };
   const about = [x.time && new Date(x.time * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' }), big ? `${A.fmtSize(x.size)}, troppo grande: il massimo è ${max / 2 ** 20} MB` : A.fmtSize(x.size)];
   t.append(name, el('span', 'due', about.filter(Boolean).join(' · ')));
   if (where) t.append(el('span', 'due', where));
@@ -1783,6 +2344,7 @@ function searchSea(keep) {
     const where = inPlace(x);
     return x.dir ? seaDir(name, where, { repo: at, path: `${x.path}/`, jump: true }) : seaFile(at, x.path, x, name, where);
   }));
+  countSea();
 }
 let typing = 0;
 $('sea-find').oninput = () => { clearTimeout(typing); typing = setTimeout(() => { if (sea.open) { searchSea(); sea.scrollTop = 0; } }, 60); };
@@ -1806,9 +2368,16 @@ function indexChanged() {
   if ($('q-lib').selectedIndex < 0) $('q-lib').value = '';
   if (sea.open && $('sea-list').dataset.found) searchSea(true);
 }
+const addable = () => [...picked.values()].filter((p) => !p.big);
 function countSea() {
-  $('sea-ok').textContent = picked.size ? `Aggiungi ${picked.size}` : 'Aggiungi';
-  $('sea-ok').disabled = !picked.size;
+  const n = picked.size, ok = addable().length, list = ticks();
+  $('sea-mk').hidden = !repo || path === TRASH || !!$('sea-list').dataset.found || (repo.id === D.ID && !phoneReady());
+  $('sea-ok').textContent = ok ? `Aggiungi ${ok}` : 'Aggiungi';
+  $('sea-ok').disabled = !ok;
+  $('sea-marks').hidden = !n;
+  $('sea-count').textContent = `${n === 1 ? '1 selezionato' : `${n} selezionati`}${n > ok && seaSink ? `, ${n - ok} ${n - ok === 1 ? 'troppo grande' : 'troppo grandi'} da aggiungere` : ''}`;
+  $('sea-all').hidden = list.length < 2;
+  $('sea-all').textContent = list.every((i) => i.checked) ? `Deseleziona questi ${list.length}` : `Seleziona questi ${list.length}`;
 }
 $('sea-up').onclick = () => browse(path === '/' ? null : { repo, path: up(path) });
 $('sea-form').onsubmit = async (e) => {
@@ -1838,7 +2407,7 @@ $('sea-form').onsubmit = async (e) => {
       try { await S.unlock(repo.id, $('s-lock').value); if (live()) browse(at); } catch (err) { if (live()) seaError(seaText(err)); }
     });
   }
-  const to = seaSink, list = [...picked.values()];
+  const to = seaSink, list = addable();
   seaBusy('', async (live) => {
     for (const [n, f] of list.entries()) {
       $('sea-busy').textContent = `${f.repo === D.ID ? 'Copio' : 'Scarico'} ${n + 1} di ${list.length}: ${f.name}`;
@@ -2186,7 +2755,7 @@ async function start() {
     App.addListener('resume', () => { if (sea.open && D.available) D.refresh(); outside = false; reload(); checkUpdate(); });
     App.addListener('pause', () => { if (!outside && !topDialog()) applyUpdate().catch(console.warn); });
     App.addListener('backButton', () =>
-      (topDialog() ? topDialog().close() : view === 'dossier' && inside ? $('d-back').click() : view !== 'todo' ? setView('todo') : App.minimizeApp()));
+      (topDialog() ? topDialog().close() : marks ? $('m-end').click() : view === 'dossier' && inside ? $('d-back').click() : view !== 'todo' ? setView('todo') : App.minimizeApp()));
   } else {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
     if ('serviceWorker' in navigator) {

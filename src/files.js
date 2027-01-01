@@ -63,6 +63,19 @@ async function toCache(blob, name) {
 const send = (uri, title, dialogTitle) => Share.share({ title, files: [uri], dialogTitle }).catch((e) => {
   if (!/cancel/i.test(e?.message ?? '')) throw e;
 });
+// Più file insieme. items: { uri } se il file è già sul telefono, altrimenti { blob, name }.
+export async function shareAll(items) {
+  const files = [];
+  for (const i of items) files.push(i.uri ?? await toCache(i.blob, i.name));
+  await Share.share({ files, dialogTitle: 'Condividi' }).catch((e) => { if (!/cancel/i.test(e?.message ?? '')) throw e; });
+}
+export async function shareWeb(items) {
+  const files = items.map((i) => new File([i.blob], i.name, { type: i.blob.type }));
+  if (navigator.canShare?.({ files })) {
+    try { return await navigator.share({ files }); } catch (e) { if (e.name === 'AbortError') return; console.warn(e); }
+  }
+  for (const i of items) { download(i.blob, i.name); await new Promise((r) => setTimeout(r, 300)); } // il browser non sa condividere: li scarica
+}
 export const share = async (blob, name, dialogTitle = 'Salva o invia') => send(await toCache(blob, name), name, dialogTitle);
 export async function openNative(blob, f) {
   const uri = await toCache(blob, f.name);

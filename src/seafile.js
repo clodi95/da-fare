@@ -141,15 +141,32 @@ export async function rename(repo, path, name) {
   const r = await api(`repos/${repo}/file/?p=${encodeURIComponent(path)}`, { form: { operation: 'rename', newname: name } }, 4, 'api/v2.1');
   return String(r?.obj_name ?? name); // se il nome è già preso, Seafile aggiunge "(1)"
 }
+// Sposta o copia, anche in un'altra libreria. Risponde con il nome nuovo.
+export async function transfer(repo, path, toRepo, dir, move) {
+  const r = await api(`repos/${repo}/file/?p=${encodeURIComponent(path)}`, { form: { operation: move ? 'move' : 'copy', dst_repo: toRepo, dst_dir: dir.replace(/(.)\/$/, '$1') }, wait: 180000 }, 4, 'api/v2.1');
+  return String(r?.obj_name ?? path.slice(path.lastIndexOf('/') + 1));
+}
+export async function mkdir(repo, path, name) {
+  const r = await api(`repos/${repo}/dir/?p=${encodeURIComponent(path + name)}`, { form: { operation: 'mkdir' } }, 4, 'api/v2.1');
+  return String(r?.obj_name ?? name);
+}
+// send(url): manda il file a quell'indirizzo e fallisce con code 'net' se non risponde.
+export async function upload(repo, dir, send) {
+  const link = await api(`repos/${repo}/upload-link/?p=${encodeURIComponent(dir)}`);
+  if (!/^https?:\/\//.test(link)) throw new SeaError('server');
+  return eitherWay(sameHttps(link), (url) => send(`${url}?ret-json=1`));
+}
 // Va nel cestino della libreria. Risponde con la versione di prima, da cui si può ripristinare.
-export async function remove(repo, path) {
-  const { head } = await about(repo);
+// head: se si conosce già, per eliminarne tanti senza richiederla ogni volta.
+export async function remove(repo, path, known) {
+  const head = known ?? (await about(repo)).head;
   await api(`repos/${repo}/file/?p=${encodeURIComponent(path)}`, { method: 'DELETE' });
   return head;
 }
 export const restore = (repo, path, head) => api(`repos/${repo}/file/revert/`, { method: 'PUT', form: { p: path, commit_id: head } });
 
 const links = new Map(); // gli indirizzi per scaricare valgono circa un'ora
+const sameHttps = (link) => { const { server } = account(); return server.startsWith('https:') && new URL(link).host === new URL(server).host ? link.replace(/^http:/, 'https:') : link; };
 async function linkOf(repo, path) {
   const key = repo + path, had = links.get(key);
   if (had && Date.now() - had.at < 6e5) return had.link;
@@ -157,17 +174,21 @@ async function linkOf(repo, path) {
   if (typeof link !== 'string') throw new SeaError('server');
   if (link.includes('\\')) try { link = JSON.parse(`"${link}"`); } catch { /* già a posto */ }
   if (!/^https?:\/\//.test(link)) throw new SeaError('server');
-  const { server } = account();
-  if (server.startsWith('https:') && new URL(link).host === new URL(server).host) link = link.replace(/^http:/, 'https:');
+  link = sameHttps(link);
   links.set(key, { link, at: Date.now() });
   return link;
 }
 let rebase = false; // il server dà un indirizzo che da qui non si raggiunge: si usa quello scritto dall'utente
+export const withLink = (repo, path, get) => fromServer(repo, path, get); // get fallisce con code 'net' se l'indirizzo non risponde
 async function fromServer(repo, path, get) {
-  const link = await linkOf(repo, path), u = new URL(link), other = new URL(account().server).origin + u.pathname + u.search;
+  const link = await linkOf(repo, path);
+  try { return await eitherWay(link, get); } catch (e) { links.delete(repo + path); throw e; }
+}
+async function eitherWay(link, get) {
+  const u = new URL(link), other = new URL(account().server).origin + u.pathname + u.search;
   if (rebase) return get(other);
   try { return await get(link); } catch (e) {
-    if (e.code !== 'net' || other === link) { links.delete(repo + path); throw e; }
+    if (e.code !== 'net' || other === link) throw e;
     const r = await get(other);
     rebase = true;
     return r;
@@ -192,7 +213,7 @@ export function source(lib, path, x) {
   };
   return {
     key: `${lib.id}${path} ${x.time}`, name: x.name, size: x.size, slow: lib.encrypted || (/\.(jpe?g|png|gif|webp|bmp|heic|tiff?|svg)$/i.test(x.name) && x.size > 5 * 2 ** 20), all, range, head: (n) => range(0, Math.min(n, x.size)),
-    ...(!lib.encrypted && { thumb: () => thumbnail(lib.id, path) }),
+    ...(!lib.encrypted && { thumb: () => thumbnail(lib.id, path), mini: () => thumbnail(lib.id, path, 256) }),
   };
 }
 async function thumbnail(repo, path, size = 1024) {

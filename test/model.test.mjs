@@ -225,3 +225,27 @@ test('notifiche: quale regola vale', () => {
   assert.equal(N.ruleFor([all, bill, ads], a).id, 4);
   assert.equal(N.ruleFor([ads], { pkg: 'y', text: 'sconti' }), undefined);
 });
+
+import * as R from '../src/bulk.js';
+const mk_ = (...n) => n.map((name, i) => ({ key: `${i}`, dir: '/', name, time: Date.UTC(2026, 0, 10 - i, 12) }));
+const names_ = (items, rule, taken, max) => R.plan(items, rule, taken, max).map((x) => x.name);
+test('rinomina in massa: regole', () => {
+  assert.deepEqual(names_(mk_('IMG_1.jpg', 'foto.a.b.png', 'x'), { mode: 'replace', find: 'img_', to: '$& ' }), ['$& 1.jpg', 'foto.a.b.png', 'x']);
+  assert.deepEqual(names_(mk_('a.jpg', 'b.jpg'), { mode: 'replace', find: '', to: 'x' }), ['a.jpg', 'b.jpg']);
+  assert.deepEqual(names_(mk_('a.jpg'), { mode: 'replace', find: 'a', to: '' }), ['a.jpg']); // mai un nome vuoto
+  assert.deepEqual(names_(mk_('f10.jpg', 'f9.jpg'), { mode: 'number', base: 'Mare', start: 1, order: 'name' }), ['Mare 1.jpg', 'Mare 2.jpg']);
+  assert.deepEqual(R.plan(mk_('f10.jpg', 'f9.jpg'), { mode: 'number', base: '', start: 99, order: 'time' }).map((x) => [x.item.name, x.name]), [['f9.jpg', '099.jpg'], ['f10.jpg', '100.jpg']]);
+  assert.deepEqual(names_(mk_('a.jpg', '2026-01-09 b.jpg'), { mode: 'date' }), ['2026-01-10 a.jpg', '2026-01-09 b.jpg']);
+  assert.deepEqual(names_(mk_('perché NO_sì.TXT'), { mode: 'case', letters: 'title' }), ['Perché No_Sì.TXT']);
+  assert.deepEqual(names_(mk_('a.jpg'), { mode: 'add', before: '../', after: ':' }), ['_a_.jpg']);
+});
+test('rinomina in massa: doppioni e scambi', () => {
+  assert.deepEqual(names_(mk_('a1.t', 'a2.t', 'b.t'), { mode: 'replace', find: '1', to: '2' }), ['a2 (2).t', 'a2.t', 'b.t']);
+  assert.deepEqual(names_(mk_('x1.t'), { mode: 'replace', find: '1', to: '' }, () => ['X.t', 'x (2).t', 'x1.t']), ['x (3).t']);
+  // 1,2,3 -> 2,3,4: si parte dal fondo, e i nomi non si aggiungono "(2)"
+  for (const [items, name] of [[mk_('1.t', '2.t', '3.t'), (i) => `${+i + 2}.t`], [mk_('a.t', 'b.t', 'c.t'), (i) => `${'bca'[i]}.t`]]) {
+    const disk = new Map(items.map((x) => [x.key, x.name]));
+    for (const s of R.steps(items.map((item) => ({ item, name: name(item.key) })))) { assert.ok(![...disk].some(([k, n]) => n === s.to && k !== s.key), s.to); disk.set(s.key, s.to); }
+    assert.deepEqual([...disk.values()], items.map((x) => name(x.key)));
+  }
+});
