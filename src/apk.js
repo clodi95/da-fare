@@ -7,6 +7,7 @@ export const APKS = [
   { code: 18, version: '1.17', adds: ['rinominare ed eliminare i file originali'] },
   { code: 20, version: '1.19', adds: ['spostare e copiare i file del telefono'] },
   { code: 21, version: '1.22.0', adds: ['scartare le notifiche già quando arrivano', 'la cronologia delle notifiche', 'il tasto "Apri" che riporta alla notifica', 'le foto dai contatti del telefono'] },
+  { code: 22, version: '1.23.0', adds: ['lo streaming dei video da un server Seafile in http', 'i video a schermo intero'] },
 ];
 // installed: { build, version } da Android. null se l'APK va bene, o se non si sa quale sia.
 export function outdated(installed, list = APKS) {

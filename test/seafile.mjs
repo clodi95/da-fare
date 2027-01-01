@@ -9,11 +9,13 @@ import assert from 'node:assert/strict';
 const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png' };
 const site = createServer(async (q, r) => {
   if (q.url.startsWith('/_capacitor_file_/')) { const b = disk[decodeURIComponent(q.url.slice(17))]; if (!b) { r.statusCode = 404; return r.end(); } return cutTo(q, r, b); }
+  if (q.url.startsWith('/_video_/')) { const b = links.get(flows.get(q.url))?.data; if (!b) { r.statusCode = 404; return r.end(); } sentBytes += cutTo(q, r, b); return; }
   const f = q.url === '/' ? '/index.html' : q.url;
   try { const b = await readFile('www' + f); r.setHeader('content-type', mime[f.split('.').pop()] ?? 'application/octet-stream'); r.end(b); } catch { r.statusCode = 404; r.end(); }
 }).listen(0);
 const USER = 'me@example.com', PASS = process.env.SEAFILE_PASS ?? 'segreta1', LOCK = 'apriti1', real = process.env.SEAFILE;
 
+const flows = new Map(); // lo streaming che nell'app passa dalla parte nativa
 // Un file servito anche a pezzi, come chiede il lettore video.
 const cutTo = (q, r, b) => { const m = /bytes=(\d+)-(\d*)/.exec(q.headers.range ?? ''), from = +(m?.[1] ?? 0), to = Math.min(m?.[2] ? +m[2] + 1 : b.length, b.length); r.writeHead(m ? 206 : 200, { 'accept-ranges': 'bytes', 'content-length': to - from, ...(m && { 'content-range': `bytes ${from}-${to - 1}/${b.length}` }) }); r.end(b.subarray(from, to)); return to - from; };
 // Un video vero di 3 secondi, allungato a 9 MB con un elemento vuoto.
@@ -104,7 +106,8 @@ let pdf, photo, thumb;
   await p.setContent(pages.join('')); pdf = await p.pdf(); await p.close();
 }
 Object.assign(tree.casa.dirs['/'], real ? {} : { 'contratto.pdf': pdf, 'vera.jpg': photo });
-const films = { 'gita.webm': film, 'rotto.mp4': randomBytes(3e5), 'vecchio.avi': randomBytes(1e5) };
+const atom = (t, b) => { const h = Buffer.alloc(8); h.writeUInt32BE(b.length + 8); h.write(t, 4); return Buffer.concat([h, b]); };
+const films = { 'gita.webm': film, 'rotto.mp4': randomBytes(3e5), 'hevc.mp4': Buffer.concat([atom('ftyp', Buffer.from('isom0000')), atom('mdat', randomBytes(2e5)), atom('moov', Buffer.from('xxxxstsdxxxxxxxxhvc1xxxx'))]), 'vecchio.avi': randomBytes(1e5) };
 let sentBytes = 0;
 const trashed = new Map();
 const disk = {}; // i file del telefono finto
@@ -136,10 +139,17 @@ async function open(native, files = false) {
       if (m === 'downloadFile') { if (o.url.includes('.invalid')) return { ko: 'rete' }; disk[at] = Buffer.from(await (await fetch(o.url)).arrayBuffer()); }
       return m === 'stat' ? { size: disk[at].length } : { uri: `file://${at}` };
     });
+    await p.exposeFunction('flow', (m, o) => {
+      if (m === 'error') return { error: null };
+      if (o.url.includes('.invalid') || !lan) return { ko: 'NET' };
+      if (o.url.includes('gita') && links.get(new URL(o.url).pathname).enc) return { ko: 'RANGE' };
+      const path = `/_video_/${flows.size}`; flows.set(path, new URL(o.url).pathname); return { path };
+    });
     await p.exposeFunction('askLan', () => { const asked = !lan; lan = true; return { asked }; });
     await p.exposeFunction('device', async (m, o) => (await more[m]?.(o)) ?? (m === 'state' ? { granted: grant, edit: true, trash: true, move: true } : m === 'rename' ? move(o.from, o.to) : m === 'trash' ? move(o.path, o.path.replace(/([^/]+)$/, `.trashed-${++bins}-$1`), true) : m === 'ask' ? { granted: (grant = true) } : m === 'list' ? listing(o) : { data: thumb.toString('base64') }));
     await p.addInitScript((files) => {
       const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['writeFile', 'appendFile', 'readdir', 'downloadFile', 'stat', 'rmdir'], FileOpen: ['open'], Share: ['share'], LocalNet: ['ask'], Arrivals: ['state', 'list'], Update: ['check', 'apply', 'ready'], CapacitorHttp: ['request'], SystemBars: ['setStyle'] };
+      if (!localStorage.getItem('apk-vecchio')) P.Video = ['open', 'error'];
       if (files) P.DeviceFiles = ['state', 'ask', 'list', 'thumb', 'rename', 'trash', 'transfer', 'mkdir', 'dirs', 'save', 'send'];
       window.androidBridge = {}; window.lists = 0;
       window.Capacitor = {
@@ -151,6 +161,7 @@ async function open(native, files = false) {
           if (pl === 'DeviceFiles') { const r = await window.device(m, o ?? {}); if (r.ko) throw Object.assign(new Error('x'), { code: r.ko }); if (r.files && !o.limit) window.lists++; return r; }
           if (pl === 'Filesystem' && /^(writeFile|appendFile|downloadFile|stat|rmdir)$/.test(m)) { const r = await window.cache(m, o); if (r?.ko) throw new Error(r.ko); return r; }
           if (pl === 'Share' && m === 'share') { (window.shared ??= []).push(o); return {}; }
+          if (pl === 'Video') { const r = await window.flow(m, o); if (r.ko) throw Object.assign(new Error('SocketTimeoutException'), { code: r.ko }); return r; }
           if (pl === 'FileOpen') { (window.openedFiles ??= []).push(o); return {}; }
           if (pl === 'LocalNet') return window.askLan();
           return { keys: [], value: null, display: 'granted', notifications: [], files: [], items: [], except: [], on: false, granted: false, status: 'none' };
@@ -252,9 +263,14 @@ if (!real) {
   await tap(a, 'Guarda in streaming'); await plays(a); await a.shot('video-streaming'); assert.equal(cached().length, 0); await a.click('#peek-next'); assert.equal(await a.locator('#peek video').count(), 0); await shut();
   await play('gita.webm'); await tap(a, 'Scarica e guarda'); await plays(a); assert.deepEqual(disk[cached()[0]], film); await shut();
   await play('gita.webm'); await plays(a); assert.equal(cached().length, 1); await shut(); // già scaricato: parte subito
-  await play('rotto.mp4'); await tap(a, 'Guarda in streaming'); await asks(a, 'Lo streaming non riesce'); await tap(a, 'Scarica e guarda'); await asks(a, 'Questo formato video non si può vedere qui.'); await a.shot('video-formato'); await tap(a, 'Apri con un’altra app'); await a.waitForFunction(() => window.openedFiles?.[0].uri.endsWith('rotto.mp4')); await shut();
+  for (const [n, t] of [['hevc.mp4', 'H.265 (HEVC), che non si riesce'], ['rotto.mp4', 'è in un formato che non si riesce']]) { await play(n); await tap(a, 'Guarda in streaming'); await asks(a, t); await asks(a, 'Dettaglio: lettore 4'); await a.shot(`video-causa-${n}`); if (n === 'hevc.mp4') await shut(); }
+ await tap(a, 'Scarica e guarda'); await asks(a, 'Questo formato video non si può vedere qui.'); await a.shot('video-formato'); await tap(a, 'Apri con un’altra app'); await a.waitForFunction(() => window.openedFiles?.[0].uri.endsWith('rotto.mp4')); await shut();
   await play('vecchio.avi'); await asks(a, 'aprirlo con un’altra app'); await tap(a, 'Scarica'); await a.waitForSelector('#peek button:text-is("Apri con un’altra app")'); await shut();
   await again('Segreta'); await play('gita.webm'); await asks(a, 'libreria cifrata'); assert.equal(await a.locator('#peek button:text-is("Guarda in streaming")').count(), 0); await tap(a, 'Scarica e guarda'); await plays(a); assert.equal(cached().length, 2); await shut();
+  // rete che cade: lo dice, e Riprova funziona. Con un APK vecchio e un server http lo streaming non si propone.
+  tree.casa.dirs['/']['altra.webm'] = films['altra.webm'] = film; await again('Casa'); await play('altra.webm'); lan = false; await tap(a, 'Guarda in streaming'); await asks(a, 'Controlla la rete o la VPN'); await a.shot('video-rete'); lan = true; await tap(a, 'Riprova'); await plays(a); await shut();
+  await a.evaluate(() => localStorage.setItem('apk-vecchio', 1)); await a.reload(); await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); await sea(a); await a.click('.sea-dir:has-text("Casa")'); await play('altra.webm'); await asks(a, 'serve l’APK 1.23.0'); await a.shot('video-apk'); assert.equal(await a.locator('#peek button:text-is("Guarda in streaming")').count(), 0); await tap(a, 'Scarica e guarda'); await plays(a); await shut();
+  await a.evaluate(() => localStorage.removeItem('apk-vecchio')); await a.reload(); await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); await sea(a); await a.click('.sea-dir:has-text("Casa")'); await a.waitForSelector('#sea-list li:has-text("gita.webm")');
   for (const n of Object.keys(films)) delete tree.casa.dirs['/'][n]; delete tree.segreta.dirs['/']['gita.webm']; await a.click('#sea-close'); await sea(a); await a.click('.sea-dir:has-text("Casa")'); await a.waitForSelector('#sea-list li:has-text("contratto")'); console.log('ok video');
 }
 // originali su Seafile: rinomina, nome già preso, elimina con conferma, annulla

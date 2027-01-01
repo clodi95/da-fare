@@ -1351,10 +1351,10 @@ function openRename(items, o) {
 const peek = $('peek'), peeks = new WeakMap(); // riga o tasto -> da dove leggere il file
 // file: la copia nell'app. origin: l'originale sul telefono o su Seafile. Entrambi si rinominano ed eliminano dall'anteprima.
 const localSource = (f) => ({ key: `${f.id} ${f.size} ${f.src?.time ?? ''}`, file: f, name: f.name, type: f.type, size: f.size, all: () => blobOf(f), head: async (n) => (await blobOf(f)).slice(0, n),
-  video: { noFull: isNative, play: async () => URL.createObjectURL(await blobOf(f)), other: async () => (isNative ? A.openNative(await blobOf(f), f) : A.download(await blobOf(f), f.name)) } });
+  video: { noFull: isNative && !S.nativeVideo(), play: async () => URL.createObjectURL(await blobOf(f)), other: async () => (isNative ? A.openNative(await blobOf(f), f) : A.download(await blobOf(f), f.name)) } });
 // Un video su Seafile: in streaming, o scaricato nella cache (nel browser, in memoria).
 const seaVideo = (at, full, x) => ({
-  remote: true, encrypted: !!at.encrypted, noFull: isNative, streams: () => S.streams(at.id, full),
+  remote: true, encrypted: !!at.encrypted, noFull: isNative && !S.nativeVideo(), needsApk: S.needsApk, streams: () => S.streams(at.id, full), netError: S.streamError,
   pull: async (o) => {
     const type = S.typeOf(x.name);
     if (!isNative) {
@@ -3239,7 +3239,7 @@ $('sea-all').onclick = () => {
 function originalSource(at, full, x) {
   const phone = at.id === D.ID, cut = full.lastIndexOf('/') + 1, dir = full.slice(0, cut), place = [at.name, ...dir.split('/').filter(Boolean)].join(' / ');
   const base = phone ? D.source({ ...x, path: full }) : { ...S.source(at, full, x), video: seaVideo(at, full, x) };
-  if (phone) { const uri = D.uri(full); Object.assign(base.video, { noFull: true, ...(uri && { other: () => A.openUri(uri, { name: x.name, type: S.typeOf(x.name) }) }) }); }
+  if (phone) { const uri = D.uri(full); Object.assign(base.video, { noFull: !S.nativeVideo(), ...(uri && { other: () => A.openUri(uri, { name: x.name, type: S.typeOf(x.name) }) }) }); }
   return {
     ...base, ...(phone && K.kindOf(x) !== 'text' && x.size > 150 * 2 ** 20 && { big: true }),
     origin: {

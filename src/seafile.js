@@ -161,8 +161,20 @@ export async function pull(repo, path, size, put, { onProgress, signal }) {
     }
   }
 }
-// Gli indirizzi da cui il lettore video può leggere da solo. Da una pagina https quelli in http sono bloccati.
+// Gli indirizzi da cui il lettore video può leggere da solo. La pagina dell'app è in https e quelli in http sono bloccati:
+// dall'APK 1.23 il video passa dalla parte nativa, che usa la rete del telefono (VPN compresa) e riprende se cade.
+export const nativeVideo = () => isNative && Capacitor.isPluginAvailable('Video');
+export const needsApk = () => isNative && !nativeVideo() && account().server.startsWith('http:');
+export const streamError = async (url) => (nativeVideo() ? (await Video.error({ path: new URL(url).pathname })).error : null);
 export async function streams(repo, path) {
+  if (nativeVideo()) {
+    const open = () => fromServer(repo, path, async (url) => {
+      try { return location.origin + (await Video.open({ url, type: typeOf(path) })).path; } catch (e) {
+        throw Object.assign(new SeaError({ NET: 'net', RANGE: 'range' }[e?.code] ?? 'server'), { detail: e?.message });
+      }
+    });
+    return [await open().catch((e) => { if (e.code !== 'net') throw e; return open(); })];
+  }
   const link = await linkOf(repo, path), u = new URL(link), other = new URL(account().server).origin + u.pathname + u.search;
   return [...new Set(rebase ? [other] : [link, other])].filter((x) => x.startsWith('https:') || location.protocol === 'http:');
 }
@@ -210,6 +222,7 @@ async function linkOf(repo, path) {
   links.set(key, { link, at: Date.now() });
   return link;
 }
+const Video = registerPlugin('Video');
 let rebase = false; // il server dà un indirizzo che da qui non si raggiunge: si usa quello scritto dall'utente
 export const withLink = (repo, path, get) => fromServer(repo, path, get); // get fallisce con code 'net' se l'indirizzo non risponde
 async function fromServer(repo, path, get) {

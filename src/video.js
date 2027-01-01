@@ -3,7 +3,26 @@
 // src.video: { play() -> url, other?() } se il video è qui, { remote, encrypted, streams() -> [url], pull({ onProgress, signal }) -> { url, other } } se è lontano.
 import { fmtSize } from './files.js';
 
-const UNKNOWN = /\.(avi|wmv|flv|mpe?g|vob|rmvb?)$/i, WAIT = 20000;
+const UNKNOWN = /\.(avi|wmv|flv|mpe?g|vob|rmvb?)$/i, WAIT = 30000;
+
+// Che formato ha un MP4: si salta da un blocco all'altro fino all'indice (moov), senza leggere il video.
+const CODECS = { avc1: 'H.264', avc3: 'H.264', hvc1: 'H.265 (HEVC)', hev1: 'H.265 (HEVC)', dvh1: 'Dolby Vision', dvhe: 'Dolby Vision', av01: 'AV1', vp09: 'VP9', mp4v: 'MPEG-4', apch: 'ProRes', apcn: 'ProRes' };
+export async function lookInside(src) {
+  const read = async (from, to) => new Uint8Array(await (await src.range(from, Math.min(to, src.size))).arrayBuffer());
+  let last = false;
+  for (let at = 0, n = 0; at + 16 <= src.size && n < 12; n++) {
+    const b = await read(at, at + 16), d = new DataView(b.buffer), type = String.fromCharCode(...b.slice(4, 8)), small = d.getUint32(0), size = small === 1 ? Number(d.getBigUint64(8)) : small || src.size - at;
+    if (type === 'moov') {
+      const text = new TextDecoder('latin1').decode(await read(at, at + Math.min(size, 2 ** 20)));
+      const found = Object.keys(CODECS).map((c) => [text.indexOf(c, text.indexOf('stsd')), c]).filter(([i]) => i >= 0).sort((a, b) => a[0] - b[0])[0];
+      return { codec: found && CODECS[found[1]], last };
+    }
+    if (type === 'mdat') last = true;
+    if (size < 8) break;
+    at += size;
+  }
+  return {};
+}
 
 export async function video(src) {
   const v = src.video, box = document.createElement('div'), poster = document.createElement('div'), ask = document.createElement('div');
@@ -28,17 +47,21 @@ export async function video(src) {
     if (buttons.length) { const p = make('div', 'pair', ''); p.append(...buttons.filter(Boolean)); ask.append(p); }
     ask.hidden = false;
   };
-  const stopPlayer = () => { if (!player) return; player.onerror = player.onloadedmetadata = null; player.pause(); player.removeAttribute('src'); player.load(); player.remove(); player = null; poster.hidden = false; };
+  const stopPlayer = () => { if (!player) return; player.onerror = player.onloadedmetadata = player.onprogress = null; player.pause(); player.removeAttribute('src'); player.load(); player.remove(); player = null; poster.hidden = false; };
   // Prova un indirizzo. Un video senza immagine (formato H.265 su certi telefoni) vale come formato non leggibile.
   const start = (url) => new Promise((ok, no) => {
     stopPlayer();
     const p = player = Object.assign(document.createElement('video'), { controls: true, playsInline: true, src: url });
     if (v.noFull) p.setAttribute('controlslist', 'nofullscreen nodownload');
-    const timer = setTimeout(() => fail('lento'), WAIT), fail = (why) => { clearTimeout(timer); if (player === p) stopPlayer(); no(new Error(why)); };
-    p.onerror = () => fail(p.error?.message || 'errore');
+    let timer; const fail = (why) => { clearTimeout(timer); if (player === p) stopPlayer(); no(new Error(why)); };
+    const wait = () => { clearTimeout(timer); timer = setTimeout(() => fail('lento'), WAIT); };
+    wait();
+    p.onprogress = wait; // finché arriva qualcosa si aspetta
+    p.onerror = () => fail(`lettore ${p.error?.code ?? ''} ${p.error?.message ?? ''}`.trim());
     p.onloadedmetadata = () => {
       if (!p.videoWidth) return fail('formato');
       clearTimeout(timer);
+      p.onprogress = null;
       // Più avanti la rete può cadere: si dice cosa fare senza perdere il video.
       p.onerror = () => { left = p.currentTime; stopPlayer(); if (here) badFormat(); else say('La trasmissione si è interrotta.', button('Riprova', stream), download_()); };
       ask.hidden = true;
@@ -56,11 +79,24 @@ export async function video(src) {
 
   const stream = async () => {
     say('Apro il video…');
-    for (const url of await v.streams().catch((e) => { console.warn(e); return []; })) {
-      if (!box.isConnected) return;
-      try { await start(url); return; } catch (e) { console.warn(e); }
-    }
-    say(`Lo streaming non riesce: può dipendere dal server o dal formato del video. Puoi scaricarlo (${fmtSize(src.size)}).`, download_());
+    let why = null, net = null;
+    try {
+      for (const url of await v.streams()) {
+        if (!box.isConnected) return;
+        try { return void await start(url); } catch (e) { console.warn(e); why = e; net = await v.netError(url).catch(() => null); }
+      }
+    } catch (e) { console.warn(e); why = e; net = e.detail ?? e.code; }
+    if (!box.isConnected) return;
+    say('Cerco la causa…');
+    const inside = !net && src.range ? await lookInside(src).catch((e) => ({ net: e.code })) : {}, size = fmtSize(src.size), again = button('Riprova', stream);
+    net ??= inside.net;
+    if (!box.isConnected) return;
+    if (why?.code === 'range') say(`Il tuo server manda i video solo interi, quindi lo streaming non si può fare. Puoi scaricarlo (${size}).`, download_());
+    else if (net) say(`Il video non arriva dal server. Controlla la rete o la VPN e riprova, oppure scaricalo (${size}).`, again, download_());
+    else if (why?.message === 'lento') say(`Il video arriva troppo lentamente per lo streaming. Puoi riprovare o scaricarlo (${size}).`, again, download_());
+    else say(`Il video arriva, ma ${inside.codec ? `è in formato ${inside.codec}, che` : 'è in un formato che'} non si riesce a vedere qui. Puoi scaricarlo (${size}) e aprirlo con un’altra app.`, download_(), again);
+    // Per capire da lontano: niente indirizzi né nomi.
+    ask.append(make('p', 'hint', `Dettaglio: ${[why?.detail ?? why?.message, net && `rete ${net}`, inside.codec, inside.last && 'indice in fondo', v.needsApk() && 'APK vecchio'].filter(Boolean).join(', ').replace(/\w+:\/\/\S+/g, '…')}`));
   };
   const pull = async () => {
     if (pulling) return;
@@ -90,6 +126,7 @@ export async function video(src) {
     const size = fmtSize(src.size), cancel = button('Annulla', () => { ask.hidden = true; }, 'text');
     if (UNKNOWN.test(src.name)) return say(`Questo formato non si può vedere qui. Puoi scaricare il video (${size}) e aprirlo con un’altra app.`, download_(), cancel);
     if (v.encrypted) return say(`Il video verrà scaricato: ${size}. È in una libreria cifrata, quindi lo streaming non si può fare e lo scaricamento non si può interrompere.`, download_(), cancel);
+    if (v.needsApk()) return say(`Il video è su Seafile e pesa ${size}. Il tuo server usa http: per guardarlo in streaming serve l’APK 1.23.0, che trovi nelle Impostazioni. Intanto puoi scaricarlo.`, download_(), cancel);
     say(`Il video è su Seafile e pesa ${size}. In streaming si scarica solo la parte che guardi.`, button('Guarda in streaming', () => stream()), download_(), cancel);
   };
   return {
