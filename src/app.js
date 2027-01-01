@@ -825,8 +825,9 @@ async function takeArrivals() {
   const rules = N.loadRules();
   let made = 0;
   for (const a of rules.length ? [...arrivals] : []) {
-    const rule = rules.find((r) => N.matches(r, a));
+    const rule = N.ruleFor(rules, a);
     if (!rule) continue;
+    if (rule.hide) { await dropArrivals([a.id]); continue; }
     const t = { ...N.toTodo(a), proposed: false, folder: folders.some((f) => f.id === rule.folder) ? rule.folder : null };
     // La stessa cosa già da fare non si ripete.
     if (!byId(t.id) && !todos.some((x) => !x.done && x.mail?.app === a.app && x.title === t.title)) {
@@ -846,7 +847,8 @@ const discard = (list) => {
   serial(async () => { await dropArrivals(list.map((a) => a.id)); render(); });
   toast(list.length === 1 ? 'Tolta' : 'Elenco svuotato', () => putBack(list));
 };
-const putBack = (list) => serial(async () => { await N.reader.putBack({ items: list }); await takeArrivals(); render(); });
+const putBack = (list) => putBackLater(() => list);
+const putBackLater = (get) => serial(async () => { await N.reader.putBack({ items: get() }); await takeArrivals(); render(); });
 
 function renderArrivals() {
   $('a-clear').hidden = !arrivals.length;
@@ -859,6 +861,7 @@ function renderArrivals() {
   const ul = el('ul');
   ul.append(...arrivals.map((a) => {
     const li = el('li', 'row proposal'), main = el('button', 'main'), acts = el('div', 'choices');
+    li.dataset.pkg = a.pkg;
     main.type = 'button';
     main.append(el('span', 'due', `${a.app} · ${M.fmtDue(a.at)}`), el('span', 'title', a.title ?? N.titleOf(a)));
     if (a.text && a.title) main.append(el('span', 'preview', a.text.slice(0, 300)));
@@ -879,6 +882,32 @@ function renderArrivals() {
   }));
   $('a-list').append(ul);
 }
+// Tenendo premuto su una notifica: comandi per tutta la sua app.
+const actsDialog = $('app-acts');
+const ofApp = (pkg) => arrivals.filter((a) => a.pkg === pkg);
+K.holdable(document.body, (at) => at.closest?.('#a-list [data-pkg]')?.dataset.pkg, () => {}, (pkg) => {
+  const list = ofApp(pkg);
+  if (!list.length || actsDialog.open) return;
+  $('acts-title').textContent = list[0].app;
+  $('acts-clear').textContent = list.length === 1 ? 'Togli la sua notifica' : `Togli tutte le sue ${list.length} notifiche`;
+  $('acts-clear').onclick = () => { actsDialog.close(); discard(ofApp(pkg)); };
+  $('acts-mute').onclick = () => { actsDialog.close(); mute(pkg, list[0].app); };
+  const rules = N.loadRules().filter((r) => !r.pkg || r.pkg === pkg).length;
+  $('acts-rules').textContent = rules ? `Regole di filtro (${rules})` : 'Regole di filtro';
+  $('acts-rules').onclick = () => { actsDialog.close(); openRules({ pkg, app: list[0].app }); };
+  actsDialog.showModal();
+  $('acts-title').focus();
+});
+$('acts-close').onclick = () => actsDialog.close();
+function mute(pkg, app) {
+  const names = hiddenNames();
+  localStorage.setItem('app-escluse', JSON.stringify({ ...names, [pkg]: app }));
+  let list = [];
+  configure(() => readApp(pkg, false));
+  serial(async () => { list = ofApp(pkg); await dropArrivals(list.map((a) => a.id)); render(); });
+  toast(`${app} esclusa`, () => { configure(() => readApp(pkg, true)); putBackLater(() => list); });
+}
+
 $('open-arrivals').onclick = () => setView('arrivi');
 $('a-back').onclick = () => setView('todo');
 $('a-clear').onclick = () => discard(arrivals);
@@ -898,8 +927,11 @@ function renderReading() {
   $('r-tools').hidden = !active;
   $('r-off').hidden = !on;
 }
+// except: le app escluse se si leggono tutte, quelle incluse altrimenti.
+const readApp = (pkg, yes) => ({ except: [...reading.except.filter((p) => p !== pkg), ...(yes === reading.all ? [] : [pkg])] });
+const hiddenNames = () => { try { return JSON.parse(localStorage.getItem('app-escluse')) ?? {}; } catch { return {}; } };
 const configure = (next) => serial(async () => {
-  reading = { ...reading, ...next };
+  reading = { ...reading, ...(typeof next === 'function' ? next() : next) };
   await N.reader.configure({ on: reading.on, all: reading.all, except: reading.except });
   reading = await N.reader.state();
   renderReading();
@@ -916,7 +948,10 @@ $('r-off').onclick = () => { configure({ on: false }); toast('Le notifiche delle
 const appsDialog = $('apps'), rulesDialog = $('rules');
 let phoneApps = [];
 const loadApps = async () => {
-  phoneApps = (await N.reader.apps()).apps.sort((a, b) => a.name.localeCompare(b.name, 'it', { sensitivity: 'base' }));
+  const { apps } = await N.reader.apps(), names = hiddenNames();
+  // Le app senza icona Android non le elenca: se sono state escluse devono poter tornare.
+  for (const pkg of Object.keys(names)) if (!apps.some((a) => a.pkg === pkg)) apps.push({ pkg, name: names[pkg] });
+  phoneApps = apps.sort((a, b) => a.name.localeCompare(b.name, 'it', { sensitivity: 'base' }));
 };
 function renderApps() {
   const { all, except } = reading, find = $('app-find').value.trim().toLocaleLowerCase('it');
@@ -925,7 +960,7 @@ function renderApps() {
     i.type = 'checkbox';
     i.setAttribute('role', 'switch');
     i.checked = all !== except.includes(a.pkg);
-    i.onchange = () => configure({ except: i.checked === reading.all ? reading.except.filter((p) => p !== a.pkg) : [...new Set([...reading.except, a.pkg])] });
+    i.onchange = () => configure(() => readApp(a.pkg, i.checked));
     l.append(el('span', '', a.name), i);
     li.append(l);
     return li;
@@ -937,26 +972,55 @@ $('app-all').onclick = () => configure({ all: true, except: [] }).then(renderApp
 $('app-none').onclick = () => configure({ all: false, except: [] }).then(renderApps);
 $('close-apps').onclick = () => appsDialog.close();
 
+let ruleScope = null, ruleEdit = null; // l'app da cui si è arrivati, e la regola che si sta cambiando
+function editRule(r) {
+  ruleEdit = r?.id ?? null;
+  const pkg = r ? r.pkg : ruleScope?.pkg, app = r?.app ?? ruleScope?.app, select = $('rule-app');
+  if (pkg && ![...select.options].some((o) => o.value === pkg)) select.append(new Option(app, pkg)); // app senza icona o tolta dal telefono
+  select.value = pkg ?? '';
+  $('rule-words').value = r?.words ?? '';
+  $('rule-do').value = r?.hide ? 'hide' : 'todo';
+  $('rule-folder').value = folders.some((f) => f.id === r?.folder) ? r.folder : '';
+  $('rule-where').hidden = !!r?.hide;
+  $('rule-error').hidden = true;
+  $('rule-form-title').textContent = r ? 'Modifica la regola' : 'Nuova regola';
+  $('rule-save').textContent = r ? 'Salva la regola' : 'Aggiungi regola';
+  $('rule-cancel').hidden = !r;
+  renderRules();
+  if (r) $('rule-form-title').scrollIntoView({ block: 'start' });
+}
+$('rule-do').onchange = () => { $('rule-where').hidden = $('rule-do').value === 'hide'; };
+$('rule-cancel').onclick = () => editRule(null);
+$('rule-all').onclick = () => { ruleScope = null; renderRules(); };
 function renderRules() {
-  $('rule-list').replaceChildren(...N.loadRules().map((r) => {
-    const li = el('li', 'file'), text = el('div', 'rule');
+  const all = N.loadRules(), list = ruleScope ? all.filter((r) => !r.pkg || r.pkg === ruleScope.pkg) : all;
+  $('rules-title').textContent = ruleScope ? `Regole per ${ruleScope.app}` : 'Regole di filtro';
+  $('rule-all').hidden = !ruleScope || list.length === all.length;
+  $('rule-all').textContent = `Mostra tutte le regole (${all.length})`;
+  $('rule-none').hidden = !!list.length;
+  $('rule-list').replaceChildren(...list.map((r) => {
+    const li = el('li', 'file'), text = el('button', 'rule');
+    text.type = 'button';
+    text.setAttribute('aria-pressed', r.id === ruleEdit);
+    text.onclick = () => editRule(r);
     const place = F.pathOf(folders, r.folder);
-    text.append(el('b', '', r.pkg ? r.app : 'Qualunque app'), el('span', 'due', N.ruleText(r)), el('span', 'due', place ? `Todo in ${place}` : 'Todo senza relazione'));
+    text.append(el('b', '', r.pkg ? r.app : 'Qualunque app'), el('span', 'due', N.ruleText(r)), el('span', 'due', r.hide ? 'Non si mostra' : place ? `Diventa un todo in ${place}` : 'Diventa un todo senza relazione'));
     li.append(text, iconButton('trash', `Elimina la regola: ${r.pkg ? r.app : 'Qualunque app'}, ${N.ruleText(r)}`, () => {
       N.saveRules(N.loadRules().filter((x) => x.id !== r.id));
-      renderRules();
+      if (r.id === ruleEdit) editRule(null); else renderRules();
     }));
     return li;
   }));
 }
-$('r-rules').onclick = () => serial(async () => {
+$('r-rules').onclick = () => openRules(null);
+const openRules = (scope) => serial(async () => {
   await loadApps();
   $('rule-app').replaceChildren(new Option('Qualunque app', ''), ...phoneApps.map((a) => new Option(a.name, a.pkg)));
   options($('rule-folder'), 'Nessuna', F.tree(folders), (f) => F.pathOf(folders, f.id), null);
-  $('rule-words').value = '';
-  $('rule-error').hidden = true;
-  renderRules();
+  ruleScope = scope;
+  editRule(null);
   rulesDialog.showModal();
+  rulesDialog.scrollTop = 0;
   $('rules-title').focus();
 });
 $('rule-form').onsubmit = (e) => {
@@ -964,9 +1028,10 @@ $('rule-form').onsubmit = (e) => {
   const pkg = $('rule-app').value || null, words = N.wordsOf($('rule-words').value).join(', ');
   $('rule-error').hidden = !!(pkg || words);
   if (!pkg && !words) return $('rule-words').focus();
-  N.saveRules([...N.loadRules(), { id: crypto.randomUUID(), pkg, app: pkg && $('rule-app').selectedOptions[0].text, words, folder: $('rule-folder').value || null }]);
-  $('rule-words').value = '';
-  renderRules();
+  const hide = $('rule-do').value === 'hide', all = N.loadRules();
+  const r = { id: ruleEdit ?? crypto.randomUUID(), pkg, app: pkg && $('rule-app').selectedOptions[0].text, words, folder: hide ? null : $('rule-folder').value || null, hide };
+  N.saveRules(ruleEdit ? all.map((x) => (x.id === r.id ? r : x)) : [...all, r]);
+  editRule(null);
   reload(); // vale anche per le notifiche già in arrivo
 };
 $('close-rules').onclick = () => rulesDialog.close();

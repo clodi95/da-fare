@@ -16,7 +16,7 @@ export const toTodo = (a) => ({
   mail: { from: null, app: a.app, text: [a.title, a.text].filter(Boolean).join('\n').slice(0, 4000), link: null },
 });
 
-/* Regole: { id, pkg (null = qualunque app), app, words, folder } */
+/* Regole: { id, pkg (null = qualunque app), app, words, folder, hide (toglie la notifica invece di farne un todo) } */
 const plain = (s) => (s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 export const wordsOf = (s) => (s ?? '').split(',').map((w) => w.trim()).filter(Boolean);
 export function matches(rule, a) {
@@ -24,6 +24,9 @@ export function matches(rule, a) {
   const words = wordsOf(rule.words), text = plain(`${a.title ?? ''}\n${a.text ?? ''}`);
   return words.length ? words.some((w) => text.includes(plain(w))) : !!rule.pkg;
 }
+// Una regola con parole vale più di una per tutta l'app; a parità, nascondere vince.
+const rank = (r) => (wordsOf(r.words).length ? 2 : 0) + (r.hide ? 1 : 0);
+export const ruleFor = (rules, a) => rules.filter((r) => matches(r, a)).sort((x, y) => rank(y) - rank(x))[0];
 export const ruleText = (r) => {
   const w = wordsOf(r.words).map((x) => `“${x}”`);
   return w.length ? `Se contiene ${w.join(' o ')}` : 'Tutte le notifiche';

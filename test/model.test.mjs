@@ -217,3 +217,11 @@ test('file del telefono', () => {
   const dirs = D.group(list); assert.deepEqual(dirs.get('/').n.toSorted(), ['A', 'Scheda SD 12-34', 'z.pdf']); assert.deepEqual(dirs.get('/A/').s, [-1]);
   assert.equal(Q.build('t', 'T', [...dirs.values()]).files, 3);
 });
+
+test('notifiche: quale regola vale', () => {
+  const a = { pkg: 'x', title: 'Posta', text: 'Fattura e sconti' }, all = { id: 1, pkg: 'x', words: '' }, hideAll = { id: 2, pkg: 'x', words: '', hide: true }, bill = { id: 3, pkg: null, words: 'fattura' }, ads = { id: 4, pkg: 'x', words: 'sconti', hide: true };
+  assert.equal(N.ruleFor([all, hideAll], a).id, 2);
+  assert.equal(N.ruleFor([hideAll, bill], a).id, 3);
+  assert.equal(N.ruleFor([all, bill, ads], a).id, 4);
+  assert.equal(N.ruleFor([ads], { pkg: 'y', text: 'sconti' }), undefined);
+});

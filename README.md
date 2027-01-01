@@ -65,7 +65,8 @@ Vale per qualunque app che condivida testo.
 ## Dalle notifiche delle altre app (solo Android)
 
 Con il permesso "Accesso alle notifiche", `NotificationReader.java` mette da parte le notifiche delle app scelte. In "In arrivo" diventano todo
-con un tocco, oppure da sole con le regole (app, parole, relazione), applicate quando si apre l'app. Restano 7 giorni, al massimo 300,
+con un tocco, oppure da sole con le regole (app, parole, relazione), applicate quando si apre l'app; una regola può anche nasconderle.
+Tenendo premuto su una notifica si tolgono tutte quelle della sua app, la si esclude o se ne gestiscono le regole. Restano 7 giorni, al massimo 300,
 in una cartella esclusa dal backup di Google. Nessun servizio online.
 
 ## Aggiornamenti dell'app Android
