@@ -31,12 +31,13 @@ function starts(s, n) {
   return at;
 }
 
-// Parole in qualunque ordine, "frase esatta", -parola da escludere, *.pdf e f?to, est:pdf
+// Parole in qualunque ordine, "frase esatta", -parola da escludere, *.pdf e f?to, est:pdf, #tag o tag:"due parole"
 export function parse(text) {
-  const q = { all: [], not: [], like: [], ext: null };
-  for (const [, minus, phrase, word] of plain(text).matchAll(/(-?)(?:"([^"]*)"?|(\S+))/g)) {
+  const q = { all: [], not: [], like: [], ext: null, tags: [], noTags: [] };
+  for (const [, minus, tag, phrase, word] of plain(text).matchAll(/(-?)(#|tag:)?(?:"([^"]*)"?|(\S+))/g)) {
     const w = phrase ?? word;
     if (!w || (w === '-' && !minus)) continue;
+    if (tag) { (minus ? q.noTags : q.tags).push(w); continue; }
     const ext = phrase === undefined && /^(?:est|ext):\.?([a-z0-9]+(?:,[a-z0-9]+)*)$/.exec(w);
     if (ext && !minus) q.ext = new Set([...(q.ext ?? []), ...ext[1].split(',')]);
     else if (phrase === undefined && /[*?]/.test(w)) {
@@ -47,16 +48,19 @@ export function parse(text) {
   }
   return q;
 }
-export const active = (q, f) => !!(q.all.length || q.not.length || q.like.length || q.ext || f.kind || f.from || f.to || f.min || f.max);
+export const active = (q, f) => !!(q.all.length || q.not.length || q.like.length || q.ext || q.tags.length || q.noTags.length || f.tag || f.kind || f.from || f.to || f.min || f.max);
 
 const extOf = (name) => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i + 1) : ''; };
 const wordStart = (s, i) => i === 0 || !/[\p{L}\p{N}]/u.test(s[i - 1]);
 
-// f: { kind, lib, from, to (secondi), min, max (byte), visible (niente file nascosti), sort: '' | 'time' | 'size' | 'name' }. Conta tutto, restituisce i primi `limit`.
+// f: { kind, lib, from, to (secondi), min, max (byte), visible (niente file nascosti), sort: '' | 'time' | 'size' | 'name' | 'tag',
+// tag: un tag, '*' (almeno uno) o '-' (nessuno), tagsOf: da libreria + percorso ai tag }. Conta tutto, restituisce i primi `limit`.
 export function search(libs, q, f = {}, limit = 100) {
   const found = [], keys = [], kind = KINDS[f.kind]?.[1], dirsOnly = f.kind === 'dir';
   const seek = [...q.all, q.hint ?? ''].reduce((a, b) => (b.length > a.length ? b : a), '');
-  const onlyFiles = kind || q.ext || f.min || f.max;
+  const tagged = f.tag || q.tags.length || q.noTags.length, want = f.tag && plain(f.tag);
+  const pathOf = (lib, i) => lib.id + lib.text.slice(lib.at[i], lib.at[i + 1] - 1), tagsOf = (lib, i) => (lib.size[i] < 0 ? [] : f.tagsOf(pathOf(lib, i)).map(plain));
+  const onlyFiles = kind || q.ext || f.min || f.max || tagged;
   for (const lib of libs) {
     if (f.lib && lib.id !== f.lib) continue;
     const { hay, hat, size, time } = lib, n = size.length;
@@ -79,6 +83,11 @@ export function search(libs, q, f = {}, limit = 100) {
       const name = line.slice(line.lastIndexOf('/') + 1);
       if (q.like.some(({ re, not }) => re.test(name) === not)) continue;
       if (kind || q.ext) { const e = extOf(name); if ((kind && !kind.has(e)) || (q.ext && !q.ext.has(e))) continue; }
+      if (tagged) {
+        const tags = tagsOf(lib, i);
+        if ((want === '*' && !tags.length) || (want === '-' && tags.length) || (want && want !== '*' && want !== '-' && !tags.includes(want))) continue;
+        if (!q.tags.every((w) => tags.some((x) => x.startsWith(w))) || q.noTags.some((w) => tags.some((x) => x.startsWith(w)))) continue;
+      }
       let key = t;
       if (f.sort === 'size') key = s;
       else if (!f.sort) {
@@ -96,7 +105,8 @@ export function search(libs, q, f = {}, limit = 100) {
   }
   const name = ([lib, i]) => { const l = lib.hay.slice(lib.hat[i], lib.hat[i + 1] - 1); return l.slice(l.lastIndexOf('/') + 1); };
   let top;
-  if (f.sort === 'name') top = found.map((x) => [name(x), x]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, limit).map((x) => x[1]);
+  if (f.sort === 'tag') top = found.map((x) => [tagsOf(...x).join(', '), name(x), x]).sort((a, b) => !a[0] - !b[0] || a[0].localeCompare(b[0], 'it', { numeric: true }) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)).slice(0, limit).map((x) => x[2]);
+  else if (f.sort === 'name') top = found.map((x) => [name(x), x]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, limit).map((x) => x[1]);
   else {
     let min = -Infinity;
     if (found.length > limit) min = Float64Array.from(keys).sort()[found.length - limit];

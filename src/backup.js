@@ -6,6 +6,7 @@ import { cleanDirs } from './folders.js';
 import { cleanName } from './files.js';
 import { clean, extras } from './people.js';
 import { cleanPlace } from './arrivals.js';
+import { clean as cleanTags, read as readTags } from './tags.js';
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
 const num = (v) => (Number.isFinite(v) ? v : null);
 const FAIRMAIL = /^https:\/\/link\.fairemail\.net\/#\d+$/;
@@ -15,14 +16,14 @@ const MAGIC = 'da-fare 2 ';
 const BAD = 'Questo file non è una copia di Da fare.';
 
 // images: { id, full, thumb } e files: { ...dati, blob }, con i contenuti come Blob.
-export function pack(todos, folders, images, files, people = [], now = Date.now()) {
+export function pack(todos, folders, images, files, people = [], now = Date.now(), tags = {}) {
   const of = (b) => [b.size, b.type];
   // Le immagini di persone e relazioni vanno tra le altre, con un id riconoscibile.
   const own = [...people.filter((p) => p.img).map((p) => ({ id: `persona:${p.id}`, ...p.img })), ...folders.filter((f) => f.cover?.img).map((f) => ({ id: `copertina:${f.id}`, ...f.cover.img }))];
   images = [...images, ...own];
   people = people.map(({ img, ...p }) => p);
   folders = folders.map((f) => (f.cover?.img ? { ...f, cover: { own: true } } : f));
-  const index = new Blob([JSON.stringify({ app: 'da-fare', format: 2, exportedAt: now, todos, folders, people,
+  const index = new Blob([JSON.stringify({ app: 'da-fare', format: 2, exportedAt: now, todos, folders, people, tags,
     images: images.map((i) => ({ id: i.id, full: of(i.full), thumb: of(i.thumb) })),
     files: files.map(({ blob, ...f }) => ({ ...f, content: of(blob) })) })]);
   return new Blob([`${MAGIC}${index.size}\n`, index, ...images.flatMap((i) => [i.full, i.thumb]), ...files.map((f) => f.blob)]);
@@ -98,9 +99,10 @@ export async function unpack(file) {
     ...(f.shot === true && { shot: true }),
     ...(f.moved === true && { moved: true }),
     ...(str(f.dir, 100) && { dir: str(f.dir, 100) }),
+    ...(cleanTags(f.tags).length && { tags: cleanTags(f.tags) }),
     ...(cleanSrc(f.src) && { src: cleanSrc(f.src) }),
     id: f.id, name: cleanName(f.name), type: /^[\w.+-]+\/[\w.+-]+$/.test(f.type) ? f.type : 'application/octet-stream', size: f.blob.size,
     addedAt: num(f.addedAt) ?? Date.now(), todo: str(f.todo, 100), title: str(f.title, 300), folder: folderIds.has(f.folder) ? f.folder : null, blob: f.blob,
   }));
-  return { todos, folders, images, files, people };
+  return { todos, folders, images, files, people, tags: readTags(d.tags) };
 }

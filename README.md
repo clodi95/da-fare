@@ -69,6 +69,8 @@ Nell'anteprima un'immagine si ingrandisce con due dita o con il doppio tocco (`s
 
 "Mostra file nascosti" vale per il telefono (dall'APK 1.24, che li cerca cartella per cartella) e per Seafile: sono quelli con un nome, o una cartella sopra, che comincia con un punto.
 
+I file si possono taggare (`src/tags.js`) dall'anteprima e dalla selezione multipla. Gli originali non vengono toccati: i tag di quelli sul telefono e su Seafile stanno nell'app, per percorso, e seguono il file quando si rinomina o si sposta, anche fuori dall'app se il nuovo posto è riconoscibile. Una copia e il suo originale hanno sempre gli stessi tag. Si filtra e si ordina per tag sia in "Aggiungi file" (anche con `#tag`, `-#tag` o `tag:"due parole"` nella ricerca) sia nei file di una relazione. I tag sono nella copia di backup.
+
 I video (`src/video.js`) hanno un tasto play. Quelli sul telefono o già aggiunti partono subito. Per quelli su Seafile un avviso con il peso chiede se guardarli in streaming (il lettore chiede al server solo i pezzi che servono) o scaricarli nella cache, anche sopra i 50 MB. Nell'app lo streaming passa dalla parte nativa (`VideoPlugin`, `RemoteVideo`, dall'APK 1.23), perché il WebView blocca i video in `http`: usa la rete del telefono, VPN compresa, e riprende se cade. Le librerie cifrate permettono solo lo scaricamento. I formati che il telefono non sa leggere si aprono con un'altra app.
 
 Dall'anteprima si rinominano ed eliminano anche gli originali, sempre con una conferma prima di eliminare. Su Seafile vanno nel cestino

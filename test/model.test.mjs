@@ -393,3 +393,27 @@ test('dettagli di una foto: dimensioni ed EXIF', async () => {
   assert.deepEqual(sizeIn(u), [1024, 768]); assert.equal(x.camera, 'Prova X1'); assert.equal(x.turned, true); assert.equal(x.taken, new Date(2026, 4, 4, 10, 20).getTime()); assert.deepEqual(x.place, [45.5, -9.25]); assert.equal(shotText(x), 'f/1,8, 1/120 s');
   assert.deepEqual(exifIn(new Uint8Array(100)), {}); assert.doesNotThrow(() => exifIn(u.slice(0, 120))); assert.equal(sizeIn(new Uint8Array(100)), null);
 });
+
+test('tag dei file', async () => {
+  const kept = new Map(); globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
+  const T = await import('../src/tags.js');
+  assert.deepEqual(T.clean([' #Casa  nuova ', 'casa nuova', 'Più', 'piu', '', 3, '"a"']), ['a', 'Casa nuova', 'Più']);
+  assert.deepEqual(T.edit(['Uno', 'due'], ['tre'], ['uno']), ['due', 'tre']);
+  T.set([{ key: 'l/a/x.pdf', name: 'x.pdf', size: 5, time: 9, tags: ['Uno', 'due'] }, { key: 'l/b.txt', name: 'b.txt', size: 6, time: 9, tags: ['Uno'] }]);
+  const lib = Q.build('l', 'L', [{ p: '/', n: ['a', 'b.txt', 'c.txt'], s: [-1, 6, 7], m: [1, 2, 3] }, { p: '/a/', n: ['x.pdf'], s: [5], m: [1] }]);
+  const find = (q, f = {}) => Q.search([lib], Q.parse(q), { tagsOf: T.of, ...f }).items.map((x) => x.name);
+  assert.deepEqual(find('#uno'), ['b.txt', 'x.pdf']); assert.deepEqual(find('#uno -tag:due'), ['b.txt']); assert.deepEqual(find('tag:"due" pdf'), ['x.pdf']);
+  assert.deepEqual(find('', { tag: 'DUE' }), ['x.pdf']); assert.deepEqual(find('', { tag: '-' }), ['c.txt']); assert.deepEqual(find('', { tag: '*', sort: 'tag' }), ['x.pdf', 'b.txt']); assert.deepEqual(find('', { sort: 'tag' }).slice(0, 2), ['x.pdf', 'b.txt']);
+  assert.ok(Q.active(Q.parse('#uno'), {})); assert.ok(!Q.active(Q.parse(''), { sort: 'tag' }));
+  // eliminato e ripristinato; un altro file con lo stesso nome non eredita il tag
+  T.gone('l/b.txt', true); assert.deepEqual(T.of('l/b.txt'), []); T.gone('l/b.txt', false); assert.deepEqual(T.of('l/b.txt'), ['Uno']);
+  T.gone('l/b.txt', true); T.move('l/c.txt', 'l/b.txt'); T.gone('l/b.txt', false); assert.deepEqual(T.of('l/b.txt'), []);
+  T.move('l/a/x.pdf', 'm/y.pdf'); assert.deepEqual([T.of('l/a/x.pdf'), T.of('m/y.pdf')], [[], ['due', 'Uno']]);
+  // spostato fuori dall'app: si riconosce solo se non ci sono dubbi
+  const [f] = T.asFiles(() => false); assert.equal(f.src.path, '/y.pdf');
+  const at = (path, time = 9) => ({ repo: 'm', path, size: 5, time });
+  assert.equal(T.match(f, [at('/q/y.pdf', 1), at('/z.pdf', 1)]).path, '/q/y.pdf'); assert.equal(T.match(f, [at('/q/y.pdf'), at('/r/y.pdf')]), null); assert.equal(T.match(f, [at('/q/z.pdf')]).path, '/q/z.pdf'); assert.equal(T.match(f, [at('/q/z.pdf', 1)]), null);
+  // nella copia di backup
+  const back = await unpack(pack([], [], [], [{ id: 'f', name: 'f.txt', type: 'text/plain', addedAt: 1, tags: ['Uno', 7, '#uno'], blob: new Blob(['x']) }], [], 1, T.dump()));
+  assert.deepEqual(back.files[0].tags, ['Uno']); assert.deepEqual(back.tags['m/y.pdf'].t, ['due', 'Uno']); assert.deepEqual(T.read({ x: 1, 'a/b': { t: 'no' } }), {});
+});

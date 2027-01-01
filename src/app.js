@@ -25,6 +25,7 @@ import { outdated } from './apk.js';
 import { droppable } from './drop.js';
 import { exifIn, shotText, sizeIn } from './exif.js';
 import { zoomable } from './zoom.js';
+import * as T from './tags.js';
 import { nearest, resizable, sizeOf } from './pinch.js';
 
 const isNative = Capacitor.isNativePlatform();
@@ -381,13 +382,15 @@ function renderDossier() {
   $('p-file').textContent = list.length ? `File (${list.length})` : 'File';
   for (const p of ['todo', 'file']) $(`p-${p}`).setAttribute('aria-pressed', p === part);
   if (cwdIn !== inside || !dirsOf(inside).some((d) => d.id === cwd)) cwd = null;
+  if (cwdIn !== inside) sift.clear();
   cwdIn = inside;
+  renderSift(list, part === 'file' || none);
   renderDir();
   if (checkedFor !== inside) checkOriginals();
   renderCheck(list);
   $('d-add').hidden = (part !== 'file' && !none) || !!marks;
   $('d-mkdir').hidden = none;
-  const here = shownFiles(), inner = F.dirsIn(dirsOf(inside), cwd);
+  const here = shownFiles(), inner = sift.size ? [] : F.dirsIn(dirsOf(inside), cwd);
   $('d-mark').hidden = !list.length;
   if (part === 'todo') return todoSections($('d-list'), inside);
   if (here.length || inner.length) {
@@ -406,7 +409,31 @@ function renderDossier() {
 let cwd = null, cwdIn = null; // cartella aperta, e in quale relazione
 const dirsOf = (rel) => folders.find((f) => f.id === rel)?.dirs ?? [];
 const fileDir = (f) => (F.placeOf(f, todos) === inside ? F.dirOf(f, folders, todos) : null); // i file delle sottorelazioni si vedono in cima
-const shownFiles = () => markable().filter((f) => fileDir(f) === cwd);
+const shownFiles = () => {
+  const list = markable().filter((f) => (sift.size ? [...sift].every((t) => T.has(f.tags, t)) : fileDir(f) === cwd)), by = $('d-sort').value; // un tag si cerca in tutte le cartelle
+  const name = (a, b) => a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' });
+  return by === 'name' ? list.sort(name) : by === 'size' ? list.sort((a, b) => b.size - a.size) : by === 'tag' ? list.sort(T.byTag((f) => f.tags, name)) : list;
+};
+// Filtro per tag e ordine dei file della relazione.
+const sift = new Set();
+$('d-sort').value = localStorage.getItem('ordine-file') ?? '';
+if ($('d-sort').selectedIndex < 0) $('d-sort').value = '';
+$('d-sort').onchange = () => { localStorage.setItem('ordine-file', $('d-sort').value); render(); };
+function renderSift(list, files_on) {
+  const all = T.union(list.map((f) => f.tags));
+  for (const t of sift) if (!T.has(all, t)) sift.delete(t);
+  $('d-sift').hidden = !files_on || list.length < 2;
+  const was = $('d-tags').contains(document.activeElement) ? document.activeElement.textContent : null, left_ = $('d-tags').scrollLeft;
+  $('d-tags').replaceChildren(...all.map((t) => {
+    const b = el('button', 'tag-pick', `#${t}`);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', sift.has(t));
+    b.onclick = () => { if (sift.has(t)) sift.delete(t); else sift.add(t); render(); };
+    return b;
+  }));
+  $('d-tags').scrollLeft = left_;
+  if (was) [...$('d-tags').children].find((b) => b.textContent === was)?.focus({ preventScroll: true });
+}
 const whereText = (rel, dir) => [rel ? F.pathOf(folders, rel) : 'Senza relazione', ...F.dirPath(dirsOf(rel), dir)].join(' / ');
 const openDir = (id) => { cwd = id; render(); scrollTo(0, 0); };
 const changeDirs = (rel, edit) => serial(async () => {
@@ -432,7 +459,7 @@ function dirRow(d, list) {
   return li;
 }
 function renderDir() {
-  const dirs = dirsOf(inside), d = part === 'file' && cwd && dirs.find((x) => x.id === cwd), up_ = d && dirs.find((x) => x.id === d.parent);
+  const dirs = dirsOf(inside), d = part === 'file' && cwd && !sift.size && dirs.find((x) => x.id === cwd), up_ = d && dirs.find((x) => x.id === d.parent);
   $('d-dir').hidden = !d;
   if (!d) return;
   $('dir-up-text').textContent = up_ ? up_.name : F.pathOf(folders, inside);
@@ -803,6 +830,7 @@ function fileMain(f, meta, mark_) {
   if (!mark_) b.type = 'button';
   const text = el('span', 'file-text');
   text.append(el('span', 'title', f.name), ...meta.filter(Boolean).map((m) => el('span', 'due', m)));
+  text.append(...tagLine(f.tags));
   let mark = el('span', 'ext', A.ext(f.name));
   if (f.shot) {
     mark = el('img', 'ext');
@@ -849,7 +877,7 @@ function fileRow(f) {
     tick.onchange = () => { if (tick.checked) marks.add(f.id); else marks.delete(f.id); renderMarks(); };
   }
   const main = fileMain(f, [`${A.fmtSize(f.size)} · ${new Date(f.addedAt).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })}`,
-    from && `Dal todo: ${from}`, place && place !== inside && whereText(place, F.dirOf(f, folders, todos)), f.src && !f.shot && `Originale: ${originText(f)}`], tick);
+    from && `Dal todo: ${from}`, place && (place !== inside || (sift.size && fileDir(f))) && whereText(place, F.dirOf(f, folders, todos)), f.src && !f.shot && `Originale: ${originText(f)}`], tick);
   li.append(main);
   if (!marks) li.append(iconButton('down', `${isNative ? 'Salva o invia' : 'Scarica'}: ${f.name}`, () => sendFile(f)),
   iconButton('trash', `Elimina: ${f.name}`, () => askDelete(f, (undo) => { const back = deleteFile(f); toast(undo ? 'Copia e originale eliminati' : 'File eliminato', () => { back(); undo?.(); }); })));
@@ -877,7 +905,7 @@ function renderMarks() {
   const n = marks.size;
   $('m-count').textContent = n === 1 ? '1 selezionato' : `${n} selezionati`;
   $('m-all').textContent = shownFiles().every((f) => marks.has(f.id)) ? 'Nessuno' : 'Tutti';
-  for (const b of ['grid', 'name', 'move', 'share', 'del']) $(`m-${b}`).disabled = !n;
+  for (const b of ['grid', 'name', 'tag', 'move', 'share', 'del']) $(`m-${b}`).disabled = !n;
 }
 $('d-mark').onclick = () => { marks = new Set(); marksIn = inside; render(); };
 $('m-end').onclick = () => { marks = null; render(); };
@@ -935,6 +963,7 @@ $('m-share').onclick = async () => {
     await (isNative ? A.shareAll : A.shareWeb)(items);
   } catch (e) { fileFailed(e); } finally { renderMarks(); }
 };
+$('m-tag').onclick = () => openTags(marked().map((f) => ({ file: f })), toast);
 $('m-move').onclick = () => moveLocal(marked(), toast);
 function moveLocal(list, did) {
   const places = new Set(list.map((f) => F.placeOf(f, todos))), rel = places.size === 1 ? [...places][0] : inside === F.NONE ? null : inside;
@@ -971,6 +1000,93 @@ $('m-del').onclick = () => {
       }));
     },
   });
+};
+
+/* ---------- tag dei file ---------- */
+const tagLine = (tags) => { if (!tags?.length) return []; const s = el('span', 'tags'); s.append(...tags.map((t) => el('span', 'tag', `#${t}`))); return [s]; };
+const nowFile = (f) => files.find((x) => x.id === f.id) ?? freshFiles.find((n) => n.meta.id === f.id)?.meta ?? f;
+// x: { file } per una copia nell'app, { pick } per un originale.
+const tagsOfItem = (x) => (x.pick ? T.of(x.pick.repo + x.pick.path) : nowFile(x.file).tags ?? []);
+const tagsOfSource = (s) => tagsOfItem(s.origin ? { pick: s.origin.pick() } : { file: s.file });
+// Una copia e il suo originale hanno sempre gli stessi tag. Risponde con la funzione che annulla.
+function retag(items, add, del) {
+  const keys = new Map(), ids = new Map();
+  const origin = (key, x) => { if (!keys.has(key)) keys.set(key, { key, ...x }); };
+  for (const x of items) {
+    const tags = T.edit(tagsOfItem(x), add, del), f = x.file && nowFile(x.file);
+    const src = x.pick ?? f?.src, key = src && src.repo + src.path;
+    if (key) origin(key, { name: key.slice(key.lastIndexOf('/') + 1), size: src.size, time: src.time, tags, was: T.of(key) });
+    for (const c of [...(f ? [f] : []), ...(key ? [...copiesOf(key), ...freshFiles.map((n) => n.meta).filter((m) => m.src && m.src.repo + m.src.path === key)] : [])]) if (!ids.has(c.id)) ids.set(c.id, { tags, was: c.tags ?? [] });
+  }
+  const put = (which) => {
+    T.set([...keys.values()].map((k) => ({ ...k, tags: k[which] })));
+    const next = (f) => { const t = ids.get(f.id)?.[which]; if (!t) return f; const { tags, ...rest } = f; return { ...rest, ...(t.length && { tags: t }) }; };
+    for (const n of freshFiles) if (ids.has(n.meta.id)) n.meta = next(n.meta);
+    atts = atts.map(next);
+    const list = files.filter((f) => ids.has(f.id)).map(next);
+    putFiles(list);
+    serial(async () => { for (const f of list) await db.putFile(files.find((x) => x.id === f.id) ?? f); });
+    renderTagFilter();
+    render();
+    if (sheet.open) renderAtts();
+    redrawSea(true);
+    if (peek.open && infoOpen) drawInfo();
+  };
+  put('tags');
+  return () => put('was');
+}
+const tagger = $('tagger');
+let tagJob = null; // { items, did, picks: [{ name, was, on }] }, was e on: true, false o null (solo alcuni)
+function openTags(items, did) {
+  if (!items.length) return;
+  const lists = items.map(tagsOfItem), all = T.union([...lists, ...files.filter((f) => !f.gone).map((f) => f.tags), ...T.lists()]);
+  tagJob = { items, did, picks: all.map((name) => { const n = lists.filter((l) => T.has(l, name)).length, was = n === items.length ? true : n ? null : false; return { name, was, on: was }; }) };
+  tagJob.picks.sort((a, b) => (a.was === false) - (b.was === false)); // prima quelli che hanno già
+  $('tagger-title').textContent = items.length === 1 ? 'Tag del file' : `Tag di ${files_(items.length)}`;
+  $('tagger-what').textContent = items.length === 1 ? items[0].pick?.name ?? nowFile(items[0].file).name : '';
+  $('tagger-new').value = '';
+  drawTagger();
+  tagger.showModal();
+  if (all.length) $('tagger-title').focus(); else $('tagger-new').focus();
+}
+function drawTagger() {
+  const { picks } = tagJob;
+  $('tagger-list').replaceChildren(...picks.map((p) => {
+    const b = el('button', 'tag-pick', `#${p.name}`);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', p.on ?? 'mixed');
+    b.onclick = () => { p.on = p.on === true ? false : true; for (const x of $('tagger-list').children) if (x === b) x.setAttribute('aria-pressed', p.on); note(); };
+    return b;
+  }));
+  const note = () => { $('tagger-note').textContent = picks.some((p) => p.on === null) ? 'Quelli tratteggiati li hanno solo alcuni dei file.' : ''; };
+  note();
+}
+function addTag() {
+  const list = $('tagger-new').value.split(',').map(T.name).filter(Boolean);
+  for (const name of list) {
+    const p = tagJob.picks.find((x) => T.has([x.name], name));
+    if (p) p.on = true; else tagJob.picks.unshift({ name, was: false, on: true });
+  }
+  $('tagger-new').value = '';
+  if (list.length) drawTagger();
+}
+$('tagger-add').onclick = () => { addTag(); $('tagger-new').focus(); };
+$('tagger-new').onkeydown = (e) => { if (e.key === 'Enter' && $('tagger-new').value.trim()) { e.preventDefault(); addTag(); } };
+$('tagger-no').onclick = () => tagger.close();
+$('tagger-form').onsubmit = (e) => {
+  e.preventDefault();
+  addTag();
+  const { items, did, picks } = tagJob, add = picks.filter((p) => p.on === true && p.was !== true).map((p) => p.name), del = picks.filter((p) => p.on === false && p.was !== false).map((p) => p.name);
+  const full = items.filter((x) => tagsOfItem(x).filter((t) => !T.has(del, t)).length + add.filter((t) => !T.has(tagsOfItem(x), t)).length > T.MAX).length;
+  if (full) return void ($('tagger-note').textContent = `Un file può avere al massimo ${T.MAX} tag.`);
+  tagger.close();
+  if (!add.length && !del.length) return;
+  const back = retag(items, add, del);
+  did(items.length === 1 ? 'Tag aggiornati' : `Tag aggiornati in ${files_(items.length)}`, back);
+};
+const tagPeek = () => {
+  const s = peekList[peekAt];
+  openTags([s.origin ? { pick: s.origin.pick() } : { file: s.file }], (text, back) => { peekDid(text, () => { peekDid(''); back(); }); });
 };
 
 /* ---------- copie e originali ---------- */
@@ -1406,6 +1522,7 @@ const zoom = zoomable($('peek-body'), { image: () => $('peek-body').querySelecto
 // Giù chiude i dettagli, se sono aperti, altrimenti l'anteprima. Su li apre.
 droppable($('peek'), $('peek-body'), { can: () => !zoom.busy() && !infoOpen, close: () => peek.close(), up: () => { if (!zoom.busy()) showInfo(true); } });
 let infoOpen = false;
+$('peek-tag').onclick = () => tagPeek();
 $('peek-more').onclick = () => showInfo(!infoOpen);
 function showInfo(on) {
   infoOpen = on;
@@ -1429,6 +1546,7 @@ async function drawInfo() {
   const draw = (x = {}, px = null) => {
     const rel = f && folders.find((d) => d.id === f.folder), rows = [
       ['Nome', src.name],
+      ['Tag', (() => { const t = tagsOfSource(src), b = el('button', 'text', t.length ? 'Modifica' : 'Aggiungi'); b.type = 'button'; b.onclick = tagPeek; const s = el('span'); s.append(...tagLine(t), b); return s; })()],
       ['Tipo', A.ext(src.name) + (src.type && src.type !== 'application/octet-stream' ? `, ${src.type}` : '')],
       ['Dimensione', A.fmtSize(src.size)],
       ['Risoluzione', px && `${px[0]} × ${px[1]}${px[0] * px[1] >= 1e6 ? ` (${(px[0] * px[1] / 1e6).toLocaleString('it-IT', { maximumFractionDigits: 1 })} megapixel)` : ''}`],
@@ -2326,7 +2444,7 @@ $('export').onclick = () => serial(async () => {
   leaving();
   const metas = (await db.files()).filter((f) => !f.gone);
   const contents = (await Promise.all(metas.map(async (f) => ({ ...f, blob: f.shot ? new Blob([]) : await db.blob(f.id) })))).filter((f) => f.blob);
-  const data = B.pack(await db.all(), await db.folders(), await db.images(), contents, await db.people());
+  const data = B.pack(await db.all(), await db.folders(), await db.images(), contents, await db.people(), Date.now(), T.dump());
   const name = `da-fare-${M.toDateInput(Date.now())}.dafare`;
   if (isNative) return A.share(data, name, 'Salva la copia');
   A.download(data, name);
@@ -2340,6 +2458,7 @@ $('f-import').onchange = async () => {
   try { d = await B.unpack(file); } catch (e) { $('f-import').value = ''; return toast(e.message); }
   serial(async () => {
     await db.restore(d.todos, d.folders, d.images, d.files, d.people);
+    T.merge(d.tags);
     $('f-import').value = ''; // solo ora: i contenuti si leggono dal file scelto
     await load();
     render();
@@ -2678,7 +2797,7 @@ function relationSink() {
 async function takeFiles(list, sink, src) { // src: da dove viene, se si sa (vedi origin.js)
   for (const file of list) {
     let n;
-    try { n = await A.fromFile(file); if (src) n.meta.src = src; } catch (e) {
+    try { n = await A.fromFile(file); if (src) { n.meta.src = src; const t = T.of(src.repo + src.path); if (t.length) n.meta.tags = t; } } catch (e) {
       console.warn(e);
       sink.fail(e instanceof RangeError ? `"${A.cleanName(file.name)}" è troppo grande: il massimo è 50 MB.` : 'Non riesco a leggere questo file. Prova con un altro.');
       continue;
@@ -2890,6 +3009,7 @@ const seen = new IntersectionObserver((list) => {
 /* ---------- provenienza delle copie ---------- */
 // Un originale spostato o rinominato dall'app: le sue copie lo seguono.
 function follow(repo_, from, toRepo, to) {
+  T.move(repo_ + from, toRepo + to);
   const src = (f) => ({ ...f.src, repo: toRepo, path: to, ...(toRepo !== repo_ && { time: null, id: null }) });
   // Anche nella scheda aperta, dove i file possono non essere ancora salvati.
   const mine = (f) => f.src && f.src.repo === repo_ && f.src.path === from;
@@ -2923,7 +3043,12 @@ async function relink(anyway) { // anyway: anche se "Aggiungi file" è chiuso
   if (relinking || syncing || quiet || changing || X.state.busy || (!sea.open && !anyway) || (D.available && D.state.granted && !D.state.ready)) return;
   relinking = true;
   try {
-    const { seen: there, lost } = O.look(files, [...D.libs(), ...X.all()]), found = new Map();
+    const { seen: there, lost: all } = O.look([...files, ...T.asFiles((k) => copiesOf(k).length)], [...D.libs(), ...X.all()]), found = new Map(), lost = all.filter((l) => !l.f.key);
+    let tags = false;
+    for (const { f, list } of all) { // originali con un tag ma senza copie nell'app
+      const c = f.key && T.match(f, list.filter((x) => !gone.has(x.repo + x.path) && !T.of(x.repo + x.path).length));
+      if (c) { T.move(f.key, c.repo + c.path); tags = true; }
+    }
     for (const [id, time] of there) { const f = files.find((x) => x.id === id); if (f && !f.src.time && time) found.set(id, { ...f.src, time }); }
     for (const { f, list } of lost) {
       const mark = list.map((c) => c.repo + c.path).join('\n');
@@ -2935,9 +3060,16 @@ async function relink(anyway) { // anyway: anche se "Aggiungi file" è chiuso
       }
       if (ok && !found.has(f.id)) tried.set(f.id, mark);
     }
+    if (tags) redrawSea(true);
     if (!found.size) return;
     await serial(async () => {
-      const list = files.filter((f) => found.has(f.id)).map((f) => ({ ...f, src: found.get(f.id) }));
+      const list = files.filter((f) => found.has(f.id)).map((f) => {
+        const src = found.get(f.id), key = src.repo + src.path;
+        if (f.src) T.move(f.src.repo + f.src.path, key);
+        const t = T.clean([...(f.tags ?? []), ...T.of(key)]);
+        if (t.length) T.set([{ key, name: f.name, size: src.size, time: src.time, tags: t }]);
+        return { ...f, src, ...(t.length && { tags: t }) };
+      });
       for (const f of list) await db.putFile(f);
       putFiles(list);
     });
@@ -2969,12 +3101,14 @@ function listChanged(at, dir, from, to) {
     if (from) gridPicks.delete(`${at.id}${dir}${from}`);
     if (to) gridPicks.set(`${at.id}${dir}${to.name}`, pickOf(at, dir + to.name, to));
   }
+  if (from && from !== to?.name) T.gone(`${at.id}${dir}${from}`, true);
+  if (to) T.gone(`${at.id}${dir}${to.name}`, false);
   if (from) { if (at.id !== D.ID) gone.add(`${at.id}${dir}${from}`); picked.delete(`${at.id}${dir}${from}`); }
   if (to) gone.delete(`${at.id}${dir}${to.name}`);
   if (sea.open && repo?.id === at.id && path === dir && at.id !== D.ID) shownList = [...shownList.filter((x) => x.name !== from), ...(to ? [to] : [])].sort((a, b) => !!b.dir - !!a.dir || a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' }));
   if (quiet) { if (at.id !== D.ID) stale = true; return; }
   if (at.id !== D.ID) resync();
-  redrawSea(at.id !== D.ID);
+  redrawSea(at.id !== D.ID || !T.empty());
 }
 function redrawSea(folder) {
   if (!sea.open || $('sea-browse').hidden) return;
@@ -2992,7 +3126,7 @@ async function manyOriginals(fn) {
   try { await D.batch(fn); } finally {
     changing = quiet = false;
     if (stale) resync();
-    redrawSea(stale);
+    redrawSea(stale || !T.empty());
   }
   return true;
 }
@@ -3105,6 +3239,7 @@ $('sea-grid').onclick = () => {
 const direct = (p) => isNative && p.repo === D.ID && D.uri(p.path); // dal telefono si passa l'indirizzo, senza copiare
 const readOriginal = (p) => (p.repo === D.ID ? D.read(p.path) : S.download(p.repo, p.path, p.size));
 const shareItem = async (p) => (direct(p) ? { uri: direct(p) } : { blob: await readOriginal(p), name: A.cleanName(p.name, 120) });
+$('sea-tag').onclick = () => openTags(pickedList().map((pick) => ({ pick })), (text, back) => seaDid(text, () => { seaDid(''); back(); }));
 $('sea-share').onclick = () => {
   const list = pickedList(), ok = list.filter((p) => direct(p) || !p.big);
   if (!ok.length) return seaError('Questi file sono troppo grandi da condividere da qui.');
@@ -3130,7 +3265,7 @@ async function transferOne(p, { at, dir }, move) {
   const cut = p.path.lastIndexOf('/') + 1, from = p.path.slice(0, cut), old = p.path.slice(cut), phone = p.repo === D.ID, toPhone = at.id === D.ID;
   if (move && p.repo === at.id && from === dir) return null;
   const here = p.source.origin.at, x = { name: old, dir: false, size: p.size, time: p.time };
-  const arrived = (name) => { if (move) follow(p.repo, p.path, at.id, dir + name); listChanged(at, dir, null, { ...x, name }); }, left_ = () => listChanged(here, from, old, null);
+  const arrived = (name) => { if (move) follow(p.repo, p.path, at.id, dir + name); else T.move(p.repo + p.path, at.id + dir + name, true); listChanged(at, dir, null, { ...x, name }); }, left_ = () => listChanged(here, from, old, null);
   const back = () => listChanged(here, from, null, x);
   let name;
   if (phone === toPhone) { // dentro il telefono, o dentro Seafile
@@ -3375,6 +3510,7 @@ function seaFile(at, full, x, name, where) {
   const here = seaSink?.has(key) ?? [], other = [...new Set(copiesOf(key).filter((f) => !here.some((h) => h.id === f.id)).map((f) => F.pathOf(folders, F.placeOf(f, todos)) || 'Senza relazione'))];
   const edited = [...here, ...copiesOf(key)].every((f) => f.size !== x.size) ? '. Poi l’originale è cambiato' : '';
   if (here.length || other.length) t.append(el('span', 'due added', `Già aggiunto ${[here.length && seaSink.where, other.length && `in ${other.join(', ')}`].filter(Boolean).join(' e ')}${edited}`));
+  t.append(...tagLine(T.of(key)));
   const device = at.id === D.ID, kind = K.kindOf(x);
   peeks.set(l, originalSource(at, full, x));
   const mark = el('span', 'ext', A.ext(x.name));
@@ -3419,11 +3555,13 @@ function hiddenNote() {
   $('q-hidden-note').hidden = !(old_ || (on && D.state.looking));
 }
 function renderSea(list) {
+  sortShown = $('q-sort').value;
   shownList = list;
   hiddenNote();
   const full = list.length;
   if (!hiddenOn() && repo && path !== TRASH) list = list.filter((x) => !x.name.startsWith('.'));
   const less = full - list.length;
+  if ($('q-sort').value && path !== TRASH && (repo || place === 'recent')) list = inOrder(list);
   delete $('sea-list').dataset.found;
   const phone = place !== 'sea', gate = phone && !(D.available && D.state.granted), top = phone ? path === '/' : !repo;
   $('sea-title').textContent = phone && top ? 'Aggiungi file' : !repo ? 'Librerie Seafile' : path === '/' ? repo.name : path === TRASH ? 'Eliminati da qui' : path.split('/').at(-2);
@@ -3452,7 +3590,21 @@ function renderSea(list) {
 }
 
 /* ---------- ricerca nel telefono e su Seafile ---------- */
-const FILTERS = ['kind', 'lib', 'size', 'from', 'to', 'sort'];
+const FILTERS = ['kind', 'lib', 'size', 'tag', 'from', 'to', 'sort'];
+function renderTagFilter() {
+  const v = $('q-tag').value;
+  $('q-tag').replaceChildren(new Option('Tutti', ''), new Option('Con un tag', '*'), new Option('Senza tag', '-'), ...T.union(T.lists()).map((t) => new Option(`#${t}`, t)));
+  $('q-tag').value = v;
+  if ($('q-tag').selectedIndex < 0) $('q-tag').value = '';
+}
+$('q-more').addEventListener('toggle', renderTagFilter);
+// L'ordine scelto vale anche per la cartella aperta: prima le cartelle, poi i file.
+let sortShown = '';
+function inOrder(list) {
+  const by = $('q-sort').value, key = (x) => (repo ? repo.id + path + x.name : D.ID + x.path), name = (a, b) => a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' });
+  const sorts = { name, time: (a, b) => (b.time ?? 0) - (a.time ?? 0), size: (a, b) => (b.size ?? 0) - (a.size ?? 0), tag: T.byTag((x) => T.of(key(x)), name) };
+  return [...list].sort((a, b) => !!b.dir - !!a.dir || (a.dir ? name : sorts[by])(a, b));
+}
 const SIZES = { a: { max: 2 ** 20 }, b: { min: 2 ** 20, max: 10 * 2 ** 20 }, c: { min: 10 * 2 ** 20, max: 50 * 2 ** 20 }, d: { min: 50 * 2 ** 20 } };
 $('q-kind').append(...Object.entries(Q.KINDS).map(([v, [name]]) => new Option(name, v)));
 function resetFilters() {
@@ -3467,9 +3619,9 @@ function countFilters() {
 const daySeconds = (v, add = 0) => { if (!v) return 0; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d + add).getTime() / 1000; };
 function searchSea(keep) {
   if (!keep) limit = 100;
-  const q = Q.parse($('sea-find').value), f = { kind: $('q-kind').value, lib: $('q-lib').value, sort: $('q-sort').value, from: daySeconds($('q-from').value), to: daySeconds($('q-to').value, 1), ...SIZES[$('q-size').value], visible: !hiddenOn() };
+  const q = Q.parse($('sea-find').value), f = { kind: $('q-kind').value, lib: $('q-lib').value, sort: $('q-sort').value, tag: $('q-tag').value, tagsOf: T.of, from: daySeconds($('q-from').value), to: daySeconds($('q-to').value, 1), ...SIZES[$('q-size').value], visible: !hiddenOn() };
   countFilters();
-  if (!Q.active(q, f)) { if ($('sea-list').dataset.found) renderSea(shownList); return; }
+  if (!Q.active(q, f)) { if ($('sea-list').dataset.found || sortShown !== f.sort) renderSea(shownList); return; }
   const { total, items: found } = Q.search([...D.libs(), ...X.all()], q, f, limit), items = found.filter((x) => !gone.has(x.lib + x.path));
   $('sea-list').dataset.found = '1';
   $('sea-up').hidden = true;

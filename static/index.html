@@ -22,6 +22,7 @@
   <symbol id="i-left" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-right" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M3.5 4.5v7l9 9 8-8-9-9h-7a1 1 0 0 0-1 1z"/><path d="M8 8v.1"/></g></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11.2v5M12 7.8v.1"/></g></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
   <symbol id="i-todo" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.6 4.9-5.4"/></g></symbol>
@@ -136,6 +137,10 @@
     <h2 id="dir-name" tabindex="-1"></h2>
     <div id="dir-acts" class="pair"><button id="dir-rename" class="chip" type="button">Rinomina</button><button id="dir-move" class="chip" type="button">Sposta</button><button id="dir-del" class="chip danger" type="button">Elimina</button></div>
   </div>
+  <div id="d-sift" hidden>
+    <label><span>Ordine</span><select id="d-sort"><option value="">Più recenti</option><option value="name">Nome</option><option value="size">Più grandi</option><option value="tag">Tag</option></select></label>
+    <div id="d-tags" role="group" aria-label="Filtra per tag"></div>
+  </div>
   <div id="d-list"></div>
 </div>
 </div>
@@ -230,7 +235,7 @@
 <div id="bottom">
   <div id="marks" role="group" aria-label="File selezionati" hidden>
     <div class="bar"><b id="m-count" role="status"></b><button id="m-all" class="text" type="button"></button><button id="m-end" class="text" type="button">Fine</button></div>
-    <div class="acts"><button id="m-grid" class="chip" type="button">Griglia</button><button id="m-name" class="chip" type="button">Rinomina</button><button id="m-move" class="chip" type="button">Sposta</button><button id="m-share" class="chip" type="button">Condividi</button><button id="m-del" class="chip danger" type="button">Elimina</button></div>
+    <div class="acts"><button id="m-grid" class="chip" type="button">Griglia</button><button id="m-name" class="chip" type="button">Rinomina</button><button id="m-tag" class="chip" type="button">Tag</button><button id="m-move" class="chip" type="button">Sposta</button><button id="m-share" class="chip" type="button">Condividi</button><button id="m-del" class="chip danger" type="button">Elimina</button></div>
   </div>
   <div id="toast" role="status" hidden><span id="toast-text"></span><button id="undo" type="button">Annulla</button></div>
   <button id="add" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg>Aggiungi</button>
@@ -441,9 +446,10 @@
             <label class="field"><span>Modificato dal</span><input id="q-from" type="date"></label>
             <label class="field"><span>Fino al</span><input id="q-to" type="date"></label>
             <label class="field"><span>Dimensione</span><select id="q-size"><option value="">Qualsiasi</option><option value="a">Fino a 1 MB</option><option value="b">Da 1 a 10 MB</option><option value="c">Da 10 a 50 MB</option><option value="d">Oltre 50 MB</option></select></label>
-            <label class="field"><span>Ordine</span><select id="q-sort"><option value="">Più pertinenti</option><option value="time">Più recenti</option><option value="size">Più grandi</option><option value="name">Nome</option></select></label>
+            <label class="field"><span>Ordine</span><select id="q-sort"><option value="">Più pertinenti</option><option value="time">Più recenti</option><option value="size">Più grandi</option><option value="name">Nome</option><option value="tag">Tag</option></select></label>
+            <label class="field"><span>Tag</span><select id="q-tag"></select></label>
           </div>
-          <p class="small">Puoi scrivere anche "frase esatta", -parola da escludere, *.pdf oppure est:pdf,docx.</p>
+          <p class="small">Puoi scrivere anche "frase esatta", -parola da escludere, *.pdf est:pdf,docx oppure #tag.</p>
           <button id="q-reset" class="chip" type="button">Togli i filtri</button>
         </details>
         <label class="switch"><span>Mostra file nascosti</span><input id="q-hidden" type="checkbox" role="switch"></label>
@@ -467,7 +473,7 @@
     <p id="sea-error" class="error" role="alert" hidden></p>
     <div class="actions">
       <div id="sea-did" hidden><span id="sea-did-text" role="status"></span><button id="sea-did-undo" class="text" type="button">Annulla</button></div>
-      <div id="sea-marks" hidden><div class="bar"><b id="sea-count" role="status"></b><button id="sea-none" class="text" type="button">Deseleziona</button></div><div class="acts"><button id="sea-grid" class="chip" type="button">Griglia</button><button id="sea-name" class="chip" type="button">Rinomina</button><button id="sea-move" class="chip" type="button">Sposta</button><button id="sea-copy" class="chip" type="button">Copia</button><button id="sea-share" class="chip" type="button">Condividi</button><button id="sea-del" class="chip danger" type="button">Elimina</button></div></div>
+      <div id="sea-marks" hidden><div class="bar"><b id="sea-count" role="status"></b><button id="sea-none" class="text" type="button">Deseleziona</button></div><div class="acts"><button id="sea-grid" class="chip" type="button">Griglia</button><button id="sea-name" class="chip" type="button">Rinomina</button><button id="sea-tag" class="chip" type="button">Tag</button><button id="sea-move" class="chip" type="button">Sposta</button><button id="sea-copy" class="chip" type="button">Copia</button><button id="sea-share" class="chip" type="button">Condividi</button><button id="sea-del" class="chip danger" type="button">Elimina</button></div></div>
       <button id="sea-close" class="text" type="button">Chiudi</button><button id="sea-ok" class="primary" type="submit"></button></div>
   </form>
 </dialog>
@@ -507,6 +513,7 @@
     <label id="peek-mark"><input id="peek-on" class="tick" type="checkbox" aria-label="Seleziona questo file"></label>
     <p id="peek-name"></p>
     <form id="peek-rename" hidden><input id="peek-new" type="text" maxlength="60" autocomplete="off" enterkeyhint="done" aria-label="Nuovo nome"><span id="peek-ext"></span><button class="chip" type="submit">Salva</button></form>
+    <button id="peek-tag" class="round" type="button" aria-label="Tag"><svg aria-hidden="true"><use href="#i-tag"/></svg></button>
     <button id="peek-more" class="round" type="button" aria-label="Dettagli" aria-expanded="false" aria-controls="peek-info"><svg aria-hidden="true"><use href="#i-info"/></svg></button>
     <button id="peek-close" class="round" type="button" aria-label="Chiudi l'anteprima"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
   </div>
@@ -541,6 +548,17 @@
     <p id="dest-busy" class="small" role="status"></p>
     <p id="dest-error" class="error" role="alert" hidden></p>
     <div class="actions"><button id="dest-no" class="text" type="button">Annulla</button><button id="dest-go" class="primary" type="submit"></button></div>
+  </form>
+</dialog>
+<dialog id="tagger" aria-labelledby="tagger-title">
+  <form id="tagger-form" novalidate>
+    <h2 id="tagger-title" tabindex="-1"></h2>
+    <p id="tagger-what"></p>
+    <div id="tagger-list" class="tag-picks" role="group" aria-label="Tag"></div>
+    <label class="field" for="tagger-new"><span>Tag nuovo</span></label>
+    <div class="tag-new"><input id="tagger-new" type="text" maxlength="40" autocomplete="off" autocapitalize="none" enterkeyhint="done"><button id="tagger-add" class="chip" type="button">Aggiungi</button></div>
+    <p id="tagger-note" class="small" role="status"></p>
+    <div class="actions"><button id="tagger-no" class="text" type="button">Annulla</button><button class="primary" type="submit">Salva</button></div>
   </form>
 </dialog>
 <dialog id="mk" aria-labelledby="mk-title">
