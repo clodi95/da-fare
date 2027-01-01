@@ -2782,7 +2782,7 @@ function seaFile(at, full, x, name, where) {
   l.append(i, mark, t);
   li.append(l);
   if (here.length) {
-    const b = el('button', 'on');
+    const b = el('button', 'added-switch');
     b.type = 'button';
     b.setAttribute('role', 'switch');
     b.setAttribute('aria-checked', 'true');
