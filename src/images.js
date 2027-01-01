@@ -18,6 +18,24 @@ export async function fromFile(file) {
   } finally { bmp.close(); }
 }
 
+// Immagini di persone e relazioni: stanno nel loro record, in due misure.
+export async function small(file, full, thumb) {
+  const bmp = await createImageBitmap(file);
+  try {
+    return { full: await resize(bmp, full, 0.85), thumb: await resize(bmp, thumb, 0.8), at: Date.now() };
+  } finally { bmp.close(); }
+}
+export const fromBase64 = (s) => new Blob([Uint8Array.from(atob(s), (c) => c.charCodeAt(0))]);
+const urls = new Map(); // chiave -> { at, url }: cambia solo se cambia l'immagine
+export function urlOf(key, blob) {
+  const u = urls.get(key);
+  if (u && u.at === blob.at) return u.url;
+  if (u) URL.revokeObjectURL(u.url);
+  const url = URL.createObjectURL(blob.blob);
+  urls.set(key, { at: blob.at, url });
+  return url;
+}
+
 const thumbs = new Map(); // id -> Promise<url | null>
 export const remember = (img) => thumbs.set(img.id, Promise.resolve(URL.createObjectURL(img.thumb)));
 export function thumbUrl(id) {

@@ -22,6 +22,8 @@ La copia è un file `.dafare` con todo, relazioni, rubrica, immagini e file alle
 
 Un todo può stare in una relazione o in una sua sottorelazione. In Todo si filtra l'elenco. Eliminare una relazione non elimina i todo.
 Nel codice le relazioni si chiamano ancora `folders` e `dossier`, il loro primo nome. Ognuna è associata a una persona della rubrica o a nessuno.
+Persone e relazioni possono avere un'immagine, salvata ridotta nel loro record. La copertina di una relazione può essere un rimando a quella della persona, e allora la segue.
+Chi viene dai contatti del telefono ne segue la foto, finché l'utente non ne sceglie un'altra.
 La rubrica si completa dai contatti del telefono (app Android, Chrome su Android) o da un file `.vcf`: vedi `src/people.js`.
 
 ## Todo ricorrenti
@@ -86,6 +88,15 @@ Con il permesso "Accesso alle notifiche", `NotificationReader.java` mette da par
 con un tocco, oppure da sole con le regole (app, parole, relazione), applicate quando si apre l'app; una regola può anche nasconderle.
 Tenendo premuto su una notifica si tolgono tutte quelle della sua app, la si esclude o se ne gestiscono le regole. Restano 7 giorni, al massimo 300,
 in una cartella esclusa dal backup di Google. Nessun servizio online.
+
+Le regole di scarto valgono già alla ricezione (`Rules.java`, uguale a `matches` e `ruleFor` in `src/arrivals.js`): la notifica non entra in "In arrivo" nemmeno ad app chiusa.
+
+**Cronologia** (`HistoryStore.java`, spenta all'inizio): tutte le notifiche o solo quelle arrivate in "In arrivo", per un periodo a scelta o per sempre, con app da non salvare.
+Sta in un database sul telefono, fuori dal backup di Google e dalla copia dei dati. Restano fuori quelle fisse: musica, download, navigazione.
+
+**Apri**: dal todo, da "In arrivo" e dalla cronologia. Il collegamento vero di una notifica Android non si può salvare: vale finché il processo è vivo, o finché la notifica è nella tendina.
+Poi si usano indirizzi che durano (`Place.java`): la singola mail per FairEmail, la chat per WhatsApp, gli SMS, il telefono, il giorno nel calendario, un link nel testo, e infine l'app.
+Il numero viene dalla notifica o dalla rubrica, e solo se non c'è dubbio su chi è.
 
 ## Aggiornamenti dell'app Android
 

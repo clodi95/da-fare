@@ -49,7 +49,7 @@ const save = async (t, images = [], metas = [], blobs = []) => {
     await db.put(t, images, metas, blobs);
     saved = true;
     putFiles(metas);
-    if (arrivals.some((a) => a.id === t.id)) await dropArrivals([t.id]);
+    if (arrivals.some((a) => a.id === t.id) || past.items.some((a) => a.id === t.id && a.outcome !== 'todo')) await dropArrivals([t.id], 'todo');
     todos = [...todos.filter((x) => x.id !== t.id), t];
     render();
     await syncOne(t);
@@ -131,7 +131,7 @@ async function load() {
   if (filter && !folders.some((f) => f.id === filter)) filter = null;
   if (inside && inside !== F.NONE && !folders.some((f) => f.id === inside)) inside = null;
 }
-const reload = () => serial(async () => { checkedFor = null; await takeInbox(); await load(); await takeArrivals(); render(); await syncAll(); });
+const reload = () => serial(async () => { checkedFor = null; followed = false; await takeInbox(); await load(); await takeArrivals(); render(); await syncAll(); });
 
 async function ensurePermission() {
   if (await allowed()) return true;
@@ -307,6 +307,7 @@ function renderDossiers() {
   $('dossier-one').hidden = !inside;
   if (!inside) endCheck();
   $('d-list').replaceChildren();
+  followPhotos();
   if (inside) return renderDossier();
   if (area === 'people') return renderPeople();
   const item = (f) => {
@@ -315,8 +316,9 @@ function renderDossiers() {
     const open = f.id === F.NONE ? 0 : F.inFolder(todos, folders, f.id).filter((t) => !t.done && !t.proposed).length;
     const n = F.filesIn(files, todos, folders, f.id).length;
     const who = personOf(f);
-    b.append(tint(el('span', 'title'), f.id));
-    b.firstChild.textContent = f.name;
+    const title = tint(el('span', 'title', f.name), f.id), cover = coverOf(f);
+    if (cover) b.append(Object.assign(el('img', 'face cover'), { alt: '', src: coverUrl(cover, 'thumb') }));
+    b.append(title);
     if (who) b.append(el('span', 'due', `Con ${who.name}`));
     b.append(el('span', 'due', [open && `${open} da fare`, n && `${n} file`].filter(Boolean).join(' · ') || 'Niente da fare'));
     b.append(icon('right'));
@@ -351,6 +353,12 @@ function renderDossier() {
   const top = !none && folders.find((f) => f.id === inside && !f.parent);
   $('d-color').hidden = !top;
   $('d-color').onclick = () => openColors(inside);
+  const rel = none ? null : folders.find((f) => f.id === inside), cover = coverOf(rel);
+  $('d-cover').hidden = none;
+  $('d-cover').onclick = () => openCover(rel);
+  $('d-banner').hidden = !cover;
+  if (cover && $('d-banner-img').src !== coverUrl(cover, 'full')) $('d-banner-img').src = coverUrl(cover, 'full');
+  $('d-banner').onclick = () => showImages([cover.full], 0);
   $('d-person').textContent = who ? `Persona: ${who.name}` : 'Persona: Nessuno';
   $('d-person').onclick = () => (who ? openPerson(who) : assign(folders.find((f) => f.id === inside)));
   const open = none ? 0 : F.inFolder(todos, folders, inside).filter((t) => !t.done && !t.proposed).length;
@@ -512,7 +520,7 @@ function renderPeople() {
   $('people-list').replaceChildren(...found.map((p) => {
     const li = el('li'), b = el('button', 'open-folder'), rel = folders.filter((f) => f.person === p.id);
     b.type = 'button';
-    b.append(el('span', 'title', p.name));
+    b.append(face(p), el('span', 'title', p.name));
     const info = p.phones[0] ?? p.emails[0];
     if (info) b.append(el('span', 'due', info));
     if (rel.length) b.append(el('span', 'due', `Relazioni: ${rel.map((f) => F.pathOf(folders, f.id)).join(', ')}`));
@@ -532,6 +540,8 @@ function openPerson(p = null) {
   $('p-phones').value = p?.phones.join('\n') ?? '';
   $('p-emails').value = p?.emails.join('\n') ?? '';
   $('p-note').value = p?.note ?? '';
+  draft = { img: p?.img ?? null, own: p?.own ?? false };
+  drawFace();
   personError('');
   const link = (scheme, label) => (v) => { const a = el('a', 'chip', `${label} ${v}`); a.href = `${scheme}:${encodeURIComponent(v).replace(/%2B/g, '+').replace(/%40/g, '@')}`; return a; };
   $('p-links').replaceChildren(...(p?.phones ?? []).map(link('tel', 'Chiama')), ...(p?.emails ?? []).map(link('mailto', 'Scrivi a')));
@@ -548,6 +558,75 @@ function openPerson(p = null) {
   person.showModal();
   if (p) $('person-title').focus(); else $('p-name').focus();
 }
+/* ---------- immagini di persone e relazioni ---------- */
+// Un cerchio con la foto, o con le iniziali.
+function face(p) {
+  if (p?.img) return Object.assign(el('img', 'face'), { alt: '', src: img.urlOf(`p:${p.id}`, { blob: p.img.thumb, at: p.img.at }) });
+  const words = (p?.name ?? '').split(' ').filter(Boolean), s = el('span', 'face', [words[0], words.length > 1 && words.at(-1)].filter(Boolean).map((w) => [...w][0]).join('').toUpperCase());
+  s.setAttribute('aria-hidden', 'true');
+  return s;
+}
+// La copertina è sua, o quella della persona associata: in questo caso è un rimando, quindi la segue da sola.
+function coverOf(f) {
+  const who = f?.cover?.person ? personOf(f) : null, i = f?.cover?.img ?? who?.img;
+  return i ? { ...i, key: who ? `p:${who.id}` : `c:${f.id}` } : null;
+}
+const coverUrl = (c, size) => img.urlOf(`${c.key}${size === 'full' ? ':full' : ''}`, { blob: c[size], at: c.at });
+let onImage = null;
+const pickImage = (then) => { onImage = then; leaving(); $('f-face').click(); };
+$('f-face').onchange = async () => {
+  const file = $('f-face').files[0], then = onImage;
+  $('f-face').value = '';
+  if (!file) return;
+  try { await then(file); } catch (e) { console.warn(e); toast('Questa immagine non si riesce a leggere. Prova con un’altra.'); }
+};
+let draft = null; // immagine nella scheda della persona, salvata con il resto: { img, own }
+function drawFace() {
+  const p = { id: card?.id ?? 'bozza', name: $('p-name').value, img: draft.img };
+  $('p-face').replaceChildren(face(p));
+  $('p-img').textContent = draft.img ? 'Cambia immagine' : 'Aggiungi immagine';
+  $('p-img-no').hidden = !draft.img;
+  $('p-img-tel').hidden = !isNative || !card?.tel || !draft.own;
+}
+$('p-img').onclick = () => { const mine = draft; pickImage(async (file) => { Object.assign(mine, { img: await img.small(file, 720, 192), own: true }); if (draft === mine) drawFace(); }); };
+$('p-img-no').onclick = () => { Object.assign(draft, { img: null, own: true }); drawFace(); };
+$('p-img-tel').onclick = async () => {
+  const mine = draft;
+  try {
+    const { data } = await Contacts.photo({ key: card.tel.key });
+    if (!data) return personError('Nei contatti del telefono non ha una foto.');
+    Object.assign(mine, { img: await img.small(img.fromBase64(data), 720, 192), own: false });
+    if (draft === mine) drawFace();
+  } catch (e) { console.warn(e); personError('Non riesco a leggere la foto dal telefono.'); }
+};
+$('p-face').onclick = () => { if (draft.img) showImages([draft.img.full], 0); };
+
+// Chi viene dai contatti del telefono ne segue la foto, finché l'utente non ne sceglie un'altra.
+// Si guarda aprendo Relazioni o Rubrica, una volta per ogni ritorno nell'app, senza mai chiedere permessi.
+let followed = false;
+async function followPhotos() {
+  if (followed || !isNative || !reading?.history) return; // il ponte c'è dall'APK 1.22
+  followed = true;
+  const mine = people.filter((p) => p.tel && !p.own);
+  if (!mine.length) return;
+  try {
+    const { granted, photos } = await Contacts.photos({ keys: mine.map((p) => p.tel.key) });
+    if (!granted) return;
+    for (const { id, tel } of mine) {
+      const sign = photos[tel.key];
+      if (!sign || sign === tel.sign) continue;
+      const { data } = await Contacts.photo({ key: tel.key });
+      const i = data && await img.small(img.fromBase64(data), 720, 192).catch(() => null);
+      await serial(async () => {
+        const now = people.find((p) => p.id === id);
+        if (!now || now.own) return;
+        await putPeople([{ ...now, ...(i && { img: i }), tel: { ...now.tel, sign } }]);
+        if (i && view === 'dossier' && !topDialog()) render();
+      });
+    }
+  } catch (e) { console.warn(e); }
+}
+
 const putPeople = async (list) => {
   await db.putPeople(list);
   people = [...people.filter((p) => !list.some((n) => n.id === p.id)), ...list];
@@ -556,7 +635,8 @@ $('person-form').onsubmit = (e) => {
   e.preventDefault();
   const c = P.clean({ name: $('p-name').value, phones: linesOf('p-phones'), emails: linesOf('p-emails'), note: $('p-note').value });
   if (!c.name) { personError('Scrivi il nome.'); return $('p-name').focus(); }
-  const p = { id: card?.id ?? crypto.randomUUID(), ...c };
+  const own = draft.own, was = people.find((x) => x.id === card?.id), face_ = draft.img === (card?.img ?? null) && !own ? was?.img : draft.img; // intanto può essere arrivata quella nuova dal telefono
+  const p = { id: card?.id ?? crypto.randomUUID(), ...c, ...(face_ && { img: face_ }), ...(own && { own }), ...(was?.tel && { tel: was.tel }) };
   serial(async () => { await putPeople([p]); person.close(); render(); });
 };
 $('p-cancel').onclick = () => person.close();
@@ -618,8 +698,9 @@ $('from-phone').onclick = async () => {
   leaving();
   try {
     if (hasPicker) {
-      const list = await navigator.contacts.select(['name', 'tel', 'email'], { multiple: true });
-      if (list.length) importPeople(list.map((c) => ({ name: c.name?.[0], phones: c.tel, emails: c.email })));
+      const icons = (await navigator.contacts.getProperties()).includes('icon');
+      const list = await navigator.contacts.select(['name', 'tel', 'email', ...(icons ? ['icon'] : [])], { multiple: true });
+      if (list.length) importPeople(list.map((c) => ({ name: c.name?.[0], phones: c.tel, emails: c.email, photo: c.icon?.[0] })));
     } else openPick((await Contacts.list()).contacts);
   } catch (e) {
     console.warn(e);
@@ -636,7 +717,7 @@ $('f-vcf').onchange = async () => {
 };
 let offered = [];
 function openPick(list) {
-  offered = list.map((c) => ({ ...P.clean(c), on: true })).map((c) => ({ ...c, name: c.name || c.phones[0] || c.emails[0] || '' })).filter((c) => c.name).sort(P.byName);
+  offered = list.map((c) => ({ ...P.clean(c), key: c.key, photo: c.photo, on: true })).map((c) => ({ ...c, name: c.name || c.phones[0] || c.emails[0] || '' })).filter((c) => c.name).sort(P.byName);
   if (!offered.length) return toast('Non ci sono contatti da aggiungere.');
   $('pick-find').value = '';
   renderPick();
@@ -668,11 +749,38 @@ $('pick-form').onsubmit = (e) => { e.preventDefault(); if (document.activeElemen
 $('close-pick').onclick = () => pick.close();
 const importPeople = (list) => serial(async () => {
   const changed = P.merge(people, list), added = changed.filter((c) => !people.some((p) => p.id === c.id)).length, done = changed.length - added;
+  for (const c of changed) {
+    if (!c.photo) continue;
+    try { c.img = await img.small(typeof c.photo === 'string' ? img.fromBase64(c.photo) : c.photo, 720, 192); } catch (e) { console.warn(e); } // foto illeggibile: la persona si aggiunge lo stesso
+    delete c.photo;
+  }
   await putPeople(changed);
+  followed = false;
   render();
   toast(!changed.length ? 'La rubrica era già completa' : [added && `${added} ${added === 1 ? 'aggiunta' : 'aggiunte'}`, done && `${done} ${done === 1 ? 'completata' : 'completate'}`].filter(Boolean).join(', ') + ' in rubrica');
 });
-for (const d of [person, who, pick]) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+const coverBox = $('cover');
+function openCover(f) {
+  const who = personOf(f), put = (cover) => {
+    const was = folders.find((x) => x.id === f.id), { cover: _, ...rest } = was;
+    coverBox.close();
+    saveFolder(cover ? { ...rest, cover } : rest);
+    toast(cover ? 'Copertina cambiata' : 'Copertina tolta', () => { const { cover: _, ...now } = folders.find((x) => x.id === f.id) ?? {}; if (now.id) saveFolder({ ...now, ...(was.cover && { cover: was.cover }) }); });
+  };
+  $('cover-title').textContent = `Copertina di ${f.name}`;
+  $('cover-pick').onclick = () => pickImage(async (file) => put({ img: await img.small(file, 1280, 256) }));
+  $('cover-who').textContent = who ? `Usa l’immagine di ${who.name}` : 'Usa l’immagine della persona';
+  $('cover-who').disabled = !who;
+  $('cover-who').setAttribute('aria-pressed', !!f.cover?.person);
+  $('cover-who').onclick = () => put({ person: true });
+  $('cover-note').textContent = !who ? 'Questa relazione non ha una persona associata.' : who.img ? 'Se cambi l’immagine in rubrica, o la persona associata, cambia anche qui.' : `${who.name} non ha ancora un’immagine: la copertina compare quando ne aggiungi una in rubrica.`;
+  $('cover-no').hidden = !f.cover;
+  $('cover-no').onclick = () => put(null);
+  coverBox.showModal();
+  $('cover-title').focus();
+}
+$('cover-close').onclick = () => coverBox.close();
+for (const d of [person, who, pick, coverBox]) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
 
 /* ---------- file ---------- */
 function fileMain(f, meta, mark_) {
@@ -881,6 +989,7 @@ function askBoth(j) {
   $('both-title').textContent = j.title;
   $('both-text').textContent = j.text;
   $('both-yes').classList.toggle('danger', !!j.late);
+  $('both-only').hidden = !j.copy; // senza: una domanda sola
   $('both-only').textContent = j.only ?? 'Solo la copia qui';
   $('both-yes').textContent = j.yes ?? 'Anche l’originale';
   $('both-error').hidden = true;
@@ -889,7 +998,7 @@ function askBoth(j) {
   both.showModal();
   $('both-title').focus();
 }
-$('both-form').onsubmit = (e) => { e.preventDefault(); if ($('both-only').disabled) return; const j = bothJob; both.close(); j.copy(null); };
+$('both-form').onsubmit = (e) => { e.preventDefault(); if ($('both-only').disabled || !bothJob.copy) return; const j = bothJob; both.close(); j.copy(null); };
 $('both-no').onclick = () => both.close();
 both.oncancel = (e) => { if ($('both-no').disabled) e.preventDefault(); }; // l'originale sta cambiando
 $('both-yes').onclick = async () => {
@@ -1598,7 +1707,7 @@ async function takeArrivals() {
   arrivals = list.filter((a) => !ruled.some(([x]) => x === a)); // quelle con una regola non si vedono nemmeno per un attimo
   let made = 0;
   for (const [a, rule] of ruled) {
-    if (rule.hide) { await dropArrivals([a.id]); continue; }
+    if (rule.hide) { await dropArrivals([a.id], 'scartata'); continue; }
     const t = { ...N.toTodo(a), proposed: false, folder: folders.some((f) => f.id === rule.folder) ? rule.folder : null };
     // La stessa cosa già da fare non si ripete.
     if (!byId(t.id) && !todos.some((x) => !x.done && x.mail?.app === a.app && x.title === t.title)) {
@@ -1606,13 +1715,19 @@ async function takeArrivals() {
       todos = [...todos, t];
       made++;
     }
-    await dropArrivals([a.id]);
+    await dropArrivals([a.id], 'todo');
   }
   if (made) toast(made === 1 ? 'Creato 1 todo da una notifica' : `Creati ${made} todo dalle notifiche`);
+  await findWays(arrivals);
+  if (arriving === 'past' && view === 'arrivi') await loadPast(past.items.length);
 }
-async function dropArrivals(ids) {
-  await N.reader.remove({ ids });
+// Dall'APK 1.22 le regole di scarto valgono anche ad app chiusa: la notifica non entra proprio.
+const sendRules = async () => { if (reading?.history) await N.reader.rules({ rules: N.loadRules().map(({ pkg, words, except, hide }) => ({ pkg, words, except, hide })) }); };
+const keepRules = (list) => { N.saveRules(list); serial(sendRules); };
+async function dropArrivals(ids, outcome = 'tolta') {
+  await N.reader.remove({ ids, outcome });
   arrivals = arrivals.filter((a) => !ids.includes(a.id));
+  past.items = past.items.map((a) => (ids.includes(a.id) ? { ...a, outcome } : a));
 }
 const discard = (list) => {
   serial(async () => { await dropArrivals(list.map((a) => a.id)); render(); });
@@ -1621,47 +1736,188 @@ const discard = (list) => {
 const putBack = (list) => putBackLater(() => list);
 const putBackLater = (get) => serial(async () => { await N.reader.putBack({ items: get() }); await takeArrivals(); render(); });
 
+/* Aprire l'origine di una notifica, da qui o dal todo che ne è nato. */
+const ways = { live: new Set(), installed: new Set() };
+async function findWays(list) {
+  if (!reading?.open || !list.length) return;
+  const ids = [...new Set(list.map((a) => a.id).filter(Boolean))], pkgs = [...new Set(list.map((a) => a.pkg))], r = await N.reader.links({ ids, pkgs });
+  for (const i of ids) ways.live.delete(i);
+  for (const i of r.ids) ways.live.add(i);
+  for (const i of pkgs) ways.installed.delete(i);
+  for (const i of r.pkgs) ways.installed.add(i);
+}
+const waysOf = (a) => N.waysTo(a, { ...ways, people });
+function wayButton(a, way, short) {
+  const b = el(way.href ? 'a' : 'button', short ? 'text' : 'chip', short ? way.short : way.label);
+  b.setAttribute('aria-label', short ? `${way.label}: ${N.titleOf(a)}` : way.label);
+  if (way.href) return Object.assign(b, { href: way.href, target: '_blank', rel: 'noreferrer' });
+  b.type = 'button';
+  b.onclick = async () => {
+    // Se un modo non va più, si passa al successivo.
+    const rest = waysOf(a), from = Math.max(0, rest.findIndex((w) => w.label === way.label));
+    for (const w of rest.slice(from).filter((w) => !w.href)) {
+      try { await N.reader.open(w.args); if (w.label !== way.label) toast(w.args.pkg && !w.args.kind ? `Quel punto non si apre più: ecco ${a.app}` : 'Il collegamento della notifica è scaduto: ecco il più vicino'); return; } catch (e) { console.warn(e); }
+    }
+    toast('Non si riesce ad aprire. Forse l’app è stata tolta.');
+  };
+  return b;
+}
+// Nella scheda del todo: il modo più preciso, e uno di riserva se quello è solo un ripiego.
+async function showWays(t) {
+  const box = $('mail-ways'), a = N.sourceFrom(t?.mail);
+  box.replaceChildren();
+  box.hidden = true;
+  if (!a) return;
+  if (isNative) await findWays([a]).catch(console.warn);
+  if (editing !== t) return;
+  const all = waysOf(a), exact = all[0]?.args?.id || all[0]?.args?.kind === 'mail';
+  box.append(...all.slice(0, exact ? 1 : 2).map((w) => wayButton(a, w)));
+  box.hidden = !all.length;
+}
+
+/* "In arrivo" e la cronologia: stessa schermata, stesse opzioni. */
+let arriving = 'now'; // 'now' o 'past'
+const PAGE = 100, past = { items: [], total: 0, apps: [] };
+const viewKey = () => (arriving === 'past' ? 'vista-cronologia' : 'vista-arrivi');
+const arrivalView = () => { let v = null; try { v = JSON.parse(localStorage.getItem(viewKey())); } catch { /* rovinata: quella di partenza */ } return N.viewOf(v, { g1: arriving === 'past' ? 'day' : '' }); };
+async function loadPast(want = 0) {
+  const v = arrivalView(), limit = Math.min(500, Math.max(PAGE, want));
+  const r = await N.reader.past({ find: $('a-find').value, pkg: $('a-app').value || undefined, group: N.groupsOf(v), sort: N.sortsOf(v), offset: 0, limit });
+  Object.assign(past, r);
+  const chosen = $('a-app').value;
+  $('a-app').replaceChildren(new Option('Tutte le app', ''), ...r.apps.map((a) => new Option(`${a.name} (${a.n})`, a.pkg)));
+  $('a-app').value = r.apps.some((a) => a.pkg === chosen) ? chosen : '';
+  if (chosen && !$('a-app').value) return loadPast(want); // l'app filtrata non ha più niente
+  await findWays(past.items);
+}
+const showPast = (want) => serial(async () => { await loadPast(want); render(); });
+function openArrivals(what) {
+  arriving = what;
+  $('a-find').value = $('a-app').value = '';
+  if (view !== 'arrivi') setView('arrivi');
+  if (what === 'past') showPast(); else render();
+}
+$('a-now').onclick = () => openArrivals('now');
+$('a-past').onclick = () => openArrivals('past');
+let findLater;
+$('a-find').oninput = () => { clearTimeout(findLater); findLater = setTimeout(showPast, 200); };
+$('a-app').onchange = () => showPast();
+$('a-more').onclick = () => serial(async () => {
+  const v = arrivalView(), r = await N.reader.past({ find: $('a-find').value, pkg: $('a-app').value || undefined, group: N.groupsOf(v), sort: N.sortsOf(v), offset: past.items.length, limit: PAGE });
+  const fresh = r.items.filter((a) => !past.items.some((b) => b.id === a.id));
+  past.items = [...past.items, ...fresh];
+  past.total = fresh.length ? r.total : past.items.length;
+  await findWays(fresh);
+  render();
+});
+for (const k of ['g1', 'g2', 's1', 's2']) {
+  $(`a-${k}`).onchange = () => {
+    localStorage.setItem(viewKey(), JSON.stringify(N.viewOf({ ...arrivalView(), [k]: $(`a-${k}`).value }, { g1: '' })));
+    if (arriving === 'past') showPast(); else render();
+  };
+}
+function renderView(v) {
+  const fill = (k, from, drop, none) => {
+    const keys = Object.entries(from).filter(([x]) => x !== drop && (arriving === 'past' || x !== 'outcome')), s = $(`a-${k}`);
+    const want = (none ? [['', none]] : []).concat(keys.filter(([x]) => x || !none));
+    if ([...s.options].map((o) => o.value).join() !== want.map(([x]) => x).join()) s.replaceChildren(...want.map(([x, t]) => new Option(t, x)));
+    s.value = v[k];
+  };
+  fill('g1', N.GROUPS);
+  fill('g2', N.GROUPS, v.g1 || null, 'Nessuno');
+  fill('s1', N.SORTS);
+  fill('s2', N.SORTS, v.s1, 'Niente');
+  $('a-g2').disabled = !v.g1;
+  const name = (x, from) => from[x].toLowerCase();
+  $('a-view-now').textContent = `Vista: ${v.g1 ? `per ${[v.g1, v.g2].filter(Boolean).map((x) => name(x, N.GROUPS)).join(', poi ')}` : 'senza gruppi'}, ${name(v.s1, N.SORTS)}`;
+}
+const dayName = (at) => {
+  const d = new Date(at), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
+  return days === 0 ? 'Oggi' : days === 1 ? 'Ieri' : d.toLocaleDateString('it', { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+};
+const groupName = (k, a) => (k === 'day' ? dayName(a.at) : k === 'app' ? a.app : k === 'title' ? a.title ?? 'Senza titolo' : N.OUTCOMES[a.outcome]);
+
 function renderArrivals() {
-  $('a-clear').hidden = !arrivals.length;
-  if (!arrivals.length) {
+  const isPast = arriving === 'past', list = isPast ? past.items : arrivals, v = arrivalView(), h = reading?.history;
+  $('a-tabs').hidden = !h;
+  $('a-now').setAttribute('aria-pressed', !isPast);
+  $('a-past').setAttribute('aria-pressed', isPast);
+  if (isPast) $('heading').textContent = 'Cronologia';
+  $('a-clear').hidden = isPast || !arrivals.length;
+  const sought = isPast && ($('a-find').value.trim() || $('a-app').value);
+  $('a-tools').hidden = !isPast || (!list.length && !sought);
+  $('a-view').hidden = isPast ? !list.length : arrivals.length < 2;
+  $('a-off').hidden = !isPast || !h || h.on;
+  $('a-more').hidden = !isPast || list.length >= past.total;
+  $('a-more').textContent = `Mostra altre (${past.total - list.length})`;
+  renderView(v);
+  if (!list.length) {
     const e = el('div', 'empty');
-    e.append(el('p', 'big', 'Nessuna notifica in arrivo.'), el('p', '', 'Quelle nuove compaiono qui e ci restano 7 giorni.'));
+    e.append(...(sought ? [el('p', 'big', 'Nessuna notifica trovata.')] : isPast ? [el('p', 'big', 'La cronologia è vuota.'), el('p', '', 'Ci entrano le notifiche che arrivano da quando è accesa.')]
+      : [el('p', 'big', 'Nessuna notifica in arrivo.'), el('p', '', 'Quelle nuove compaiono qui e ci restano 7 giorni.')]));
     $('a-list').append(e);
     return;
   }
-  const ul = el('ul');
-  ul.append(...arrivals.map((a) => {
-    const li = el('li', 'row proposal'), main = el('button', 'main'), acts = el('div', 'choices');
-    li.dataset.pkg = a.pkg;
-    main.type = 'button';
-    main.append(el('span', 'due', `${a.app} · ${M.fmtDue(a.at)}`), el('span', 'title', a.title ?? N.titleOf(a)));
-    if (a.text && a.title) main.append(el('span', 'preview', a.text.slice(0, 300)));
-    main.onclick = () => openSheet(N.toTodo(a));
-    const yes = el('button', 'chip yes', 'Crea todo'), no = el('button', 'text', 'Togli');
-    yes.type = no.type = 'button';
-    yes.setAttribute('aria-label', `Crea todo: ${N.titleOf(a)}`);
-    no.setAttribute('aria-label', `Togli: ${N.titleOf(a)}`);
-    yes.onclick = () => {
-      const t = confirmed(N.toTodo(a));
-      save(t);
-      toast('Aggiunto ai todo', () => { remove(t); putBack([a]); });
-    };
-    no.onclick = () => discard([a]);
-    acts.append(yes, no);
-    li.append(main, acts);
-    return li;
-  }));
-  $('a-list').append(ul);
+  const groups = N.groupsOf(v), last = [];
+  let ul = null;
+  for (const a of isPast ? list : N.arrange(list, v)) {
+    const at = groups.findIndex((k, i) => last[i] !== N.groupKey(k, a));
+    if (at >= 0) {
+      groups.forEach((k, i) => {
+        last[i] = N.groupKey(k, a);
+        if (i >= at) $('a-list').append(el(i ? 'h3' : 'h2', '', groupName(k, a)));
+      });
+      ul = null;
+    }
+    if (!ul) $('a-list').append(ul = el('ul'));
+    ul.append(arrivalRow(a, isPast));
+  }
 }
+function arrivalRow(a, isPast) {
+  const li = el('li', 'row proposal'), main = el('button', 'main'), acts = el('div', 'choices'), t = isPast && byId(a.id);
+  li.dataset.pkg = a.pkg;
+  main.type = 'button';
+  main.append(el('span', 'due', `${a.app} · ${M.fmtDue(a.at)}${isPast ? ` · ${N.OUTCOMES[a.outcome]}` : ''}`), el('span', 'title', a.title ?? N.titleOf(a)));
+  if (a.text && a.title) main.append(el('span', 'preview', a.text.slice(0, 300)));
+  main.onclick = () => openSheet(t || N.toTodo(a));
+  const yes = el('button', t ? 'chip' : 'chip yes', t ? 'Vedi il todo' : 'Crea todo'), no = el('button', 'text', isPast ? 'Elimina' : 'Togli');
+  yes.type = no.type = 'button';
+  yes.setAttribute('aria-label', `${yes.textContent}: ${N.titleOf(a)}`);
+  no.setAttribute('aria-label', `${no.textContent}: ${N.titleOf(a)}`);
+  yes.onclick = () => {
+    if (t) return openSheet(t);
+    const n = confirmed(N.toTodo(a)), waiting = arrivals.some((x) => x.id === a.id);
+    save(n);
+    toast('Aggiunto ai todo', () => { remove(n); if (waiting) putBack([plainArrival(a)]); else serial(async () => { await dropArrivals([a.id], a.outcome); render(); }); });
+  };
+  no.onclick = () => (isPast ? forget([a]) : discard([a]));
+  acts.append(yes, no);
+  const way = waysOf(a)[0];
+  if (way) acts.append(wayButton(a, way, true));
+  li.append(main, acts);
+  return li;
+}
+const plainArrival = ({ outcome, ...a }) => a;
+function forget(list) {
+  const ids = list.map((a) => a.id);
+  serial(async () => { await N.reader.forget({ ids }); past.items = past.items.filter((a) => !ids.includes(a.id)); past.total -= ids.length; render(); });
+  toast('Eliminata dalla cronologia', () => serial(async () => { await N.reader.restore({ items: list }); await loadPast(past.items.length + list.length); render(); }));
+}
+const forgetAll = (what, title, text) => askBoth({ title, text, late: true, yes: 'Elimina', copy: null,
+  other: () => serial(async () => { await N.reader.forget(what); reading = await N.reader.state(); if (arriving === 'past' && view === 'arrivi') await loadPast(); render(); toast('Eliminate'); }) });
 // Tenendo premuto su una notifica: comandi per tutta la sua app.
 const actsDialog = $('app-acts');
 const ofApp = (pkg) => arrivals.filter((a) => a.pkg === pkg);
 K.holdable(document.body, (at) => at.closest?.('#a-list [data-pkg]')?.dataset.pkg, () => {}, (pkg) => {
-  const list = ofApp(pkg);
+  const isPast = arriving === 'past', list = isPast ? past.items.filter((a) => a.pkg === pkg) : ofApp(pkg);
   if (!list.length || actsDialog.open) return;
   $('acts-title').textContent = list[0].app;
-  $('acts-clear').textContent = list.length === 1 ? 'Togli la sua notifica' : `Togli tutte le sue ${list.length} notifiche`;
-  $('acts-clear').onclick = () => { actsDialog.close(); discard(ofApp(pkg)); };
+  $('acts-clear-note').textContent = isPast ? 'Dalla cronologia, per sempre. Quelle in arrivo e i todo restano.' : 'Le toglie da questo elenco. Nella tendina di Android restano.';
+  $('acts-clear').textContent = isPast ? 'Elimina la sua cronologia' : list.length === 1 ? 'Togli la sua notifica' : `Togli tutte le sue ${list.length} notifiche`;
+  $('acts-clear').onclick = () => { actsDialog.close(); if (isPast) forgetAll({ pkg }, `Eliminare la cronologia di ${list[0].app}?`, 'Non si può annullare.'); else discard(ofApp(pkg)); };
+  $('acts-mute').hidden = $('acts-mute-note').hidden = reading.all === reading.except.includes(pkg); // già esclusa
+  $('acts-never').hidden = !reading.history?.on || reading.history.except.includes(pkg);
+  $('acts-never').onclick = () => { actsDialog.close(); setHistory({ except: [...reading.history.except, pkg] }); toast(`${list[0].app} non entra più nella cronologia`, () => setHistory({ except: reading.history.except.filter((p) => p !== pkg) })); rememberName(pkg, list[0].app); };
   $('acts-mute').onclick = () => { actsDialog.close(); mute(pkg, list[0].app); };
   const rules = N.loadRules().filter((r) => !r.pkg || r.pkg === pkg).length;
   $('acts-rules').textContent = rules ? `Regole di filtro (${rules})` : 'Regole di filtro';
@@ -1670,16 +1926,16 @@ K.holdable(document.body, (at) => at.closest?.('#a-list [data-pkg]')?.dataset.pk
   $('acts-title').focus();
 });
 $('acts-close').onclick = () => actsDialog.close();
+const rememberName = (pkg, app) => localStorage.setItem('app-escluse', JSON.stringify({ ...hiddenNames(), [pkg]: app }));
 function mute(pkg, app) {
-  const names = hiddenNames();
-  localStorage.setItem('app-escluse', JSON.stringify({ ...names, [pkg]: app }));
+  rememberName(pkg, app);
   let list = [];
   configure(() => readApp(pkg, false));
   serial(async () => { list = ofApp(pkg); await dropArrivals(list.map((a) => a.id)); render(); });
   toast(`${app} esclusa`, () => { configure(() => readApp(pkg, true)); putBackLater(() => list); });
 }
 
-$('open-arrivals').onclick = () => setView('arrivi');
+$('open-arrivals').onclick = () => openArrivals('now');
 $('a-back').onclick = () => setView('todo');
 $('a-clear').onclick = () => discard(arrivals);
 
@@ -1697,6 +1953,7 @@ function renderReading() {
   $('r-help').hidden = !on || granted;
   $('r-tools').hidden = !active;
   $('r-off').hidden = !on;
+  renderHistory(active);
 }
 // except: le app escluse se si leggono tutte, quelle incluse altrimenti.
 const readApp = (pkg, yes) => ({ except: [...reading.except.filter((p) => p !== pkg), ...(yes === reading.all ? [] : [pkg])] });
@@ -1707,6 +1964,38 @@ const configure = (next) => serial(async () => {
   reading = await N.reader.state();
   renderReading();
 });
+function renderHistory(active) {
+  const h = reading.history;
+  $('h-old').hidden = !!h || !active;
+  $('history').hidden = !h || (!active && !h.count);
+  if (!h) return;
+  $('h-on').checked = h.on;
+  $('h-more').hidden = !h.on;
+  $('h-what').value = h.all ? 'all' : 'some';
+  if (![...$('h-days').options].some((o) => +o.value === h.days)) $('h-days').append(new Option(`${h.days} giorni`, h.days));
+  $('h-days').value = h.days;
+  $('h-apps').textContent = h.except.length ? `App da non salvare (${h.except.length})` : 'App da non salvare';
+  $('h-has').hidden = !h.on && !h.count;
+  $('h-clear').hidden = !h.count;
+  $('h-open').textContent = h.count ? `Apri la cronologia (${h.count})` : 'Apri la cronologia';
+}
+const setHistory = (next) => serial(async () => {
+  const { on, all, days, except } = { ...reading.history, ...(typeof next === 'function' ? next() : next) };
+  await N.reader.history({ on, all, days, except });
+  reading = await N.reader.state();
+  renderReading();
+});
+$('h-on').onchange = () => setHistory({ on: $('h-on').checked });
+$('h-what').onchange = () => setHistory({ all: $('h-what').value === 'all' });
+$('h-days').onchange = () => serial(async () => {
+  const days = +$('h-days').value, { n } = await N.reader.older({ days });
+  if (!n) { setHistory({ days }); return; } // senza aspettarla: è in coda dopo questa
+  renderHistory(true);
+  askBoth({ title: n === 1 ? 'Eliminare 1 notifica?' : `Eliminare ${n} notifiche?`, text: 'Sono più vecchie del nuovo periodo. Non si può annullare.', late: true, yes: 'Elimina e cambia', copy: null, other: () => setHistory({ days }) });
+});
+$('h-open').onclick = () => openArrivals('past');
+$('a-set').onclick = () => { setView('impostazioni'); $('reading').scrollIntoView(); };
+$('h-clear').onclick = () => forgetAll({ all: true }, 'Eliminare tutta la cronologia?', 'Le notifiche in arrivo e i todo restano. Non si può annullare.');
 $('r-on').onclick = async () => {
   await configure({ on: true });
   if (reading?.granted) return reload();
@@ -1717,7 +2006,7 @@ $('r-info').onclick = () => { leaving(); serial(() => N.reader.openInfo()); };
 $('r-off').onclick = () => { configure({ on: false }); toast('Le notifiche delle altre app non vengono più lette'); };
 
 const appsDialog = $('apps'), rulesDialog = $('rules');
-let phoneApps = [];
+let phoneApps = [], appsOf = 'read'; // 'read': da leggere. 'past': da salvare nella cronologia
 const loadApps = async () => {
   const { apps } = await N.reader.apps(), names = hiddenNames();
   // Le app senza icona Android non le elenca: se sono state escluse devono poter tornare.
@@ -1725,21 +2014,27 @@ const loadApps = async () => {
   phoneApps = apps.sort((a, b) => a.name.localeCompare(b.name, 'it', { sensitivity: 'base' }));
 };
 function renderApps() {
-  const { all, except } = reading, find = $('app-find').value.trim().toLocaleLowerCase('it');
+  const isPast = appsOf === 'past', { all, except } = isPast ? { all: true, except: reading.history.except } : reading, find = $('app-find').value.trim().toLocaleLowerCase('it');
   $('app-list').replaceChildren(...phoneApps.filter((a) => a.name.toLocaleLowerCase('it').includes(find)).map((a) => {
     const li = el('li'), l = el('label', 'switch'), i = el('input');
     i.type = 'checkbox';
     i.setAttribute('role', 'switch');
     i.checked = all !== except.includes(a.pkg);
-    i.onchange = () => configure(() => readApp(a.pkg, i.checked));
+    i.onchange = () => (isPast ? setHistory(() => ({ except: [...reading.history.except.filter((p) => p !== a.pkg), ...(i.checked ? [] : [a.pkg])] })) : configure(() => readApp(a.pkg, i.checked)));
     l.append(el('span', '', a.name), i);
     li.append(l);
     return li;
   }));
 }
-$('r-apps').onclick = () => serial(async () => { await loadApps(); $('app-find').value = ''; renderApps(); appsDialog.showModal(); $('apps-title').focus(); });
+$('r-apps').onclick = () => openApps('read');
+$('h-apps').onclick = () => openApps('past');
+const openApps = (what) => serial(async () => {
+  appsOf = what;
+  $('apps-title').textContent = what === 'past' ? 'App da salvare nella cronologia' : 'App da leggere';
+  $('app-none').hidden = what === 'past';
+  await loadApps(); $('app-find').value = ''; renderApps(); appsDialog.showModal(); $('apps-title').focus(); });
 $('app-find').oninput = renderApps;
-$('app-all').onclick = () => configure({ all: true, except: [] }).then(renderApps);
+$('app-all').onclick = () => (appsOf === 'past' ? setHistory({ except: [] }) : configure({ all: true, except: [] })).then(renderApps);
 $('app-none').onclick = () => configure({ all: false, except: [] }).then(renderApps);
 $('close-apps').onclick = () => appsDialog.close();
 
@@ -1778,7 +2073,7 @@ function renderRules() {
     const place = F.pathOf(folders, r.folder);
     text.append(el('b', '', r.pkg ? r.app : 'Qualunque app'), el('span', 'due', N.ruleText(r)), el('span', 'due', r.hide ? 'Si scarta' : place ? `Diventa un todo in ${place}` : 'Diventa un todo senza relazione'));
     li.append(text, iconButton('trash', `Elimina la regola: ${r.pkg ? r.app : 'Qualunque app'}, ${N.ruleText(r)}`, () => {
-      N.saveRules(N.loadRules().filter((x) => x.id !== r.id));
+      keepRules(N.loadRules().filter((x) => x.id !== r.id));
       if (r.id === ruleEdit) editRule(null); else renderRules();
     }));
     return li;
@@ -1802,7 +2097,7 @@ $('rule-form').onsubmit = (e) => {
   if (!pkg && !words) return $('rule-words').focus();
   const hide = $('rule-do').value === 'hide', all = N.loadRules();
   const r = { id: ruleEdit ?? crypto.randomUUID(), pkg, app: pkg && $('rule-app').selectedOptions[0].text, words, ...(except && { except }), folder: hide ? null : $('rule-folder').value || null, hide };
-  N.saveRules(ruleEdit ? all.map((x) => (x.id === r.id ? r : x)) : [...all, r]);
+  keepRules(ruleEdit ? all.map((x) => (x.id === r.id ? r : x)) : [...all, r]);
   editRule(null);
   reload(); // vale anche per le notifiche già in arrivo
 };
@@ -2027,6 +2322,7 @@ function openSheet(t = null) {
   $('delete').textContent = t?.proposed ? 'Scarta' : 'Elimina';
   $('mail').hidden = !t?.mail;
   $('mail').open = !!t?.proposed;
+  showWays(t);
   if (t?.mail) {
     $('mail-from').textContent = sourceOf(t.mail) ?? 'Testo condiviso';
     $('mail-text').textContent = t.mail.text || 'Nessun testo.';
@@ -3415,6 +3711,7 @@ async function start() {
   await takeInbox().catch(console.warn);
   await load();
   await takeArrivals();
+  await sendRules().catch(console.warn);
   render();
   sayUpdated();
   navigator.storage?.persist?.();

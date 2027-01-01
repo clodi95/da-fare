@@ -36,7 +36,7 @@ final class ArrivalStore {
     private final AtomicFile file;
     private final SharedPreferences prefs;
     private JSONArray items = new JSONArray();
-    private JSONObject seen = new JSONObject(); // contenuto -> [ora della notifica, ultima volta vista]
+    private JSONObject seen = new JSONObject(); // contenuto -> [ora della notifica, ultima volta vista, id]
 
     ArrivalStore(Context c) {
         file = new AtomicFile(new File(c.getNoBackupFilesDir(), "arrivi.json"));
@@ -71,15 +71,38 @@ final class ArrivalStore {
         return isOn() && isAll() != except().contains(pkg);
     }
 
-    /** when resta uguale se Android ripropone la stessa notifica, per esempio dopo un riavvio. */
-    synchronized boolean add(String key, String pkg, String app, String title, String text, long when, long now) {
+    /** Le regole di filtro, come le scrive la parte web. */
+    synchronized JSONArray rules() {
         try {
-            String content = UUID.nameUUIDFromBytes((key + "\n" + title + "\n" + text).getBytes(StandardCharsets.UTF_8)).toString();
+            return new JSONArray(prefs.getString("regole", "[]"));
+        } catch (JSONException e) {
+            return new JSONArray();
+        }
+    }
+
+    synchronized void setRules(JSONArray rules) {
+        prefs.edit().putString("regole", rules.toString()).commit();
+    }
+
+    static String contentId(String key, String title, String text) {
+        return UUID.nameUUIDFromBytes((key + "\n" + title + "\n" + text).getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    /** L'id dato l'ultima volta a questa notifica, anche se nel frattempo è stata tolta. */
+    synchronized String idOf(String key, String title, String text) {
+        JSONArray last = seen.optJSONArray(contentId(key, title, text));
+        return last == null || last.isNull(2) ? null : last.optString(2, null);
+    }
+
+    /** when resta uguale se Android ripropone la stessa notifica, per esempio dopo un riavvio. */
+    synchronized boolean add(String key, String pkg, String app, String title, String text, long when, long now, JSONObject place) {
+        try {
+            String content = contentId(key, title, text), id = UUID.randomUUID().toString();
             JSONArray last = seen.optJSONArray(content);
             boolean again = last != null && (last.getLong(0) == when || now - last.getLong(1) < REPEAT);
-            seen.put(content, new JSONArray().put(when).put(now));
+            seen.put(content, new JSONArray().put(when).put(now).put(again ? last.opt(2) : id));
             if (again) return false;
-            items.put(new JSONObject().put("id", UUID.randomUUID().toString()).put("pkg", pkg).put("app", app).put("title", title).put("text", text).put("at", now));
+            items.put(new JSONObject().put("id", id).put("pkg", pkg).put("app", app).put("title", title).put("text", text).put("at", now).putOpt("place", place));
             save(now);
             return true;
         } catch (JSONException e) {

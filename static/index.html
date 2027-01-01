@@ -57,7 +57,29 @@
     <button id="a-back" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg>Todo</button>
     <button id="a-clear" class="text" type="button">Svuota</button>
   </div>
+  <div id="a-tabs" class="segments" role="group" aria-label="Notifiche" hidden>
+    <button id="a-now" type="button">In arrivo</button>
+    <button id="a-past" type="button">Cronologia</button>
+  </div>
+  <div id="a-off" class="card" hidden>
+    <p>La cronologia è spenta: le nuove notifiche non si salvano.</p>
+    <button id="a-set" class="chip" type="button">Vai alle impostazioni</button>
+  </div>
+  <div id="a-tools" class="two" hidden>
+    <label class="field"><span>Cerca</span><input id="a-find" type="text" autocomplete="off" enterkeyhint="search"></label>
+    <label class="field"><span>App</span><select id="a-app"></select></label>
+  </div>
+  <details id="a-view">
+    <summary id="a-view-now"></summary>
+    <div class="two">
+      <label class="field"><span>Raggruppa per</span><select id="a-g1"></select></label>
+      <label class="field"><span>e poi per</span><select id="a-g2"></select></label>
+      <label class="field"><span>Ordina per</span><select id="a-s1"></select></label>
+      <label class="field"><span>e poi per</span><select id="a-s2"></select></label>
+    </div>
+  </details>
   <div id="a-list"></div>
+  <button id="a-more" class="chip" type="button" hidden></button>
 </div>
 
 <div id="v-dossier" hidden>
@@ -95,7 +117,8 @@
 </div>
 <div id="dossier-one" hidden>
   <button id="d-back" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg>Tutte le relazioni</button>
-  <div class="pair"><button id="d-person" class="chip" type="button"></button><button id="d-color" class="chip" type="button">Colore</button></div>
+  <button id="d-banner" type="button" aria-label="Vedi la copertina" hidden><img id="d-banner-img" alt=""></button>
+  <div class="pair"><button id="d-person" class="chip" type="button"></button><button id="d-color" class="chip" type="button">Colore</button><button id="d-cover" class="chip" type="button">Copertina</button></div>
   <div id="d-parts" class="segments" role="group" aria-label="Parti della relazione">
     <button id="p-todo" type="button"></button>
     <button id="p-file" type="button"></button>
@@ -147,7 +170,18 @@
         <button id="r-apps" class="chip" type="button">Scegli le app</button>
         <button id="r-rules" class="chip" type="button">Regole di filtro</button>
       </div>
-      <button id="r-off" class="text" type="button" hidden>Disattiva</button>
+      <p id="h-old" class="small" hidden>Per la cronologia e per aprire l’origine di una notifica serve il nuovo APK (1.22.0).</p>
+      <div id="history" hidden>
+        <label class="switch"><span>Salva la cronologia</span><input id="h-on" type="checkbox" role="switch"></label>
+        <div id="h-more">
+          <label class="field"><span>Quali notifiche</span><select id="h-what"><option value="some">Solo quelle in arrivo o diventate todo</option><option value="all">Tutte, anche scartate o escluse</option></select></label>
+          <label class="field"><span>Conserva per</span><select id="h-days"><option value="7">7 giorni</option><option value="30">30 giorni</option><option value="90">3 mesi</option><option value="365">1 anno</option><option value="0">Per sempre</option></select></label>
+          <p class="small">Resta solo su questo telefono, fuori dalla copia dei dati. Musica, download e altre notifiche fisse non si salvano.</p>
+          <button id="h-apps" class="chip" type="button"></button>
+        </div>
+        <div id="h-has" class="pair"><button id="h-open" class="chip" type="button"></button><button id="h-clear" class="text" type="button">Elimina tutta</button></div>
+      </div>
+      <button id="r-off" class="text" type="button" hidden>Disattiva la lettura</button>
     </div>
     <div class="card" id="reading-web"><p>Con l’app Android puoi trasformare in todo le notifiche delle altre app. Un browser non può leggerle.</p></div>
   </section>
@@ -203,6 +237,7 @@
     <h2 id="sheet-title" tabindex="-1"></h2>
     <label class="field"><span>Cosa devi fare?</span>
       <textarea id="f-title" rows="2" maxlength="300" enterkeyhint="done"></textarea></label>
+    <div id="mail-ways" class="pair" hidden></div>
     <div class="folder">
       <label class="field"><span>Relazione</span><select id="f-folder"></select></label>
       <button id="new-folder" class="chip" type="button">Nuova</button>
@@ -284,11 +319,12 @@
   <form method="dialog">
     <h2 id="acts-title" tabindex="-1"></h2>
     <button id="acts-clear" class="chip" type="button"></button>
-    <p class="small">Le toglie da questo elenco. Nella tendina di Android restano.</p>
+    <p id="acts-clear-note" class="small"></p>
     <button id="acts-mute" class="chip" type="button">Escludi questa app</button>
-    <p class="small">Toglie queste e non raccoglie più le prossime, nemmeno per le regole. La riammetti in Impostazioni, da "Scegli le app".</p>
+    <p id="acts-mute-note" class="small">Toglie queste e non raccoglie più le prossime, nemmeno per le regole. La riammetti in Impostazioni, da "Scegli le app".</p>
     <button id="acts-rules" class="chip" type="button"></button>
     <p class="small">Scegli quali notifiche diventano todo da sole e quali non mostrare.</p>
+    <button id="acts-never" class="chip" type="button" hidden>Non salvarla nella cronologia</button>
     <div class="actions"><button id="acts-close" class="text" type="button">Chiudi</button></div>
   </form>
 </dialog>
@@ -322,6 +358,7 @@
 <dialog id="person" aria-labelledby="person-title">
   <form id="person-form" novalidate>
     <h2 id="person-title" tabindex="-1"></h2>
+    <div class="p-top"><button id="p-face" type="button" aria-label="Vedi l’immagine"></button><div class="pair"><button id="p-img" class="chip" type="button"></button><button id="p-img-no" class="text" type="button">Togli</button><button id="p-img-tel" class="text" type="button">Usa la foto del telefono</button></div></div>
     <div id="p-links" class="pair"></div>
     <label class="field"><span>Nome</span><input id="p-name" type="text" maxlength="100" autocomplete="off"></label>
     <label class="field"><span>Telefono (uno per riga)</span><textarea id="p-phones" rows="2" inputmode="tel"></textarea></label>
@@ -434,6 +471,17 @@
     <div class="actions"><button id="close-colors" class="text" type="button">Chiudi</button></div>
   </form>
 </dialog>
+<dialog id="cover" aria-labelledby="cover-title">
+  <form method="dialog">
+    <h2 id="cover-title" tabindex="-1"></h2>
+    <button id="cover-pick" class="chip" type="button">Scegli un’immagine</button>
+    <button id="cover-who" class="chip" type="button"></button>
+    <p id="cover-note" class="small"></p>
+    <button id="cover-no" class="chip" type="button">Togli la copertina</button>
+    <div class="actions"><button id="cover-close" class="text" type="button">Chiudi</button></div>
+  </form>
+</dialog>
+<input id="f-face" type="file" accept="image/*" hidden>
 <dialog id="viewer" aria-label="Immagine">
   <div id="slides"></div>
   <button id="close-viewer" type="button" aria-label="Chiudi"><svg aria-hidden="true"><use href="#i-close"/></svg></button>

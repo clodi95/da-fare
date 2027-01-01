@@ -4,7 +4,8 @@
 import { clean as cleanSrc } from './origin.js';
 import { cleanDirs } from './folders.js';
 import { cleanName } from './files.js';
-import { clean } from './people.js';
+import { clean, extras } from './people.js';
+import { cleanPlace } from './arrivals.js';
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
 const num = (v) => (Number.isFinite(v) ? v : null);
 const FAIRMAIL = /^https:\/\/link\.fairemail\.net\/#\d+$/;
@@ -16,6 +17,11 @@ const BAD = 'Questo file non è una copia di Da fare.';
 // images: { id, full, thumb } e files: { ...dati, blob }, con i contenuti come Blob.
 export function pack(todos, folders, images, files, people = [], now = Date.now()) {
   const of = (b) => [b.size, b.type];
+  // Le immagini di persone e relazioni vanno tra le altre, con un id riconoscibile.
+  const own = [...people.filter((p) => p.img).map((p) => ({ id: `persona:${p.id}`, ...p.img })), ...folders.filter((f) => f.cover?.img).map((f) => ({ id: `copertina:${f.id}`, ...f.cover.img }))];
+  images = [...images, ...own];
+  people = people.map(({ img, ...p }) => p);
+  folders = folders.map((f) => (f.cover?.img ? { ...f, cover: { own: true } } : f));
   const index = new Blob([JSON.stringify({ app: 'da-fare', format: 2, exportedAt: now, todos, folders, people,
     images: images.map((i) => ({ id: i.id, full: of(i.full), thumb: of(i.thumb) })),
     files: files.map(({ blob, ...f }) => ({ ...f, content: of(blob) })) })]);
@@ -57,11 +63,13 @@ async function read(file) {
 export async function unpack(file) {
   const d = await read(file);
   const arr = (a) => (Array.isArray(a) ? a.filter((x) => x && typeof x === 'object' && str(x.id, 100)) : []);
-  const images = arr(d.images).filter((i) => IMAGE.test(i.full.type) && IMAGE.test(i.thumb.type));
+  const every = arr(d.images).filter((i) => IMAGE.test(i.full.type) && IMAGE.test(i.thumb.type)), OWN = /^(persona|copertina):/;
+  const images = every.filter((i) => !OWN.test(i.id)), ownImage = (kind, id) => { const i = every.find((x) => x.id === `${kind}:${id}`); return i && { full: i.full, thumb: i.thumb, at: Date.now() }; };
   const raw = arr(d.folders).filter((f) => str(f.name, 60)?.trim());
-  const people = arr(d.people).map((p) => ({ id: p.id, ...clean(p) })).filter((p) => p.name), peopleIds = new Set(people.map((p) => p.id));
+  const people = arr(d.people).map((p) => ({ id: p.id, ...clean(p), ...extras(p), ...(ownImage('persona', p.id) && { img: ownImage('persona', p.id) }) })).filter((p) => p.name), peopleIds = new Set(people.map((p) => p.id));
   const tops = new Set(raw.filter((f) => !f.parent).map((f) => f.id));
-  const folders = raw.map((f) => ({ id: f.id, name: f.name.trim().slice(0, 60), parent: tops.has(f.parent) ? f.parent : null, ...(Number.isInteger(f.color) && !tops.has(f.parent) && { color: f.color }), ...(cleanDirs(f.dirs).length && { dirs: cleanDirs(f.dirs) }), person: peopleIds.has(f.person) ? f.person : null }));
+  const folders = raw.map((f) => ({ id: f.id, name: f.name.trim().slice(0, 60), parent: tops.has(f.parent) ? f.parent : null, ...(Number.isInteger(f.color) && !tops.has(f.parent) && { color: f.color }), ...(cleanDirs(f.dirs).length && { dirs: cleanDirs(f.dirs) }), person: peopleIds.has(f.person) ? f.person : null,
+    ...(ownImage('copertina', f.id) ? { cover: { img: ownImage('copertina', f.id) } } : f.cover?.person === true && { cover: { person: true } }) }));
   const imageIds = new Set(images.map((i) => i.id)), folderIds = new Set(folders.map((f) => f.id));
 
   const todos = arr(d.todos).filter((t) => str(t.title, 300)?.trim()).map((t) => ({
@@ -80,6 +88,7 @@ export async function unpack(file) {
     ...(t.proposed === true && { proposed: true }),
     ...(t.mail && typeof t.mail === 'object' && { mail: {
       from: str(t.mail.from, 300), ...(str(t.mail.app, 100) && { app: str(t.mail.app, 100) }), text: str(t.mail.text, 4000) ?? '', link: FAIRMAIL.test(t.mail.link) ? t.mail.link : null,
+      ...(str(t.mail.app, 100) && /^[\w.]{1,200}$/.test(t.mail.pkg) && { pkg: t.mail.pkg, ref: str(t.mail.ref, 100), who: str(t.mail.who, 4000), at: num(t.mail.at), ...(cleanPlace(t.mail.place) && { place: cleanPlace(t.mail.place) }) }),
     } }),
   }));
   // Le immagini dei todo compaiono anche tra i file: il contenuto è quello dell'immagine.

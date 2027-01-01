@@ -435,3 +435,38 @@ button:disabled { opacity: .45; cursor: default; }
 .open-dir svg { flex: none; width: 24px; height: 24px; color: var(--soft); }
 .open-dir .ext svg { color: var(--accent); }
 .dir + li, .file + .dir { border-top: 1px solid var(--line); }
+
+/* notifiche: cronologia e vista */
+#a-tabs { margin-bottom: 1rem; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem .75rem; margin-bottom: .75rem; }
+#a-view { margin-bottom: .75rem; }
+#a-off, #a-more { margin-bottom: 1rem; }
+#a-more { margin-top: 1rem; }
+#a-list h2 { font-size: 1rem; font-weight: 700; color: var(--soft); padding: 0 .25rem .5rem; }
+#a-list h3 { font-size: .9rem; font-weight: 650; color: var(--soft); padding: 0 .25rem .4rem; }
+#a-list h2::first-letter { text-transform: uppercase; }
+#a-list ul { margin-bottom: 1.25rem; }
+#a-list a.text { display: inline-flex; align-items: center; text-decoration: none; }
+.choices { flex-wrap: wrap; }
+#history, #h-more { width: 100%; display: grid; gap: .75rem; justify-items: start; }
+#history { border-top: 1px solid var(--line); padding-top: .25rem; }
+#history .field { width: 100%; }
+#mail-ways a { display: inline-flex; align-items: center; text-decoration: none; }
+#mail-ways > * { overflow-wrap: anywhere; }
+
+/* immagini di persone e relazioni */
+.face { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; display: grid; place-items: center; background: var(--bg); color: var(--accent); font-weight: 700; font-size: .95rem; }
+.face.cover { border-radius: 10px; }
+.open-folder:has(> .face) { grid-template-columns: auto 1fr auto; column-gap: .85rem; }
+.open-folder:has(> .face) > .face { grid-column: 1; grid-row: 1 / span 4; }
+.open-folder:has(> .face) > :is(.title, .due) { grid-column: 2; }
+.open-folder:has(> .face) > svg { grid-area: 1 / 3 / span 4 / 4; }
+.p-top { display: flex; align-items: center; gap: 1rem; margin: .25rem 0 .75rem; }
+#p-face { padding: 0; flex: none; border-radius: 50%; }
+#p-face .face { width: 76px; height: 76px; font-size: 1.5rem; }
+#d-banner { display: block; width: 100%; padding: 0; margin-bottom: .75rem; border-radius: 16px; overflow: hidden; }
+#d-banner img { display: block; width: 100%; height: 10rem; object-fit: cover; object-position: 50% 30%; }
+#d-cover { margin: 0; }
+#cover .chip { width: 100%; justify-content: center; margin-top: .75rem; overflow-wrap: anywhere; }
+#cover .chip:disabled { opacity: .45; }
+#cover .small { margin-top: .4rem; }

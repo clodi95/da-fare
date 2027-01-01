@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.os.Parcelable;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
+import org.json.JSONObject;
 
 /** Legge le notifiche delle altre app, solo se l'utente ha dato il permesso e ha acceso la funzione. */
 public class NotificationReader extends NotificationListenerService {
@@ -28,11 +29,26 @@ public class NotificationReader extends NotificationListenerService {
     public void onNotificationPosted(StatusBarNotification n) {
         if (n == null || n.getPackageName().equals(getPackageName())) return;
         ArrivalStore store = ArrivalStore.get(this);
-        if (!store.reads(n.getPackageName()) || !useful(n)) return;
+        if (!store.isOn() || !useful(n)) return;
         Bundle x = n.getNotification().extras;
         String title = string(x.getCharSequence(Notification.EXTRA_TITLE)), text = textOf(x);
         if (title == null && text == null) return;
-        boolean added = store.add(n.getKey(), n.getPackageName(), appName(n), title, text, n.getNotification().when, System.currentTimeMillis());
+        String key = n.getKey(), pkg = n.getPackageName(), app = appName(n);
+        long when = n.getNotification().when, now = System.currentTimeMillis();
+        JSONObject place = Place.of(this, n);
+        boolean read = store.reads(pkg), keep = read && !Rules.discards(store.rules(), pkg, title, text);
+        boolean added = keep && store.add(key, pkg, app, title, text, when, now, place);
+        String id = keep ? store.idOf(key, title, text) : null;
+        NotificationLinks.put(id, n.getNotification().contentIntent);
+        try {
+            // Quelle già viste prima di accendere la cronologia non ci entrano di nuovo.
+            if (added || !keep || HistoryStore.get(this).has(id)) {
+                String row = HistoryStore.get(this).add(id, key, pkg, app, title, text, when, now, keep ? "arrivo" : read ? "scartata" : "esclusa", place);
+                NotificationLinks.put(row, n.getNotification().contentIntent);
+            }
+        } catch (RuntimeException e) { // disco pieno: "In arrivo" funziona lo stesso
+            android.util.Log.e("DaFare", "Cronologia non salvata", e);
+        }
         Runnable r = ArrivalStore.onChange;
         if (added && r != null) r.run();
     }

@@ -192,6 +192,12 @@ test('rubrica: unione e vCard', () => {
   assert.equal(P.merge([], [{ name: 'Marco', phones: ['1'] }, { name: 'Marco', phones: ['2'] }]).length, 2);
   const [a, b, c] = P.parseVcards('BEGIN:VCARD\nVERSION:2.1\nFN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Nic=C3=\n=B2 Rossi\nTEL;CELL:1\nEND:VCARD\nBEGIN:VCARD\nVERSION:4.0\nN:Verdi\\, jr;Ugo;;;\nTEL;VALUE=uri:tel:+41 1\nEMAIL:u@x.\n ch\nPHOTO:data:xx\nEND:VCARD\nBEGIN:VCARD\nORG:Ditta;Uff\nTEL:3\nEND:VCARD');
   assert.deepEqual([a.name, b.name, b.phones, b.emails, c.name], ['Nicò Rossi', 'Ugo Verdi, jr', ['+41 1'], ['u@x.ch'], 'Ditta']);
+  // immagini: dal file, e il legame con il contatto del telefono
+  const pics = P.parseVcards('BEGIN:VCARD\nFN:A\nPHOTO;ENCODING=BASE64;JPEG:AAEC\n AwQF\nTEL:1\nEND:VCARD\nBEGIN:VCARD\nFN:B\nPHOTO;TYPE=JPEG;ENCODING=b:AAEC\nEND:VCARD\nBEGIN:VCARD\nFN:C\nPHOTO:data:image/png;base64,AAEC\nEND:VCARD\nBEGIN:VCARD\nFN:D\nPHOTO;VALUE=URI:https://x.ch/a.jpg\nEND:VCARD');
+  assert.deepEqual(pics.map((p) => p.photo), ['AAECAwQF', 'AAEC', 'AAEC', undefined]);
+  assert.equal(P.merge([anna], [{ name: anna.name, photo: 'AAEC' }])[0].photo, 'AAEC');
+  assert.deepEqual([P.merge([{ ...anna, own: true }], [{ name: anna.name, photo: 'AAEC' }]), P.merge([{ ...anna, img: {} }], [{ name: anna.name, photo: 'AAEC' }])], [[], []]); // quella scelta a mano resta
+  assert.deepEqual(P.merge([anna], [{ name: anna.name, key: 'k' }])[0].tel, { key: 'k' });
   assert.equal(P.find([anna], 'BIAN').length + P.find([anna], '1234').length, 2);
 });
 test('indirizzo del server Seafile', () => {
@@ -317,4 +323,23 @@ test('Word ed Excel, nuovi e vecchi', async () => {
 test('numeri come in Excel', () => {
   assert.deepEqual([W.show(1234.5), W.show(0.1 + 0.2), W.show(-5, 1), W.show(0.256, 10), W.show(46086.75, 22), W.show(0.5, 20), W.show(1.5, 200, '[h]:mm'), W.show(3, 200, '"n. "0'), W.show(1, 14, '', true), W.show(12, 201, '[$CHF] #,##0.00')],
     ['1234,5', '0,3', '-5', '25,60%', '05/03/2026 18:00', '12:00', '36:00', '3', '02/01/1904', '12,00 CHF']);
+});
+
+test('da una notifica al suo posto', () => {
+  const none = { live: new Set(), installed: new Set(['w', 'f', 'p']), people: [] }, labels = (a, o) => N.waysTo({ id: '1', at: 5, ...a }, { ...none, ...o }).map((w) => w.label);
+  const wa = { pkg: 'w', app: 'WhatsApp', title: 'Anna Bianchi (2 messaggi)', text: 'vedi http://a.ch/x).', place: { kind: 'wa' } }, anna = { name: 'anna bianchi', phones: ['+41 79 123 45 67', '079 123 45 67'] };
+  assert.deepEqual(labels(wa), ['Apri il link (a.ch)', 'Apri l’app WhatsApp']);
+  assert.deepEqual(labels(wa, { people: [anna] }), ['Apri la chat in WhatsApp', 'Apri il link (a.ch)', 'Apri l’app WhatsApp']);
+  for (const people of [[anna, { ...anna }], [{ ...anna, phones: ['+41 79 123 45 67', '091 000 00 00'] }]]) assert.equal(N.numberFor('Anna Bianchi', people), null); // ambiguo: mai una chat sbagliata
+  assert.equal(labels(wa, { live: new Set(['1']) })[0], 'Apri in WhatsApp');
+  assert.equal(labels({ pkg: 'f', app: 'FairEmail', place: { kind: 'mail', link: 'message://email.faircode.eu/link/#7' } }, { live: new Set(['1']) })[0], 'Apri la mail in FairEmail');
+  assert.deepEqual(labels({ pkg: 'f', app: 'FairEmail', place: { kind: 'mail', link: 'https://altro.ch' } }), ['Apri l’app FairEmail']);
+  assert.deepEqual(labels({ pkg: 'via', app: 'Tolta', text: 'x' }), []);
+  assert.equal(N.numberFor('+41 79 000 00 00', []), '+41 79 000 00 00');
+});
+test('gruppi e ordini delle notifiche', () => {
+  const d = (g, h) => new Date(2026, 11, g, h).getTime(), L = [['a', 'Zeta', 'b', d(2, 9)], ['b', 'àlfa', 'C', d(3, 8)], ['c', 'Zeta', 'a', d(3, 9)], ['e', 'àlfa', 'd', d(2, 8)]].map(([id, app, title, at]) => ({ id, app, pkg: app, title, at }));
+  const go = (v) => N.arrange(L, N.viewOf(v, { g1: '' })).map((x) => x.title).join('');
+  assert.deepEqual([go({}), go({ g1: 'app' }), go({ g1: 'app', g2: 'day', s1: 'old' }), go({ g1: 'day', g2: 'app', s1: 'title' }), go({ s1: 'title', s2: 'recent' })], ['aCbd', 'Cdab', 'dCba', 'Cadb', 'abCd']); // come HistoryStore
+  assert.deepEqual(N.viewOf({ g1: 'app', g2: 'app', s1: 'x', s2: 'old' }, { g1: 'day' }), { g1: 'app', g2: '', s1: 'recent', s2: 'old' });
 });
