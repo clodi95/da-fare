@@ -135,6 +135,13 @@ export const exists = (path) => path === '/' || folders.has(path) || (empty.get(
 // Per condividere un originale senza copiarlo. Le schede SD restano fuori.
 export const uri = (path) => (path.startsWith('/Scheda SD ') ? null : `file://${absolute(path, root).split('/').map(encodeURIComponent).join('/')}`);
 
+// Un file dell'elenco, o null. card: la scheda SD su cui dovrebbe stare non è inserita.
+export function find(path) {
+  const cut = path.lastIndexOf('/') + 1, d = folders.get(path.slice(0, cut)), i = d ? d.n.indexOf(path.slice(cut)) : -1;
+  return i < 0 || d.s[i] < 0 ? null : { name: d.n[i], dir: false, size: d.s[i], time: d.m[i] };
+}
+export const mounted = (path) => !path.startsWith('/Scheda SD ') || folders.has(`/${path.split('/')[1]}/`);
+
 export const refresh = () => (running ??= (async () => {
   try {
     const s = await plugin.state();

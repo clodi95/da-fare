@@ -1,8 +1,15 @@
 // Da quale file viene una copia: src = { repo, path, size, time, id }. repo è una libreria Seafile o il telefono (D.ID);
-// id è quello che Seafile dà al contenuto. Se l'originale non è più al suo posto lo si cerca tra i file con la stessa dimensione.
+// id è quello che Seafile dà al contenuto, skip l'avviso che l'utente ha ignorato (vedi mark, oppure 'gone'). Se l'originale non è più al suo posto lo si cerca tra i file con la stessa dimensione.
 const nameOf = (p) => p.slice(p.lastIndexOf('/') + 1);
 export const clean = (s) => (s && typeof s === 'object' && typeof s.repo === 'string' && typeof s.path === 'string' && s.path.startsWith('/')
-  ? { repo: s.repo.slice(0, 100), path: s.path.slice(0, 4000), size: Number(s.size) || 0, time: Number(s.time) || null, id: typeof s.id === 'string' ? s.id.slice(0, 100) : null } : null);
+  ? { repo: s.repo.slice(0, 100), path: s.path.slice(0, 4000), size: Number(s.size) || 0, time: Number(s.time) || null, id: typeof s.id === 'string' ? s.id.slice(0, 100) : null, ...(typeof s.skip === 'string' && { skip: s.skip.slice(0, 200) }) } : null);
+
+// L'originale x è ancora quello copiato? 'maybe': stessa dimensione ma altra data, decide il contenuto.
+export function compare(src, x) {
+  if (src.id && x.id) return src.id === x.id ? 'same' : 'changed';
+  return x.size !== src.size ? 'changed' : !src.time || src.time === x.time ? 'same' : 'maybe';
+}
+export const mark = (x) => `${x.size} ${x.time} ${x.id ?? ''}`; // la versione che l'utente ha scelto di ignorare
 
 // Un solo giro su tutti i file conosciuti. files: le copie nell'app. Risponde { seen: id copia -> data dell'originale, lost: [{ f, list }] }.
 export function look(files, libs) {

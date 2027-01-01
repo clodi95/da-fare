@@ -261,6 +261,18 @@ test('provenienza: al suo posto, spostato, vecchio, conteso', () => {
   assert.equal(O.clean({ repo: 'L', path: 'x' }), null);
 });
 
+test('originale: uguale, cambiato, da confrontare', () => {
+  const src = { repo: 'L', path: '/a', size: 5, time: 10, id: null }, x = { size: 5, time: 10, id: 'h1' };
+  assert.equal(O.compare(src, x), 'same');
+  assert.equal(O.compare(src, { ...x, time: 11 }), 'maybe');
+  assert.equal(O.compare({ ...src, time: null }, { ...x, time: 11 }), 'same');
+  assert.equal(O.compare(src, { ...x, size: 6 }), 'changed');
+  assert.equal(O.compare({ ...src, id: 'h1' }, { ...x, time: 99 }), 'same'); // ripristinato dal cestino
+  assert.equal(O.compare({ ...src, id: 'h0' }, x), 'changed');
+  assert.equal(O.clean({ ...src, skip: O.mark(x) }).skip, '5 10 h1');
+  assert.ok(!('skip' in O.clean(src)));
+});
+
 import * as W from '../src/office.js';
 import { readFile as file_ } from 'node:fs/promises';
 const office_ = async (n) => { const b = new Blob([await file_(new URL(`./office/${n}`, import.meta.url))]); return W.read({ size: b.size, all: async () => b }); };

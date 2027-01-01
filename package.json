@@ -1,7 +1,7 @@
 {
   "name": "da-fare",
-  "version": "1.21.1",
-  "build": 23,
+  "version": "1.21.2",
+  "build": 24,
   "minNative": 10,
   "scripts": {
     "test": "node --test test/model.test.mjs && node test/native.mjs && node test/seafile.mjs",

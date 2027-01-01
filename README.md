@@ -49,6 +49,10 @@ Da Seafile si scaricano solo la miniatura o i pezzi necessari.
 Word ed Excel, nuovi (docx, xlsx) e vecchi (doc, xls), si vedono senza impaginazione: testo, titoli, elenchi, tabelle e fogli (`src/office.js`,
 senza librerie). Dei file nuovi si leggono solo le parti che servono.
 
+Sotto ogni copia si legge dov'è l'originale. Rinominando o eliminando una copia si sceglie se fare lo stesso all'originale, di base no.
+A ogni apertura di una relazione gli originali si ricontrollano in sottofondo: se sono cambiati si può aggiornare la copia, se sono stati spostati
+la copia li segue. Nessuna copia cambia da sola, e un server che non risponde non vale mai come "eliminato".
+
 L'anteprima ha gli stessi comandi dell'elenco (seleziona, aggiungi, rinomina, sposta, copia, condividi, elimina), che valgono solo per il file mostrato.
 
 Dall'anteprima si rinominano ed eliminano anche gli originali, sempre con una conferma prima di eliminare. Su Seafile vanno nel cestino

@@ -131,7 +131,7 @@ async function load() {
   if (filter && !folders.some((f) => f.id === filter)) filter = null;
   if (inside && inside !== F.NONE && !folders.some((f) => f.id === inside)) inside = null;
 }
-const reload = () => serial(async () => { await takeInbox(); await load(); await takeArrivals(); render(); await syncAll(); });
+const reload = () => serial(async () => { checkedFor = null; await takeInbox(); await load(); await takeArrivals(); render(); await syncAll(); });
 
 async function ensurePermission() {
   if (await allowed()) return true;
@@ -305,6 +305,7 @@ function renderDossiers() {
   }
   $('people-list').replaceChildren();
   $('dossier-one').hidden = !inside;
+  if (!inside) endCheck();
   $('d-list').replaceChildren();
   if (inside) return renderDossier();
   if (area === 'people') return renderPeople();
@@ -356,6 +357,8 @@ function renderDossier() {
   $('p-todo').textContent = open ? `Todo (${open})` : 'Todo';
   $('p-file').textContent = list.length ? `File (${list.length})` : 'File';
   for (const p of ['todo', 'file']) $(`p-${p}`).setAttribute('aria-pressed', p === part);
+  if (checkedFor !== inside) checkOriginals();
+  renderCheck(list);
   $('d-add').hidden = (part !== 'file' && !none) || !!marks;
   $('d-mark').hidden = !list.length;
   if (part === 'todo') return todoSections($('d-list'), inside);
@@ -600,10 +603,12 @@ function fileRow(f) {
     tick.onchange = () => { if (tick.checked) marks.add(f.id); else marks.delete(f.id); renderMarks(); };
   }
   const main = fileMain(f, [`${A.fmtSize(f.size)} · ${new Date(f.addedAt).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })}`,
-    from && `Dal todo: ${from}`, place && place !== inside && F.pathOf(folders, place)], tick);
+    from && `Dal todo: ${from}`, place && place !== inside && F.pathOf(folders, place), f.src && !f.shot && `Originale: ${originText(f)}`], tick);
   li.append(main);
   if (!marks) li.append(iconButton('down', `${isNative ? 'Salva o invia' : 'Scarica'}: ${f.name}`, () => sendFile(f)),
-  iconButton('trash', `Elimina: ${f.name}`, () => { const back = deleteFile(f); toast('File eliminato', back); }));
+  iconButton('trash', `Elimina: ${f.name}`, () => askDelete(f, (undo) => { const back = deleteFile(f); toast(undo ? 'Copia e originale eliminati' : 'File eliminato', () => { back(); undo?.(); }); })));
+  const d = differs(f);
+  if (d) li.append(d);
   return li;
 }
 async function blobOf(f) {
@@ -648,11 +653,18 @@ const files_ = (n) => (n === 1 ? '1 file' : `${n} file`);
 $('m-name').onclick = () => {
   const list = marked();
   openRename(list.map((f) => ({ key: f.id, dir: '', name: f.name, time: f.addedAt })), {
-    text: 'Cambia il nome delle copie nell’app, non degli originali.', max: 60, see: $('m-grid'), date: 'La data è quella in cui il file è stato aggiunto.',
-    run: (pairs) => {
+    text: 'Cambia il nome delle copie nell’app.', also: alsoText(list, 'Rinomina'), max: 60, see: $('m-grid'), date: 'La data è quella in cui il file è stato aggiunto.',
+    run: async (pairs, tick) => {
+      const both = $('bulk-both').checked, origins = both ? pairs.filter((p) => p.name !== p.item.name).map((p) => ({ p, o: originalOf(list.find((f) => f.id === p.item.key)) })).filter((x) => x.o) : [];
+      let undo = null, bad = [];
+      if (origins.length) {
+        const ok = await renameOriginals(origins.map(({ p, o }) => ({ item: { key: o.repo + o.path, dir: o.repo + o.dir, name: o.name, source: o.source }, name: A.cleanName(stem(p.name) + extension(o.name), 200) })).filter((x, i, all) => x.name !== x.item.name && all.findIndex((y) => y.item.key === x.item.key) === i), tick,
+          (backs, no) => { bad = no; if (backs.length) undo = () => renameOriginals(backs, () => true, (_, e) => { if (e.length) toast(`Originali: ${originalText(e[0])}`); }); });
+        if (ok === false) bad = [null];
+      }
       const names = new Map(pairs.map((p) => [p.item.key, p.name])), n = pairs.filter((p) => p.name !== p.item.name).length;
       const back = changeFiles(list, (f) => ({ ...f, name: names.get(f.id) ?? f.name }));
-      toast(n === 1 ? '1 file rinominato' : `${n} file rinominati`, back);
+      toast(`${n === 1 ? '1 file rinominato' : `${n} file rinominati`}${alsoEnd(origins.length, bad)}`, async () => { await undo?.(); back(); });
     },
   });
 };
@@ -687,15 +699,264 @@ function moveLocal(list, did) {
 $('m-del').onclick = () => {
   const list = marked();
   openBulk({
-    title: `Eliminare ${files_(list.length)}?`, text: `Si eliminano le copie nell’app. Gli originali sul telefono e su Seafile restano.${list.some((f) => f.todo && byId(f.todo)) ? ' Quelli attaccati a un todo spariscono anche da lì.' : ''}`,
-    names: list.map((f) => f.name), go: 'Elimina', late: true, see: $('m-grid'),
-    run: () => {
-      const backs = list.map((f) => deleteFile(f, false));
+    title: `Eliminare ${files_(list.length)}?`, text: `Si eliminano le copie nell’app.${list.some((f) => f.todo && byId(f.todo)) ? ' Quelli attaccati a un todo spariscono anche da lì.' : ''}`,
+    names: list.map((f) => f.name), go: 'Elimina', late: true, see: $('m-grid'), also: alsoText(list, 'Elimina'),
+    run: async (tick) => {
+      let out = list, undos = [], bad = [];
+      const origins = $('bulk-both').checked ? [...new Map(list.map(originalOf).filter(Boolean).map((o) => [o.repo + o.path, o])).values()] : [];
+      if (origins.length) { // prima gli originali: se uno non si elimina, la sua copia resta
+        const ok = await manyOriginals(async () => {
+          const r = await removeOriginals(origins, tick), gone_ = new Set(r.done.map((o) => o.repo + o.path)), all = new Set(origins.map((o) => o.repo + o.path));
+          ({ backs: undos, bad } = r);
+          out = list.filter((f) => !f.src || !all.has(f.src.repo + f.src.path) || gone_.has(f.src.repo + f.src.path));
+        });
+        if (ok === false) return toast('Sto già modificando altri originali. Riprova tra poco.');
+      }
+      const backs = out.map((f) => deleteFile(f, false));
       serial(async () => render());
-      toast(list.length === 1 ? 'File eliminato' : `${list.length} file eliminati`, () => { for (const b of backs.toReversed()) b(); serial(async () => render()); });
+      toast(`${out.length === 1 ? 'File eliminato' : `${out.length} file eliminati`}${alsoEnd(origins.length, bad)}`, out.length && (() => {
+        for (const b of backs.toReversed()) b();
+        serial(async () => render());
+        if (undos.length) manyOriginals(async () => { for (const u of undos) try { await u(); } catch (e) { console.warn(e); toast(`Originali: ${originalText(e)}`); } });
+      }));
     },
   });
 };
+
+/* ---------- copie e originali ---------- */
+const libNames = new Map(); // librerie Seafile viste in questa sessione: { name, encrypted }
+const libOf = (id) => libNames.get(id) ?? X.all().find((l) => l.id === id);
+function originText(f) {
+  const { repo: r, path: p } = f.src, parts = p.split('/').filter(Boolean), last = parts.pop();
+  return [...(r === D.ID ? [D.NAME] : ['Seafile', libOf(r)?.name]), ...parts, A.cleanName(last) !== f.name && last].filter(Boolean).join(' / ');
+}
+// L'originale da modificare insieme alla copia. null se non si conosce, non c'è più o da qui non si può cambiare.
+function originalOf(f) {
+  const s = f?.src, phone = s?.repo === D.ID;
+  if (!s || f.shot || sheet.open || checks.get(f.id)?.kind === 'missing' || !(phone ? D.available && D.state.granted && D.state.edit : S.account())) return null;
+  const cut = s.path.lastIndexOf('/') + 1, name = s.path.slice(cut), now = checks.get(f.id)?.x ?? s, at = phone ? PHONE : { id: s.repo, name: libOf(s.repo)?.name ?? 'Libreria', encrypted: !!libOf(s.repo)?.encrypted };
+  return { repo: s.repo, path: s.path, dir: s.path.slice(0, cut), name, source: originalSource(at, s.path, { name, dir: false, size: now.size, time: now.time, id: s.id }) };
+}
+const alsoText = (list, verb) => {
+  const n = new Set(list.map(originalOf).filter(Boolean).map((o) => o.repo + o.path)), phone = [...n].some((k) => k.startsWith(`${D.ID}/`)), server = [...n].some((k) => !k.startsWith(`${D.ID}/`));
+  if (!n.size) return null;
+  return [`${verb} anche ${n.size === 1 ? '1 originale' : `${n.size} originali`}`, verb === 'Elimina'
+    ? [phone && (D.state.trash ? 'Quelli del telefono restano 30 giorni nel cestino.' : 'Quelli del telefono si eliminano per sempre.'), server && 'Quelli su Seafile spariscono anche per chi condivide la libreria, e restano nel suo cestino.'].filter(Boolean).join(' ')
+    : [phone && 'Sul telefono', server && 'Su Seafile, anche per chi condivide la libreria'].filter(Boolean).join('. ') + '.'];
+};
+const alsoEnd = (n, bad) => (!n ? '' : bad.length ? `. Originali non riusciti: ${bad[0] ? `${bad.length}. ${originalText(bad[0])}` : 'riprova tra poco.'}` : n === 1 ? ', con l’originale' : ', con gli originali');
+
+// "Solo la copia" o "Anche l'originale". j: { title, text, late, original() -> annulla, copy(annulla) }
+const both = $('both');
+let bothJob = null;
+function askBoth(j) {
+  bothJob = j;
+  $('both-title').textContent = j.title;
+  $('both-text').textContent = j.text;
+  $('both-yes').classList.toggle('danger', !!j.late);
+  $('both-error').hidden = true;
+  $('both-busy').textContent = '';
+  for (const b of ['only', 'yes', 'no']) $(`both-${b}`).disabled = false;
+  both.showModal();
+  $('both-title').focus();
+}
+$('both-form').onsubmit = (e) => { e.preventDefault(); if ($('both-only').disabled) return; const j = bothJob; both.close(); j.copy(null); };
+$('both-no').onclick = () => both.close();
+both.oncancel = (e) => { if ($('both-no').disabled) e.preventDefault(); }; // l'originale sta cambiando
+$('both-yes').onclick = async () => {
+  const j = bothJob, fail = (t) => { $('both-error').textContent = t; $('both-error').hidden = false; };
+  for (const b of ['only', 'yes', 'no']) $(`both-${b}`).disabled = true;
+  $('both-error').hidden = true;
+  $('both-busy').textContent = 'Cambio l’originale…';
+  let undo = null, error = null;
+  const ok = await manyOriginals(async () => { try { undo = await j.original(); } catch (e) { console.warn(e); error = e; } });
+  $('both-busy').textContent = '';
+  for (const b of ['only', 'yes', 'no']) $(`both-${b}`).disabled = false;
+  if (ok === false) return fail('Sto già modificando altri originali. Riprova tra poco.');
+  if (error) return fail(`${originalText(error)} La copia non è cambiata.`);
+  both.close();
+  j.copy(undo ?? (() => {}));
+};
+const undoOriginal = (fn) => () => manyOriginals(async () => { try { await fn(); } catch (e) { console.warn(e); toast(`Originale: ${originalText(e)}`); } });
+function askDelete(f, copy) {
+  const o = originalOf(f);
+  if (!o) return copy(null);
+  askBoth({
+    title: `Eliminare "${f.name}"?`, late: true, copy,
+    text: `L’originale è in ${o.source.origin.where}${o.name === f.name ? '' : ` e si chiama "${o.name}"`}.${checks.get(f.id)?.kind === 'changed' ? ' È cambiato dopo che l’hai copiato.' : ''} Se elimini anche quello: ${o.source.origin.trash().replace(/^./, (c) => c.toLowerCase())}`,
+    original: async () => { const back = await o.source.origin.remove(); return back && undoOriginal(back); },
+  });
+}
+function askRename(f, old, copy) {
+  const o = originalOf(f), name = o && A.cleanName(stem(f.name) + extension(o.name), 200);
+  if (!o || name === o.name) return copy();
+  askBoth({
+    title: `Rinominare in "${f.name}"?`, copy, text: `L’originale è in ${o.source.origin.where}${o.name === old ? '' : ` e si chiama "${o.name}"`}.`,
+    original: async () => { const got = await o.source.origin.rename(name); toast(got === name ? 'Rinominati copia e originale' : `L’originale ora si chiama "${got}"`); },
+  });
+}
+
+/* A ogni apertura di una relazione si guarda se gli originali sono ancora quelli copiati. Niente cambia da solo. */
+// checks: id della copia -> { kind: changed | missing | moved, x: l'originale di ora, quiet: avviso ignorato, from }
+let checks = new Map(), checkedFor = null, checkRun = 0, checkState = null; // checkState: { busy, left: motivo -> quanti, at }
+function endCheck() {
+  if (checkedFor === null) return;
+  checkedFor = null;
+  checkState = null;
+  checkRun++;
+  checks = new Map();
+}
+const withSrc = () => markable().filter((f) => f.src && !f.shot);
+const dirOf = (p) => p.slice(0, p.lastIndexOf('/') + 1);
+async function checkOriginals() {
+  const run = ++checkRun, live = () => run === checkRun, list = withSrc(), left = new Map(), next = new Map(), facts = [];
+  if (checkedFor !== inside) checks = new Map();
+  checkedFor = inside;
+  checkState = markable().some((f) => !f.shot) ? { busy: true, left } : null;
+  if (!checkState) return;
+  const skip = (why, l) => { if (l.length) left.set(why, (left.get(why) ?? 0) + l.length); };
+  const judge = async (f, x, bytes) => {
+    if (!x) return void next.set(f.id, { kind: 'missing', search: true, quiet: f.src.skip === 'gone' });
+    let r = O.compare(f.src, x);
+    if (r === 'maybe') r = bytes && await sameBytes(await bytes(), await blobOf(f)) ? 'same' : 'changed';
+    if (r === 'changed') next.set(f.id, { kind: 'changed', x, quiet: f.src.skip === O.mark(x) });
+    else if (f.src.skip || f.src.time !== x.time || (x.id && !f.src.id)) facts.push([f, O.clean({ repo: f.src.repo, path: f.src.path, size: x.size, time: x.time, id: x.id ?? f.src.id })]);
+  };
+  const phone = async () => {
+    const mine = list.filter((f) => f.src.repo === D.ID);
+    if (!D.available) return skip('I file del telefono si controllano solo nell’app Android', mine);
+    await D.refresh();
+    if (!D.state.granted) return skip('Manca l’accesso ai file del telefono', mine);
+    if (D.state.error || !D.state.ready) return skip('Non riesco a leggere i file del telefono', mine);
+    for (const f of mine) {
+      if (!D.mounted(f.src.path)) { skip('La scheda SD non c’è', [f]); continue; }
+      try { await judge(f, D.find(f.src.path), () => D.read(f.src.path)); } catch (e) { console.warn(e); skip('Non riesco a leggere i file del telefono', [f]); }
+    }
+  };
+  // Solo una risposta del server che elenca la cartella, o dice che non esiste, vale come "non c'è più".
+  const server = async () => {
+    const mine = list.filter((f) => f.src.repo !== D.ID);
+    if (!mine.length && !S.account()) return;
+    if (!S.account()) return skip('Seafile non è collegato', mine);
+    X.load().then(() => { if (live()) render(); });
+    if (!mine.length) return;
+    const why = (e) => ({ net: 'Seafile non risponde', login: 'L’accesso a Seafile non è più valido', password: 'La libreria cifrata è chiusa: aprila da "Aggiungi file"', denied: 'Seafile non dà il permesso di leggere la cartella' }[e?.code] ?? 'Seafile non ha risposto bene');
+    let libs;
+    try { libs = new Map((await S.libraries()).map((l) => [l.id, l])); } catch (e) { console.warn(e); return skip(why(e), mine); }
+    for (const [id, l] of libs) libNames.set(id, l);
+    skip('La libreria non è tra quelle di questo accesso a Seafile', mine.filter((f) => !libs.has(f.src.repo)));
+    const dirs = [...Map.groupBy(mine.filter((f) => libs.has(f.src.repo)), (f) => f.src.repo + dirOf(f.src.path)).values()];
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      for (let l; live() && (l = dirs.shift());) {
+        const { repo: r, path: p } = l[0].src;
+        let all;
+        try { all = new Map((await S.folder(r, dirOf(p))).filter((x) => !x.dir).map((x) => [x.name, { ...x, id: typeof x.id === 'string' ? x.id : null }])); } catch (e) {
+          if (e.code !== 'gone') { console.warn(e); skip(why(e), l); continue; }
+          all = new Map();
+        }
+        for (const f of l) {
+          const x = all.get(f.src.path.slice(dirOf(f.src.path).length));
+          try { await judge(f, x, x?.size <= 100 * 1024 && (() => S.download(r, f.src.path, x.size))); } catch (e) { console.warn(e); skip(why(e), [f]); }
+        }
+      }
+    }));
+  };
+  const show = (part_) => part_().catch((e) => console.warn(e)).then(() => { if (!live()) return; checks = new Map(next); render(); });
+  await Promise.all([show(phone), show(server)]);
+  if (!live()) return;
+  const same = (f) => { const now = files.find((x) => x.id === f.id); return now?.src && now.src.repo === f.src.repo && now.src.path === f.src.path ? now : null; };
+  if (facts.length) await serial(async () => { const l = facts.map(([f, src]) => { const now = same(f); return now && { ...now, src }; }).filter(Boolean); for (const f of l) await db.putFile(f); putFiles(l); });
+  // Quelli che mancano si cercano altrove, e così anche gli originali delle copie senza provenienza.
+  const lost = list.filter((f) => next.get(f.id)?.kind === 'missing');
+  if (lost.length || markable().some((f) => !f.src && !f.shot)) {
+    if (lost.some((f) => f.src.repo !== D.ID)) { while (syncing) await syncing; await resync(); }
+    while (relinking) await new Promise((r) => setTimeout(r, 100));
+    await relink(true).catch(console.warn);
+  }
+  if (!live()) return;
+  for (const f of lost) {
+    const now = files.find((x) => x.id === f.id);
+    if (now?.src && !same(f)) next.set(f.id, { kind: 'moved', from: originText(f), old: f.src.path.split('/').at(-1) });
+    else next.get(f.id).search = false;
+  }
+  for (const f of list) if (next.get(f.id)?.kind === 'changed' && !same(f)) next.delete(f.id);
+  checks = new Map(next);
+  checkState = { busy: false, left, at: Date.now() };
+  render();
+}
+function renderCheck(list) {
+  const s = checkState, on = list.map((f) => checks.get(f.id)).filter((c) => c && !c.quiet), n = (k) => on.filter((c) => c.kind === k).length, [a, b, c] = ['changed', 'missing', 'moved'].map(n);
+  const news = [a && (a === 1 ? '1 originale è cambiato' : `${a} originali sono cambiati`), b && (b === 1 ? '1 originale non c’è più' : `${b} originali non ci sono più`), c && (c === 1 ? '1 originale è stato spostato' : `${c} originali sono stati spostati`)].filter(Boolean);
+  const left = s ? [...s.left].map(([why, k]) => `${why}: ${k === 1 ? '1 originale non controllato' : `${k} originali non controllati`}.`) : [], known = list.some((f) => f.src && !f.shot);
+  const text = [news.length && `${news.join(', ')}.`, ...(part === 'file' ? left : []), s?.busy && known ? 'Controllo gli originali…' : part === 'file' && s && known && !news.length && !left.length && `Originali controllati alle ${new Date(s.at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}: nessuna novità.`].filter(Boolean).join(' ');
+  $('d-check').hidden = !text || (part !== 'file' && !news.length);
+  $('d-check-text').textContent = text;
+  const go = $('d-check-go');
+  go.hidden = part === 'file' && (a < 2 || !!marks);
+  go.textContent = part === 'file' ? `Aggiorna ${a} copie` : 'Vedi i file';
+  go.onclick = () => { if (part !== 'file') { part = 'file'; return render(); } updateCopies(list.filter((f) => { const k = checks.get(f.id); return k?.kind === 'changed' && !k.quiet; })); };
+}
+const updating = new Set();
+function differs(f) {
+  const c = checks.get(f.id);
+  if (!c || c.quiet || !f.src) return null;
+  const box = el('div', 'differs'), chip = (text, act) => { const b = el('button', 'chip', text); b.type = 'button'; b.disabled = updating.has(f.id); b.onclick = act; if (!marks) box.append(b); };
+  const ignore = (what) => chip('Ignora', () => serial(async () => {
+    const now = files.find((x) => x.id === f.id);
+    if (!now?.src) return;
+    const next = { ...now, src: { ...now.src, skip: what } };
+    await db.putFile(next);
+    putFiles([next]);
+    checks.set(f.id, { ...c, quiet: true });
+    render();
+  }));
+  if (c.kind === 'changed') {
+    box.append(el('p', '', `L’originale è cambiato${c.x.time ? `: ora è del ${new Date(c.x.time * 1000).toLocaleString('it-IT', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}, ${A.fmtSize(c.x.size)}.`));
+    chip(updating.has(f.id) ? 'Aggiorno…' : 'Aggiorna la copia', () => updateCopies([f]));
+    ignore(O.mark(c.x));
+  } else if (c.kind === 'missing') {
+    box.append(el('p', '', c.search ? 'L’originale non è più al suo posto. Lo cerco…' : 'L’originale non c’è più, e non lo trovo altrove. La copia qui resta.'));
+    if (!c.search) ignore('gone');
+  } else {
+    const name = f.src.path.split('/').at(-1), to = A.cleanName(name), renamed = name !== c.old;
+    box.append(el('p', 'calm', `L’originale è stato ${renamed ? 'spostato o rinominato' : 'spostato'}. Prima era in ${c.from}${c.from.endsWith(c.old) ? '' : ` / ${c.old}`}.`));
+    if (renamed && f.name === A.cleanName(c.old) && to !== f.name) chip('Rinomina anche la copia', () => { const back = changeFiles([f], (x) => ({ ...x, name: to })); toast('1 file rinominato', back); });
+  }
+  return box;
+}
+async function updateCopies(list) {
+  const todo = list.filter((f) => !updating.has(f.id)), backs = [], bad = [];
+  for (const f of todo) updating.add(f.id);
+  render();
+  for (const f of todo) {
+    const c = checks.get(f.id);
+    try {
+      if (c?.kind !== 'changed') continue;
+      if (c.x.size > S.maxSize({ encrypted: !!libOf(f.src.repo)?.encrypted }, A.MAX)) throw Object.assign(new Error('grande'), { big: true });
+      const { meta, blob } = await A.fromFile(await readOriginal({ repo: f.src.repo, path: f.src.path, size: c.x.size })), old = await db.blob(f.id);
+      await serial(async () => {
+        const now = files.find((x) => x.id === f.id);
+        if (!now?.src || now.src.path !== f.src.path || now.src.repo !== f.src.repo) return;
+        const next = { ...now, size: meta.size, type: meta.type, src: O.clean({ ...now.src, size: meta.size, time: c.x.time, id: c.x.id, skip: undefined }) };
+        await db.addFile(next, blob);
+        putFiles([next]);
+        checks.delete(f.id);
+        backs.push(() => serial(async () => {
+          const last = files.find((x) => x.id === f.id);
+          if (!last || !old) return;
+          const was = { ...last, size: now.size, type: now.type, src: now.src };
+          await db.addFile(was, old);
+          putFiles([was]);
+          checks.set(f.id, c);
+          render();
+        }));
+      });
+    } catch (e) { console.warn(e); bad.push(e); } finally { updating.delete(f.id); }
+  }
+  render();
+  const why = bad.length && (bad[0].big || bad[0] instanceof RangeError ? 'L’originale ora è troppo grande.' : seaText(bad[0]));
+  toast([backs.length && (backs.length === 1 ? 'Copia aggiornata' : `${backs.length} copie aggiornate`), bad.length && `${files_(bad.length)} no. ${why}`].filter(Boolean).join('. ') || 'Niente da aggiornare', backs.length && (() => { for (const b of backs) b(); }));
+}
 
 /* ---------- griglia dei file selezionati ---------- */
 // g: { list() -> { key, name, source, on }, toggle(key, on), done(), rename, remove (i tasti che avviano l'azione) }
@@ -770,6 +1031,10 @@ function openBulk(j) {
   $('bulk-rules').hidden = j.part !== 'rules';
   $('bulk-where').hidden = j.part !== 'where';
   $('bulk-see').hidden = !j.see;
+  $('bulk-also').hidden = !j.also;
+  $('bulk-both').checked = false;
+  $('bulk-also-text').textContent = j.also?.[0] ?? '';
+  $('bulk-also-note').textContent = j.also?.[1] ?? '';
   $('bulk-see').onclick = () => { bulk.close(); setTimeout(() => j.see.click()); };
   bulkList((j.names ?? []).map((n) => [el('span', '', n)]));
   $('bulk-busy').textContent = '';
@@ -820,7 +1085,7 @@ function openRename(items, o) {
     $('bulk-go').disabled = !changed.length;
   };
   openBulk({
-    title: `Rinomina ${files_(items.length)}`, text: o.text, see: o.see, part: 'rules', go: 'Rinomina',
+    title: `Rinomina ${files_(items.length)}`, text: o.text, see: o.see, also: o.also, part: 'rules', go: 'Rinomina',
     ready: () => {
       for (const id of ['find', 'to', 'before', 'after', 'base']) $(`b-${id}`).value = '';
       $('b-start').value = '1';
@@ -835,7 +1100,7 @@ function openRename(items, o) {
 /* ---------- anteprima tenendo premuto ---------- */
 const peek = $('peek'), peeks = new WeakMap(); // riga o tasto -> da dove leggere il file
 // file: la copia nell'app. origin: l'originale sul telefono o su Seafile. Entrambi si rinominano ed eliminano dall'anteprima.
-const localSource = (f) => ({ key: f.id, file: f, name: f.name, type: f.type, size: f.size, all: () => blobOf(f), head: async (n) => (await blobOf(f)).slice(0, n) });
+const localSource = (f) => ({ key: `${f.id} ${f.size} ${f.src?.time ?? ''}`, file: f, name: f.name, type: f.type, size: f.size, all: () => blobOf(f), head: async (n) => (await blobOf(f)).slice(0, n) });
 const peekWidth = () => Math.round(Math.min(innerWidth, 640) * Math.min(devicePixelRatio, 2));
 let peekRun = 0, peekList = [], peekAt = 0, unwatch = null, peekMarks = false, markedHere = false; // peekList: i file dello stesso elenco, per andare avanti e indietro
 function openPeek({ src, row }) {
@@ -1057,6 +1322,7 @@ $('peek-share').onclick = async () => {
   }
 };
 
+const stem = (name) => name.slice(0, name.length - extension(name).length);
 const extension = (name) => { const i = name.lastIndexOf('.'); return i > 0 && name.length - i <= 12 ? name.slice(i) : ''; };
 $('peek-edit').onclick = () => {
   const { name } = peekList[peekAt], on = $('peek-rename').hidden;
@@ -1074,18 +1340,20 @@ $('peek-rename').onsubmit = (e) => {
   const src = peekList[peekAt], base = $('peek-new').value.trim();
   if (!base) return $('peek-new').focus();
   if (src.origin) return renameOriginal(src, base);
-  const name = A.cleanName(base + extension(src.name)), f = { ...currentFile(src.file), name }, at = peekAt;
+  const name = A.cleanName(base + extension(src.name)), at = peekAt;
+  let f = { ...currentFile(src.file), name };
   $('peek-rename').hidden = true;
   $('peek-name').hidden = false;
   if (name === src.name) return;
-  serial(async () => {
+  askRename(f, src.name, () => serial(async () => {
+    f = { ...currentFile(f), name };
     if (!swapFresh(f)) { await db.putFile(f); putFiles([f]); }
     atts = atts.map((x) => (x.id === f.id ? f : x));
     if (peekList[at] === src) peekList[at] = localSource(f);
     if (peekList[peekAt]?.file === f) $('peek-name').textContent = name;
     render();
     if (sheet.open) renderAtts();
-  });
+  }));
 };
 
 /* Originali sul telefono e su Seafile. origin: { where, trash, ready(), rename(nome), remove() -> annulla | null, moved(nome) } */
@@ -1150,8 +1418,12 @@ function swapFresh(f) {
   return !!n;
 }
 $('peek-delete').onclick = () => {
-  if (peekList[peekAt].origin) return askOriginal(peekList[peekAt]);
-  const src = peekList[peekAt], at = peekAt, f = currentFile(src.file), n = freshFiles.findIndex((x) => x.meta.id === f.id), a = atts.findIndex((x) => x.id === f.id), mine = freshFiles, kept = freshFiles[n], on = marks?.has(f.id);
+  const src = peekList[peekAt];
+  if (src.origin) return askOriginal(src);
+  askDelete(currentFile(src.file), (undo) => deletePeeked(src, undo));
+};
+function deletePeeked(src, undoOriginal) {
+  const at = peekAt, f = currentFile(src.file), n = freshFiles.findIndex((x) => x.meta.id === f.id), a = atts.findIndex((x) => x.id === f.id), mine = freshFiles, kept = freshFiles[n], on = marks?.has(f.id);
   if (n >= 0) freshFiles.splice(n, 1);
   const back = n >= 0 ? () => { if (mine === freshFiles) freshFiles.push(kept); } : deleteFile(f);
   atts = atts.filter((x) => x.id !== f.id);
@@ -1161,12 +1433,13 @@ $('peek-delete').onclick = () => {
     peekDid('');
     if (on) marks?.add(f.id);
     back();
+    undoOriginal?.();
     if (a >= 0 && mine === freshFiles) { atts = atts.toSpliced(a, 0, f); if (sheet.open) renderAtts(); }
     intoPeek(src, at);
   };
-  toast('File eliminato', undo);
-  if (outOfPeek(src)) peekDid(`Eliminato: ${f.name}`, undo); // l'avviso in basso resta coperto dall'anteprima
-};
+  toast(undoOriginal ? 'Copia e originale eliminati' : 'File eliminato', undo);
+  if (outOfPeek(src)) peekDid(`${undoOriginal ? 'Eliminati copia e originale' : 'Eliminato'}: ${f.name}`, undo); // l'avviso in basso resta coperto dall'anteprima
+}
 const fileFailed = (e) => { console.error(e); const m = 'Non riesco ad aprire questo file.'; if (sheet.open) sheetError(m); else toast(m); };
 async function sendFile(f) {
   try {
@@ -2060,14 +2333,14 @@ async function isOrigin(f, c) {
 }
 // L'id del contenuto arriva solo aprendo la cartella: si segna per i file che non lo hanno ancora.
 function learn(at, dir, list) {
-  const next = list.filter((x) => !x.dir && typeof x.id === 'string').flatMap((x) => copiesOf(at.id + dir + x.name).filter((f) => !f.src.id && f.size === x.size).map((f) => ({ ...f, src: { ...f.src, id: x.id, time: x.time } })));
+  const next = list.filter((x) => !x.dir && typeof x.id === 'string').flatMap((x) => copiesOf(at.id + dir + x.name).filter((f) => !f.src.id && O.compare(f.src, { ...x, id: null }) === 'same').map((f) => ({ ...f, src: { ...f.src, id: x.id, time: x.time } })));
   if (next.length) serial(async () => { putFiles(next); for (const f of next) await db.putFile(f); });
 }
 let relinking = false, relinkAt = 0;
 const tried = new Map(); // ricerche già fatte senza risultato: si ripetono solo se cambiano i candidati
 function relinkSoon() { clearTimeout(relinkAt); relinkAt = setTimeout(() => relink().catch(console.warn), 400); }
-async function relink() {
-  if (relinking || syncing || quiet || changing || X.state.busy || !sea.open || (D.available && D.state.granted && !D.state.ready)) return;
+async function relink(anyway) { // anyway: anche se "Aggiungi file" è chiuso
+  if (relinking || syncing || quiet || changing || X.state.busy || (!sea.open && !anyway) || (D.available && D.state.granted && !D.state.ready)) return;
   relinking = true;
   try {
     const { seen: there, lost } = O.look(files, [...D.libs(), ...X.all()]), found = new Map();
@@ -2089,6 +2362,7 @@ async function relink() {
       putFiles(list);
     });
     redrawSea(true);
+    if (!sea.open) render();
   } finally { relinking = false; }
 }
 
@@ -2132,7 +2406,7 @@ function redrawSea(folder) {
 // Molte modifiche agli originali: elenchi e indice si aggiornano una volta sola, alla fine.
 let quiet = false, stale = false;
 async function manyOriginals(fn) {
-  if (changing) return;
+  if (changing) return false;
   changing = quiet = true;
   stale = false;
   try { await D.batch(fn); } finally {
@@ -2140,6 +2414,7 @@ async function manyOriginals(fn) {
     if (stale) resync();
     redrawSea(stale);
   }
+  return true;
 }
 const seaDid = (text, undo) => {
   $('sea-did').hidden = !text;
@@ -2157,7 +2432,7 @@ function oldApk(list) {
 }
 // pairs: { item: { key, dir, name, source }, name }. Risponde con quelli fatti, pronti per tornare indietro.
 async function renameOriginals(pairs, tick, done) {
-  await manyOriginals(async () => {
+  return manyOriginals(async () => {
     const todo = R.steps(pairs), now = new Map(pairs.map((p) => [p.item.key, { ...p.item, old: p.item.name }])), bad = new Map(), temps = new Set();
     let n = 0;
     for (const s of todo) {
@@ -2192,6 +2467,24 @@ $('sea-name').onclick = () => {
     }))),
   });
 };
+// list: { repo, name, source }. Risponde { done: quelli eliminati, backs: come ripristinarli, bad: errori }.
+async function removeOriginals(list, tick) {
+  const heads = new Map(), done = [], backs = [], bad = [];
+  for (const [i, p] of list.entries()) {
+    if (!tick(`Elimino ${i + 1} di ${list.length}: ${p.name}`)) break;
+    try {
+      if (p.repo !== D.ID && !heads.has(p.repo)) heads.set(p.repo, (await S.about(p.repo)).head);
+      const back = await p.source.origin.remove(heads.get(p.repo));
+      done.push(p);
+      if (back) backs.push(back);
+    } catch (e) {
+      console.warn(e);
+      bad.push(e);
+      if (hopeless(e)) break;
+    }
+  }
+  return { done, backs, bad };
+}
 $('sea-del').onclick = () => {
   const list = pickedList(), places = new Map();
   if (oldApk(list)) return;
@@ -2206,21 +2499,7 @@ $('sea-del').onclick = () => {
       'Le copie già aggiunte all’app restano.'].filter(Boolean).join(' '),
     names: list.map((p) => p.name), go: 'Elimina gli originali', late: true, see: $('sea-grid'),
     run: (tick) => manyOriginals(async () => {
-      const heads = new Map(), backs = [], bad = [];
-      let n = 0;
-      for (const [i, p] of list.entries()) {
-        if (!tick(`Elimino ${i + 1} di ${list.length}: ${p.name}`)) break;
-        try {
-          if (p.repo !== D.ID && !heads.has(p.repo)) heads.set(p.repo, (await S.about(p.repo)).head);
-          const back = await p.source.origin.remove(heads.get(p.repo));
-          n++;
-          if (back) backs.push(back);
-        } catch (e) {
-          console.warn(e);
-          bad.push(e);
-          if (hopeless(e)) break;
-        }
-      }
+      const { done, backs, bad } = await removeOriginals(list, tick), n = done.length;
       seaDid(outcome('Eliminati', n, bad), backs.length && (() => manyOriginals(async () => {
         const no = [];
         let ok = 0;
@@ -2977,6 +3256,7 @@ const onAction = (id, action) => serial(async () => {
 });
 
 // Le finestre sono nella pagina nell'ordine in cui si sovrappongono.
+// Nell'HTML ogni finestra viene dopo quelle da cui si apre.
 const topDialog = () => [...document.querySelectorAll('dialog[open]')].at(-1);
 async function start() {
   await db.cleanImages().catch(console.warn);
