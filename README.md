@@ -53,6 +53,8 @@ Sotto ogni copia si legge dov'è l'originale. Rinominando o eliminando una copia
 A ogni apertura di una relazione gli originali si ricontrollano in sottofondo: se sono cambiati si può aggiornare la copia, se sono stati spostati
 la copia li segue. Nessuna copia cambia da sola, e un server che non risponde non vale mai come "eliminato".
 
+I file di una relazione si organizzano in cartelle (`dirs` nella relazione, `dir` nel file). Esistono solo nell'app e non c'entrano con quelle degli originali.
+
 L'anteprima ha gli stessi comandi dell'elenco (seleziona, aggiungi, rinomina, sposta, copia, condividi, elimina), che valgono solo per il file mostrato.
 
 Dall'anteprima si rinominano ed eliminano anche gli originali, sempre con una conferma prima di eliminare. Su Seafile vanno nel cestino

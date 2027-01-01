@@ -33,3 +33,26 @@ export const filesIn = (files, todos, folders, id) => {
   const ids = id === NONE ? new Set([null]) : family(folders, id);
   return files.filter((f) => ids.has(placeOf(f, todos))).sort((a, b) => b.addedAt - a.addedAt);
 };
+
+/* Cartelle dei file dentro una relazione: relazione.dirs = [{ id, name, parent }], una dentro l'altra, e file.dir.
+   Esistono solo nell'app. Un file con una cartella che non c'è (più) sta in cima alla relazione. */
+export const dirOf = (f, folders, todos) => {
+  const place = f.dir ? placeOf(f, todos) : null;
+  return place && folders.find((x) => x.id === place)?.dirs?.some((d) => d.id === f.dir) ? f.dir : null;
+};
+export const dirsIn = (dirs, parent) => dirs.filter((d) => d.parent === parent).sort(byName);
+export const dirPath = (dirs, id) => { const d = id && dirs.find((x) => x.id === id); return d ? [...dirPath(dirs, d.parent), d.name] : []; };
+// Una cartella e tutto quello che ha dentro.
+export const dirsUnder = (dirs, id) => new Set([id, ...dirs.filter((d) => d.parent === id).flatMap((d) => [...dirsUnder(dirs, d.id)])]);
+// Tutte in ordine, con il livello.
+export const dirTree = (dirs, parent = null, level = 0) => dirsIn(dirs, parent).flatMap((d) => [{ ...d, level }, ...dirTree(dirs, d.id, level + 1)]);
+// Da una copia dei dati: solo campi validi, e nessuna cartella dentro se stessa.
+export function cleanDirs(list) {
+  const ok = new Map((Array.isArray(list) ? list : []).filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string' && d.name.trim())
+    .map((d) => [d.id.slice(0, 100), { id: d.id.slice(0, 100), name: d.name.trim().slice(0, 60), parent: typeof d.parent === 'string' ? d.parent : null }]));
+  for (const d of ok.values()) {
+    const seen = new Set([d.id]);
+    for (let p = d.parent; p; p = ok.get(p).parent) if (seen.has(p) || !ok.has(p)) { d.parent = null; break; } else seen.add(p);
+  }
+  return [...ok.values()];
+}

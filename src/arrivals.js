@@ -16,20 +16,21 @@ export const toTodo = (a) => ({
   mail: { from: null, app: a.app, text: [a.title, a.text].filter(Boolean).join('\n').slice(0, 4000), link: null },
 });
 
-/* Regole: { id, pkg (null = qualunque app), app, words, folder, hide (toglie la notifica invece di farne un todo) } */
+/* Regole: { id, pkg (null = qualunque app), app, words, except (parole che annullano la regola), folder, hide (scarta la notifica invece di farne un todo) } */
 const plain = (s) => (s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 export const wordsOf = (s) => (s ?? '').split(',').map((w) => w.trim()).filter(Boolean);
 export function matches(rule, a) {
   if (rule.pkg && rule.pkg !== a.pkg) return false;
   const words = wordsOf(rule.words), text = plain(`${a.title ?? ''}\n${a.text ?? ''}`);
+  if (wordsOf(rule.except).some((w) => text.includes(plain(w)))) return false;
   return words.length ? words.some((w) => text.includes(plain(w))) : !!rule.pkg;
 }
-// Una regola con parole vale più di una per tutta l'app; a parità, nascondere vince.
+// Una regola con parole vale più di una per tutta l'app; a parità, scartare vince.
 const rank = (r) => (wordsOf(r.words).length ? 2 : 0) + (r.hide ? 1 : 0);
 export const ruleFor = (rules, a) => rules.filter((r) => matches(r, a)).sort((x, y) => rank(y) - rank(x))[0];
 export const ruleText = (r) => {
-  const w = wordsOf(r.words).map((x) => `“${x}”`);
-  return w.length ? `Se contiene ${w.join(' o ')}` : 'Tutte le notifiche';
+  const list = (s) => wordsOf(s).map((x) => `“${x}”`).join(' o '), w = list(r.words), no = list(r.except);
+  return (w ? `Se contiene ${w}` : 'Tutte le notifiche') + (no ? `, tranne se contiene ${no}` : '');
 };
 const KEY = 'regole';
 export const loadRules = () => { try { return JSON.parse(localStorage.getItem(KEY)) ?? []; } catch { return []; } };

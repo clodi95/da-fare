@@ -357,22 +357,145 @@ function renderDossier() {
   $('p-todo').textContent = open ? `Todo (${open})` : 'Todo';
   $('p-file').textContent = list.length ? `File (${list.length})` : 'File';
   for (const p of ['todo', 'file']) $(`p-${p}`).setAttribute('aria-pressed', p === part);
+  if (cwdIn !== inside || !dirsOf(inside).some((d) => d.id === cwd)) cwd = null;
+  cwdIn = inside;
+  renderDir();
   if (checkedFor !== inside) checkOriginals();
   renderCheck(list);
   $('d-add').hidden = (part !== 'file' && !none) || !!marks;
+  $('d-mkdir').hidden = none;
+  const here = shownFiles(), inner = F.dirsIn(dirsOf(inside), cwd);
   $('d-mark').hidden = !list.length;
   if (part === 'todo') return todoSections($('d-list'), inside);
-  if (list.length) {
+  if (here.length || inner.length) {
     const ul = el('ul');
-    ul.append(...list.map(fileRow));
-    if (list.some((f) => K.kindOf(f) === 'pdf')) K.warm();
+    ul.append(...inner.map((d) => dirRow(d, list)), ...here.map(fileRow));
+    if (here.some((f) => K.kindOf(f) === 'pdf')) K.warm();
     $('d-list').append(ul);
   } else {
     const e = el('div', 'empty');
-    e.append(el('p', 'big', 'Ancora nessun file.'), el('p', '', 'Aggiungili da qui, oppure da un todo di questa relazione. Restano anche quando il todo è concluso o eliminato.'));
+    if (cwd) e.append(el('p', 'big', 'Questa cartella è vuota.'), el('p', '', 'Aggiungi un file da qui, oppure seleziona quelli che hai già e tocca Sposta.'));
+    else e.append(el('p', 'big', 'Ancora nessun file.'), el('p', '', 'Aggiungili da qui, oppure da un todo di questa relazione. Restano anche quando il todo è concluso o eliminato.'));
     $('d-list').append(e);
   }
 }
+/* Cartelle dei file: esistono solo nell'app, senza legami con quelle degli originali (vedi folders.js). */
+let cwd = null, cwdIn = null; // cartella aperta, e in quale relazione
+const dirsOf = (rel) => folders.find((f) => f.id === rel)?.dirs ?? [];
+const fileDir = (f) => (F.placeOf(f, todos) === inside ? F.dirOf(f, folders, todos) : null); // i file delle sottorelazioni si vedono in cima
+const shownFiles = () => markable().filter((f) => fileDir(f) === cwd);
+const whereText = (rel, dir) => [rel ? F.pathOf(folders, rel) : 'Senza relazione', ...F.dirPath(dirsOf(rel), dir)].join(' / ');
+const openDir = (id) => { cwd = id; render(); scrollTo(0, 0); };
+const changeDirs = (rel, edit) => serial(async () => {
+  const f = folders.find((x) => x.id === rel);
+  if (!f) return;
+  const next = { ...f, dirs: edit(f.dirs ?? []) };
+  await db.putFolder(next);
+  folders = folders.map((x) => (x.id === rel ? next : x));
+  render();
+});
+// Rimette le cartelle com'erano, senza toccare quelle nate nel frattempo.
+const restoreDirs = (rel, was) => changeDirs(rel, (now) => [...now.map((d) => was.find((w) => w.id === d.id) ?? d), ...was.filter((w) => !now.some((d) => d.id === w.id))]);
+function dirRow(d, list) {
+  const li = el('li', 'dir'), b = el('button', 'open-dir'), t = el('span', 'file-text'), mark = el('span', 'ext'), ids = F.dirsUnder(dirsOf(inside), d.id), mine = list.filter((f) => ids.has(fileDir(f)));
+  const news = mine.filter((f) => checks.get(f.id) && !checks.get(f.id).quiet).length, on = marks ? mine.filter((f) => marks.has(f.id)).length : 0;
+  b.type = 'button';
+  mark.append(icon('dossier'));
+  t.append(el('span', 'title', d.name), el('span', 'due', [mine.length ? files_(mine.length) : ids.size > 1 ? 'Nessun file' : 'Vuota', ids.size > 1 && (ids.size === 2 ? '1 cartella' : `${ids.size - 1} cartelle`), on && (on === 1 ? '1 selezionato' : `${on} selezionati`)].filter(Boolean).join(' · ')));
+  if (news) t.append(el('span', 'due late', news === 1 ? '1 originale da vedere' : `${news} originali da vedere`));
+  b.append(mark, t, icon('right'));
+  b.onclick = () => openDir(d.id);
+  li.append(b);
+  return li;
+}
+function renderDir() {
+  const dirs = dirsOf(inside), d = part === 'file' && cwd && dirs.find((x) => x.id === cwd), up_ = d && dirs.find((x) => x.id === d.parent);
+  $('d-dir').hidden = !d;
+  if (!d) return;
+  $('dir-up-text').textContent = up_ ? up_.name : F.pathOf(folders, inside);
+  $('dir-name').textContent = d.name;
+  $('dir-acts').hidden = !!marks;
+}
+const dirUp = () => openDir(dirsOf(inside).find((d) => d.id === cwd)?.parent ?? null);
+$('dir-up').onclick = dirUp;
+// Nome di una cartella nuova o esistente. Risponde con il testo dell'errore, se c'è.
+const dirTaken = (rel, name, parent, except) => dirsOf(rel).find((d) => d.id !== except && d.parent === parent && d.name.toLocaleLowerCase('it') === name.toLocaleLowerCase('it'));
+$('d-mkdir').onclick = () => {
+  const rel = inside, parent = cwd;
+  askName({ title: 'Nuova cartella', label: `Nome, in ${whereText(rel, parent)}`, value: '', go: 'Crea', run: (name) => {
+    if (dirTaken(rel, name, parent)) return 'Qui c’è già una cartella con questo nome.';
+    changeDirs(rel, (l) => [...l, { id: crypto.randomUUID(), name, parent }]);
+  } });
+};
+$('dir-rename').onclick = () => {
+  const rel = inside, d = dirsOf(rel).find((x) => x.id === cwd);
+  askName({ title: 'Rinomina la cartella', label: 'Nome', value: d.name, go: 'Rinomina', run: (name) => {
+    if (dirTaken(rel, name, d.parent, d.id)) return 'Qui c’è già una cartella con questo nome.';
+    changeDirs(rel, (l) => l.map((x) => (x.id === d.id ? { ...x, name } : x)));
+  } });
+};
+$('dir-move').onclick = () => {
+  const rel = inside, dirs = dirsOf(rel), d = dirs.find((x) => x.id === cwd), not = F.dirsUnder(dirs, d.id);
+  askWhere({ title: `Sposta la cartella "${d.name}"`, text: 'Si sposta con tutto quello che ha dentro, in questa relazione.', rel, dir: d.parent, not, run: (_, dir) => {
+    if (dir === d.parent) return;
+    changeDirs(rel, (l) => l.map((x) => (x.id === d.id ? { ...x, parent: dir } : x)));
+    toast(`"${d.name}" in ${whereText(rel, dir)}`, () => restoreDirs(rel, [d]));
+  } });
+};
+$('dir-del').onclick = () => {
+  const rel = inside, was = dirsOf(rel), d = was.find((x) => x.id === cwd), ids = F.dirsUnder(was, d.id), list = markable().filter((f) => ids.has(fileDir(f))), inner = ids.size - 1;
+  const keep = () => {
+    const back = changeFiles(list.filter((f) => f.dir === d.id), (f) => withDir(f, d.parent));
+    changeDirs(rel, (l) => l.filter((x) => x.id !== d.id).map((x) => (x.parent === d.id ? { ...x, parent: d.parent } : x)));
+    cwd = d.parent;
+    toast(`Cartella "${d.name}" eliminata`, () => { restoreDirs(rel, was); back(); });
+  };
+  if (!list.length && !inner) return keep();
+  askBoth({
+    title: `Eliminare la cartella "${d.name}"?`, late: true,
+    text: `Dentro ${list.length === 1 && !inner ? 'c’è' : 'ci sono'} ${[list.length && files_(list.length), inner && (inner === 1 ? '1 cartella' : `${inner} cartelle`)].filter(Boolean).join(' e ')}. Se li tieni, passano in ${whereText(rel, d.parent)}. In ogni caso gli originali restano dove sono.${list.some((f) => f.todo && byId(f.todo)) ? ' Se li elimini, quelli attaccati a un todo spariscono anche da lì.' : ''}`,
+    only: 'Tieni quello che c’è dentro', yes: list.length ? `Elimina anche ${list.length === 1 ? 'il file' : `i ${list.length} file`}` : 'Elimina anche le cartelle dentro', copy: keep,
+    other: () => {
+      const backs = list.map((f) => deleteFile(f, false));
+      changeDirs(rel, (l) => l.filter((x) => !ids.has(x.id)));
+      cwd = d.parent;
+      toast(`Cartella eliminata${list.length ? `, con ${files_(list.length)}` : ''}`, () => { restoreDirs(rel, was); for (const b of backs.toReversed()) b(); serial(async () => render()); });
+    },
+  });
+};
+const withDir = ({ dir: _, ...f }, dir) => (dir ? { ...f, dir } : f);
+// Scelta di relazione e cartella. o: { title, text, rel, dir, not: cartelle escluse (e allora la relazione non cambia), run(relazione, cartella) }
+function askWhere(o) {
+  const NEW = '+', rel = () => (o.not ? o.rel : $('b-folder').value || null), parent = () => (!o.not && rel() === inside ? cwd : null);
+  const draw = (dir) => {
+    const r = rel(), list = F.dirTree(dirsOf(r)).filter((d) => !o.not?.has(d.id));
+    $('b-dir').replaceChildren(new Option('Nessuna, in cima', ''), ...list.map((d) => new Option(`${'\u2003'.repeat(d.level)}${d.name}`, d.id)), ...(o.not ? [] : [new Option('Nuova cartella…', NEW)]));
+    $('b-dir').value = list.some((d) => d.id === dir) ? dir : '';
+    $('b-dir-row').hidden = !r;
+    check();
+  };
+  const check = () => {
+    const on = !!rel() && $('b-dir').value === NEW;
+    $('b-newdir-row').hidden = !on;
+    $('b-newdir-where').textContent = on ? `Nome, in ${whereText(rel(), parent())}` : '';
+    $('bulk-go').disabled = on && !$('b-newdir').value.trim();
+  };
+  options($('b-folder'), 'Senza relazione', F.tree(folders), (f) => F.pathOf(folders, f.id), o.rel);
+  $('b-folder-row').hidden = !!o.not;
+  $('b-folder').onchange = () => draw(null);
+  $('b-dir').onchange = () => { check(); if ($('b-dir').value === NEW) $('b-newdir').focus(); };
+  $('b-newdir').oninput = check;
+  $('b-newdir').value = '';
+  openBulk({ title: o.title, text: o.text, part: 'where', go: 'Sposta', ready: () => draw(o.dir), run: () => {
+    const r = rel(), v = r ? $('b-dir').value : '';
+    if (v !== NEW) return o.run(r, v || null);
+    const name = $('b-newdir').value.trim(), up_ = parent(), had = dirTaken(r, name, up_);
+    if (had) return o.run(r, had.id);
+    const id = crypto.randomUUID();
+    return changeDirs(r, (l) => [...l, { id, name, parent: up_ }]).then(() => o.run(r, id));
+  } });
+}
+
 for (const p of ['todo', 'file']) $(`p-${p}`).onclick = () => { part = p; render(); };
 $('d-back').onclick = () => { inside = null; render(); scrollTo(0, 0); };
 
@@ -603,7 +726,7 @@ function fileRow(f) {
     tick.onchange = () => { if (tick.checked) marks.add(f.id); else marks.delete(f.id); renderMarks(); };
   }
   const main = fileMain(f, [`${A.fmtSize(f.size)} · ${new Date(f.addedAt).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })}`,
-    from && `Dal todo: ${from}`, place && place !== inside && F.pathOf(folders, place), f.src && !f.shot && `Originale: ${originText(f)}`], tick);
+    from && `Dal todo: ${from}`, place && place !== inside && whereText(place, F.dirOf(f, folders, todos)), f.src && !f.shot && `Originale: ${originText(f)}`], tick);
   li.append(main);
   if (!marks) li.append(iconButton('down', `${isNative ? 'Salva o invia' : 'Scarica'}: ${f.name}`, () => sendFile(f)),
   iconButton('trash', `Elimina: ${f.name}`, () => askDelete(f, (undo) => { const back = deleteFile(f); toast(undo ? 'Copia e originale eliminati' : 'File eliminato', () => { back(); undo?.(); }); })));
@@ -630,12 +753,16 @@ function renderMarks() {
   if (!all.length) { marks = null; $('marks').hidden = true; return; }
   const n = marks.size;
   $('m-count').textContent = n === 1 ? '1 selezionato' : `${n} selezionati`;
-  $('m-all').textContent = n === all.length ? 'Nessuno' : 'Tutti';
+  $('m-all').textContent = shownFiles().every((f) => marks.has(f.id)) ? 'Nessuno' : 'Tutti';
   for (const b of ['grid', 'name', 'move', 'share', 'del']) $(`m-${b}`).disabled = !n;
 }
 $('d-mark').onclick = () => { marks = new Set(); marksIn = inside; render(); };
 $('m-end').onclick = () => { marks = null; render(); };
-$('m-all').onclick = () => { const all = markable(); marks = new Set(marks.size === all.length ? [] : all.map((f) => f.id)); render(); };
+$('m-all').onclick = () => { // quelli che si vedono: la selezione nelle altre cartelle resta
+  const all = shownFiles(), on = !all.every((f) => marks.has(f.id));
+  for (const f of all) if (on) marks.add(f.id); else marks.delete(f.id);
+  render();
+};
 // Cambia i dati di più file insieme. Risponde con la funzione che annulla.
 function changeFiles(list, edit) {
   const ids = new Map(list.map((f) => [f.id, f]));
@@ -647,7 +774,7 @@ function changeFiles(list, edit) {
   });
   put(edit);
   return () => put((f) => { const was = ids.get(f.id), { moved, ...rest } = f; // src può essere cambiato nel frattempo: resta quello di ora
-    return { ...rest, name: was.name, folder: was.folder, ...(was.moved && { moved: true }) }; });
+    return { ...withDir(rest, was.dir), name: was.name, folder: was.folder, ...(was.moved && { moved: true }) }; });
 }
 const files_ = (n) => (n === 1 ? '1 file' : `${n} file`);
 $('m-name').onclick = () => {
@@ -687,12 +814,12 @@ $('m-share').onclick = async () => {
 };
 $('m-move').onclick = () => moveLocal(marked(), toast);
 function moveLocal(list, did) {
-  options($('b-folder'), 'Senza relazione', F.tree(folders), (f) => F.pathOf(folders, f.id), inside);
-  openBulk({
-    title: `Sposta ${files_(list.length)}`, text: list.some((f) => f.todo && byId(f.todo)) ? 'I file attaccati a un todo restano anche lì.' : '', part: 'where', go: 'Sposta',
-    run: () => {
-      const folder = $('b-folder').value || null, back = changeFiles(list, (f) => ({ ...f, folder, moved: true }));
-      did(`${files_(list.length)} in ${folder ? F.pathOf(folders, folder) : 'Senza relazione'}`, back);
+  const places = new Set(list.map((f) => F.placeOf(f, todos))), rel = places.size === 1 ? [...places][0] : inside === F.NONE ? null : inside;
+  askWhere({
+    title: `Sposta ${files_(list.length)}`, text: list.some((f) => f.todo && byId(f.todo)) ? 'I file attaccati a un todo restano anche lì.' : '', rel, dir: rel === inside ? cwd : null,
+    run: (folder, dir) => {
+      const back = changeFiles(list, (f) => withDir(F.placeOf(f, todos) === folder ? f : { ...f, folder, moved: true }, dir));
+      did(`${files_(list.length)} in ${whereText(folder, dir)}`, back);
     },
   });
 }
@@ -754,6 +881,8 @@ function askBoth(j) {
   $('both-title').textContent = j.title;
   $('both-text').textContent = j.text;
   $('both-yes').classList.toggle('danger', !!j.late);
+  $('both-only').textContent = j.only ?? 'Solo la copia qui';
+  $('both-yes').textContent = j.yes ?? 'Anche l’originale';
   $('both-error').hidden = true;
   $('both-busy').textContent = '';
   for (const b of ['only', 'yes', 'no']) $(`both-${b}`).disabled = false;
@@ -765,6 +894,7 @@ $('both-no').onclick = () => both.close();
 both.oncancel = (e) => { if ($('both-no').disabled) e.preventDefault(); }; // l'originale sta cambiando
 $('both-yes').onclick = async () => {
   const j = bothJob, fail = (t) => { $('both-error').textContent = t; $('both-error').hidden = false; };
+  if (j.other) { both.close(); return j.other(); }
   for (const b of ['only', 'yes', 'no']) $(`both-${b}`).disabled = true;
   $('both-error').hidden = true;
   $('both-busy').textContent = 'Cambio l’originale…';
@@ -894,7 +1024,7 @@ function renderCheck(list) {
   const go = $('d-check-go');
   go.hidden = part === 'file' && (a < 2 || !!marks);
   go.textContent = part === 'file' ? `Aggiorna ${a} copie` : 'Vedi i file';
-  go.onclick = () => { if (part !== 'file') { part = 'file'; return render(); } updateCopies(list.filter((f) => { const k = checks.get(f.id); return k?.kind === 'changed' && !k.quiet; })); };
+  go.onclick = () => { if (part !== 'file') { part = 'file'; cwd = null; return render(); } updateCopies(list.filter((f) => { const k = checks.get(f.id); return k?.kind === 'changed' && !k.quiet; })); };
 }
 const updating = new Set();
 function differs(f) {
@@ -1271,8 +1401,8 @@ $('peek-move').onclick = () => {
     };
     toast(text, undo);
     peekDid(`${f.name}: ora è ${text.replace('1 file ', '')}`, undo);
-    serial(async () => { // se non è più nella relazione aperta, si passa al prossimo
-      if (gridOf || markable().some((x) => x.id === f.id)) return drawPeek();
+    serial(async () => { // se non è più nella cartella aperta, si passa al prossimo
+      if (gridOf || shownFiles().some((x) => x.id === f.id)) return drawPeek();
       const i = peekList.indexOf(src);
       if (i < 0) return;
       at = i;
@@ -1459,15 +1589,15 @@ async function openFile(f) {
 /* ---------- notifiche delle altre app ---------- */
 async function takeArrivals() {
   if (!isNative) return;
+  let list;
   try {
     reading = await N.reader.state();
-    arrivals = (await N.reader.list()).items.reverse();
+    list = (await N.reader.list()).items.reverse();
   } catch (e) { console.warn(e); return; }
-  const rules = N.loadRules();
+  const rules = N.loadRules(), ruled = rules.length ? list.map((a) => [a, N.ruleFor(rules, a)]).filter(([, r]) => r) : [];
+  arrivals = list.filter((a) => !ruled.some(([x]) => x === a)); // quelle con una regola non si vedono nemmeno per un attimo
   let made = 0;
-  for (const a of rules.length ? [...arrivals] : []) {
-    const rule = N.ruleFor(rules, a);
-    if (!rule) continue;
+  for (const [a, rule] of ruled) {
     if (rule.hide) { await dropArrivals([a.id]); continue; }
     const t = { ...N.toTodo(a), proposed: false, folder: folders.some((f) => f.id === rule.folder) ? rule.folder : null };
     // La stessa cosa già da fare non si ripete.
@@ -1620,6 +1750,7 @@ function editRule(r) {
   if (pkg && ![...select.options].some((o) => o.value === pkg)) select.append(new Option(app, pkg)); // app senza icona o tolta dal telefono
   select.value = pkg ?? '';
   $('rule-words').value = r?.words ?? '';
+  $('rule-except').value = r?.except ?? '';
   $('rule-do').value = r?.hide ? 'hide' : 'todo';
   $('rule-folder').value = folders.some((f) => f.id === r?.folder) ? r.folder : '';
   $('rule-where').hidden = !!r?.hide;
@@ -1645,7 +1776,7 @@ function renderRules() {
     text.setAttribute('aria-pressed', r.id === ruleEdit);
     text.onclick = () => editRule(r);
     const place = F.pathOf(folders, r.folder);
-    text.append(el('b', '', r.pkg ? r.app : 'Qualunque app'), el('span', 'due', N.ruleText(r)), el('span', 'due', r.hide ? 'Non si mostra' : place ? `Diventa un todo in ${place}` : 'Diventa un todo senza relazione'));
+    text.append(el('b', '', r.pkg ? r.app : 'Qualunque app'), el('span', 'due', N.ruleText(r)), el('span', 'due', r.hide ? 'Si scarta' : place ? `Diventa un todo in ${place}` : 'Diventa un todo senza relazione'));
     li.append(text, iconButton('trash', `Elimina la regola: ${r.pkg ? r.app : 'Qualunque app'}, ${N.ruleText(r)}`, () => {
       N.saveRules(N.loadRules().filter((x) => x.id !== r.id));
       if (r.id === ruleEdit) editRule(null); else renderRules();
@@ -1666,11 +1797,11 @@ const openRules = (scope) => serial(async () => {
 });
 $('rule-form').onsubmit = (e) => {
   e.preventDefault();
-  const pkg = $('rule-app').value || null, words = N.wordsOf($('rule-words').value).join(', ');
+  const pkg = $('rule-app').value || null, [words, except] = ['words', 'except'].map((k) => N.wordsOf($(`rule-${k}`).value).join(', '));
   $('rule-error').hidden = !!(pkg || words);
   if (!pkg && !words) return $('rule-words').focus();
   const hide = $('rule-do').value === 'hide', all = N.loadRules();
-  const r = { id: ruleEdit ?? crypto.randomUUID(), pkg, app: pkg && $('rule-app').selectedOptions[0].text, words, folder: hide ? null : $('rule-folder').value || null, hide };
+  const r = { id: ruleEdit ?? crypto.randomUUID(), pkg, app: pkg && $('rule-app').selectedOptions[0].text, words, ...(except && { except }), folder: hide ? null : $('rule-folder').value || null, hide };
   N.saveRules(ruleEdit ? all.map((x) => (x.id === r.id ? r : x)) : [...all, r]);
   editRule(null);
   reload(); // vale anche per le notifiche già in arrivo
@@ -2078,11 +2209,11 @@ function copiesOf(key) { // le copie nell'app di un originale
   return srcMap.get(key) ?? [];
 }
 function relationSink() {
-  const folder = inside === F.NONE ? null : inside;
+  const folder = inside === F.NONE ? null : inside, dir = cwd;
   let n = 0;
   return {
     add: async ({ meta, blob }) => {
-      const f = { ...meta, todo: null, title: null, folder };
+      const f = { ...meta, todo: null, title: null, folder, ...(dir && { dir }) };
       await db.addFile(f, blob);
       putFiles([f]);
       render();
@@ -2698,8 +2829,20 @@ $('dest-form').onsubmit = async (e) => {
 let mkJob = null;
 function newFolder(at, dir, then) {
   mkJob = { at, dir, then };
-  $('mk-where').textContent = `Nome, in ${placeText(at, dir)}`;
-  $('mk-name').value = '';
+  showName('Nuova cartella', `Nome, in ${placeText(at, dir)}`, '', 'Crea');
+}
+// o: { title, label, value, go, run(nome) -> testo dell'errore, o niente }
+function askName(o) {
+  mkJob = { ask: o.run };
+  showName(o.title, o.label, o.value, o.go);
+  $('mk-name').select();
+}
+function showName(title, label, value, go) {
+  $('mk-title').textContent = title;
+  $('mk-where').textContent = label;
+  $('mk-go').textContent = go;
+  $('mk-name').maxLength = mkJob.ask ? 60 : 100;
+  $('mk-name').value = value;
   $('mk-error').hidden = true;
   $('mk-go').disabled = false;
   mk.showModal();
@@ -2708,6 +2851,13 @@ function newFolder(at, dir, then) {
 $('mk-form').onsubmit = async (e) => {
   e.preventDefault();
   if ($('mk-go').disabled) return;
+  if (mkJob.ask) {
+    const text = $('mk-name').value.trim(), bad = text ? mkJob.ask(text) : 'Scrivi un nome.';
+    if (!bad) return mk.close();
+    $('mk-error').textContent = bad;
+    $('mk-error').hidden = false;
+    return $('mk-name').focus();
+  }
   const { at, dir, then } = mkJob, name = $('mk-name').value.replace(/[\u0000-\u001f\\/:*?"<>|]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '');
   if (!name) return $('mk-name').focus();
   const fail = (t) => { $('mk-error').textContent = t; $('mk-error').hidden = false; };
@@ -3275,7 +3425,7 @@ async function start() {
     App.addListener('resume', () => { if (sea.open && D.available) D.refresh(); outside = false; reload(); checkUpdate(); });
     App.addListener('pause', () => { if (!outside && !topDialog()) applyUpdate().catch(console.warn); });
     App.addListener('backButton', () =>
-      (topDialog() ? topDialog().close() : marks ? $('m-end').click() : view === 'dossier' && inside ? $('d-back').click() : view !== 'todo' ? setView('todo') : App.minimizeApp()));
+      (topDialog() ? topDialog().close() : marks ? $('m-end').click() : view === 'dossier' && inside && part === 'file' && cwd ? dirUp() : view === 'dossier' && inside ? $('d-back').click() : view !== 'todo' ? setView('todo') : App.minimizeApp()));
   } else {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
     if ('serviceWorker' in navigator) {

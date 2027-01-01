@@ -97,8 +97,8 @@ test('copia dei dati: andata e ritorno, e file non fidati', async () => {
   const img = { id: 'i', full: new Blob(['grande'], { type: 'image/webp' }), thumb: new Blob(['p'], { type: 'image/webp' }) };
   const t = T({ due: now, repeat: { n: 2, unit: 3, from: now }, images: ['i'], folder: 's', steps: M.addStep(M.addStep([], 'step', 'a', null, now), 'goal', 'b', 'a', now, true) });
   const who = { id: 'w', name: 'Anna', phones: ['079 1'], emails: [], note: '' };
-  const fs = [{ id: 'f', name: 'Casa', parent: null, person: 'w' }, { id: 's', name: 'Tetto', parent: 'f', person: null }];
-  const meta = { id: 'x', name: 'Città.pdf', type: 'application/pdf', size: 5, addedAt: now, todo: t.id, title: 'a', folder: 's' };
+  const fs = [{ id: 'f', name: 'Casa', parent: null, person: 'w' }, { id: 's', name: 'Tetto', parent: 'f', dirs: [{ id: 'd1', name: 'Contratti', parent: null }, { id: 'd2', name: '2026', parent: 'd1' }], person: null }];
+  const meta = { id: 'x', name: 'Città.pdf', type: 'application/pdf', size: 5, addedAt: now, todo: t.id, title: 'a', folder: 's', dir: 'd2' };
   const copy = pack([t], fs, [img], [{ ...meta, blob: new Blob([new Uint8Array([0, 255, 10, 13, 128])], { type: 'application/pdf' }) }], [who]);
   const back = await unpack(copy);
   assert.deepEqual([back.todos, back.folders, back.people], [[t], fs, [who]]);
@@ -133,7 +133,26 @@ test('file: nomi, dimensioni e dossier', () => {
   assert.deepEqual([ids('f'), ids('s'), ids(F.NONE)], [[1, 2], [1], [3]]);
 });
 
+test('cartelle dei file', () => {
+  const dirs = [{ id: 'a', name: 'Contratti', parent: null }, { id: 'b', name: 'anno 10', parent: 'a' }, { id: 'c', name: 'anno 9', parent: 'a' }, { id: 'e', name: 'Bollette', parent: null }], fs = [{ id: 'f', parent: null, dirs }];
+  assert.deepEqual(F.dirTree(dirs).map((d) => [d.id, d.level]), [['e', 0], ['a', 0], ['c', 1], ['b', 1]]);
+  assert.deepEqual([F.dirPath(dirs, 'b'), F.dirPath(dirs, null), [...F.dirsUnder(dirs, 'a')]], [['Contratti', 'anno 10'], [], ['a', 'b', 'c']]);
+  assert.deepEqual([{ folder: 'f', dir: 'b' }, { folder: 'f', dir: 'via' }, { folder: null, dir: 'b' }, { folder: 'f' }].map((f) => F.dirOf(f, fs, [])), ['b', null, null, null]);
+  // dati rovinati: cicli, genitori che non ci sono, nomi vuoti
+  assert.deepEqual(F.cleanDirs([{ id: 'x', name: 'X', parent: 'y' }, { id: 'y', name: 'Y', parent: 'x' }, { id: 'z', name: 'Z', parent: 'boh' }, { id: 'v', name: ' ' }, null, { id: 3, name: 'n' }]).map((d) => [d.id, d.parent]), [['x', null], ['y', 'x'], ['z', null]]);
+  assert.deepEqual(F.cleanDirs('no'), []);
+});
+
 import * as N from '../src/arrivals.js';
+test('regole: eccezioni', () => {
+  const a = { pkg: 'p', title: 'Negozio', text: 'Tutto è scontato' }, all = { pkg: 'p', words: '', hide: true };
+  assert.ok(N.matches(all, a));
+  assert.ok(!N.matches({ ...all, except: 'saldi, E SCONTATO' }, a));
+  assert.ok(N.matches({ ...all, except: 'saldi' }, a));
+  assert.ok(!N.matches({ pkg: null, words: 'negozio', except: 'scontato' }, a));
+  assert.ok(!N.matches({ pkg: null, words: '', except: 'saldi' }, a)); // senza app né parole non vale per tutto
+  assert.equal(N.ruleText({ words: 'a', except: 'b, c' }), 'Se contiene “a”, tranne se contiene “b” o “c”');
+});
 test('notifiche: titolo e regole', () => {
   const a = { id: '1', pkg: 'p', app: 'Posta', title: 'Banca', text: 'Fattura è pronta\nciao' };
   assert.equal(N.titleOf(a), 'Banca: Fattura è pronta');

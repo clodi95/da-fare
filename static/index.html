@@ -102,9 +102,15 @@
   </div>
   <div id="d-add" class="pair" hidden>
     <button id="d-file" class="chip" type="button">Aggiungi file</button>
+    <button id="d-mkdir" class="chip" type="button">Nuova cartella</button>
     <button id="d-mark" class="chip" type="button">Seleziona</button>
   </div>
   <div id="d-check" class="small" hidden><p id="d-check-text" role="status"></p><button id="d-check-go" class="chip" type="button"></button></div>
+  <div id="d-dir" hidden>
+    <button id="dir-up" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg><span id="dir-up-text"></span></button>
+    <h2 id="dir-name" tabindex="-1"></h2>
+    <div id="dir-acts" class="pair"><button id="dir-rename" class="chip" type="button">Rinomina</button><button id="dir-move" class="chip" type="button">Sposta</button><button id="dir-del" class="chip danger" type="button">Elimina</button></div>
+  </div>
   <div id="d-list"></div>
 </div>
 </div>
@@ -298,15 +304,16 @@
 <dialog id="rules" aria-labelledby="rules-title">
   <form id="rule-form" novalidate>
     <h2 id="rules-title" tabindex="-1">Regole di filtro</h2>
-    <p class="small">Una notifica che rispetta una regola diventa un todo da sola, oppure non si mostra. Le regole valgono quando apri Da fare.</p>
+    <p class="small">Una notifica che rispetta una regola diventa un todo da sola, oppure si scarta e non compare in "In arrivo". La notifica di Android resta dov'è.</p>
     <p id="rule-none" class="none">Ancora nessuna regola.</p>
     <ul id="rule-list"></ul>
     <button id="rule-all" class="chip" type="button" hidden></button>
     <h3 id="rule-form-title">Nuova regola</h3>
     <label class="field"><span>App</span><select id="rule-app"></select></label>
     <label class="field"><span>Se contiene (più parole: separale con la virgola)</span><input id="rule-words" type="text" maxlength="200" enterkeyhint="done" autocapitalize="none"></label>
+    <label class="field"><span>Tranne se contiene (facoltativo)</span><input id="rule-except" type="text" maxlength="200" enterkeyhint="done" autocapitalize="none"></label>
     <p id="rule-error" class="error" role="alert" hidden>Scegli un’app o scrivi una parola.</p>
-    <label class="field"><span>Cosa fare</span><select id="rule-do"><option value="todo">Crea un todo</option><option value="hide">Non mostrarla</option></select></label>
+    <label class="field"><span>Cosa fare</span><select id="rule-do"><option value="todo">Crea un todo</option><option value="hide">Scartala</option></select></label>
     <label id="rule-where" class="field"><span>Relazione</span><select id="rule-folder"></select></label>
     <div class="pair"><button id="rule-save" class="chip" type="submit">Aggiungi regola</button><button id="rule-cancel" class="text" type="button" hidden>Annulla modifica</button></div>
     <div class="actions"><button id="close-rules" class="primary" type="button">Fine</button></div>
@@ -505,7 +512,11 @@
       <p class="small" data-mode="date" id="b-date"></p>
       <label class="field" data-mode="case"><span>Come</span><select id="b-letters"><option value="lower">tutto minuscolo</option><option value="upper">TUTTO MAIUSCOLO</option><option value="title">Iniziali Maiuscole</option></select></label>
     </div>
-    <label id="bulk-where" class="field"><span>Relazione</span><select id="b-folder"></select></label>
+    <div id="bulk-where" class="sea-page">
+      <label id="b-folder-row" class="field"><span>Relazione</span><select id="b-folder"></select></label>
+      <label id="b-dir-row" class="field"><span>Cartella</span><select id="b-dir"></select></label>
+      <label id="b-newdir-row" class="field"><span id="b-newdir-where"></span><input id="b-newdir" type="text" maxlength="60" autocomplete="off"></label>
+    </div>
     <label id="bulk-also" class="switch"><input id="bulk-both" class="tick" type="checkbox"><span><span id="bulk-also-text"></span><span id="bulk-also-note" class="due"></span></span></label>
     <button id="bulk-see" class="chip" type="button">Guardali in una griglia</button>
     <ul id="bulk-list" class="plain-list"></ul>

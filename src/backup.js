@@ -2,6 +2,7 @@
 // Formato 2: una riga con la lunghezza dell'indice, l'indice JSON, poi i contenuti uno dopo l'altro.
 // Così il file si scrive e si legge senza tenerlo tutto in memoria. Il formato 1 (app 1.6 e 1.7) era solo JSON.
 import { clean as cleanSrc } from './origin.js';
+import { cleanDirs } from './folders.js';
 import { cleanName } from './files.js';
 import { clean } from './people.js';
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
@@ -60,7 +61,7 @@ export async function unpack(file) {
   const raw = arr(d.folders).filter((f) => str(f.name, 60)?.trim());
   const people = arr(d.people).map((p) => ({ id: p.id, ...clean(p) })).filter((p) => p.name), peopleIds = new Set(people.map((p) => p.id));
   const tops = new Set(raw.filter((f) => !f.parent).map((f) => f.id));
-  const folders = raw.map((f) => ({ id: f.id, name: f.name.trim().slice(0, 60), parent: tops.has(f.parent) ? f.parent : null, ...(Number.isInteger(f.color) && !tops.has(f.parent) && { color: f.color }), person: peopleIds.has(f.person) ? f.person : null }));
+  const folders = raw.map((f) => ({ id: f.id, name: f.name.trim().slice(0, 60), parent: tops.has(f.parent) ? f.parent : null, ...(Number.isInteger(f.color) && !tops.has(f.parent) && { color: f.color }), ...(cleanDirs(f.dirs).length && { dirs: cleanDirs(f.dirs) }), person: peopleIds.has(f.person) ? f.person : null }));
   const imageIds = new Set(images.map((i) => i.id)), folderIds = new Set(folders.map((f) => f.id));
 
   const todos = arr(d.todos).filter((t) => str(t.title, 300)?.trim()).map((t) => ({
@@ -86,6 +87,7 @@ export async function unpack(file) {
   const files = arr(d.files).filter((f) => f.shot !== true || fulls.has(f.id)).map((f) => (f.shot === true ? { ...f, blob: fulls.get(f.id) } : f)).map((f) => ({
     ...(f.shot === true && { shot: true }),
     ...(f.moved === true && { moved: true }),
+    ...(str(f.dir, 100) && { dir: str(f.dir, 100) }),
     ...(cleanSrc(f.src) && { src: cleanSrc(f.src) }),
     id: f.id, name: cleanName(f.name), type: /^[\w.+-]+\/[\w.+-]+$/.test(f.type) ? f.type : 'application/octet-stream', size: f.blob.size,
     addedAt: num(f.addedAt) ?? Date.now(), todo: str(f.todo, 100), title: str(f.title, 300), folder: folderIds.has(f.folder) ? f.folder : null, blob: f.blob,
