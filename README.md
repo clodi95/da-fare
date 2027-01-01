@@ -103,6 +103,9 @@ Il numero viene dalla notifica o dalla rubrica, e solo se non c'è dubbio su chi
 L'app scarica da GitHub Pages la parte web più nuova (`app/update.json` e `bundle-N.zip`) e la usa se la firma è valida: vedi `WebUpdate.java`.
 Se la versione nuova non parte, torna a quella dentro l'APK. Le modifiche in Java richiedono invece un nuovo APK.
 
+La versione mostrata finisce con `-lite` quando mancano funzioni che richiedono l'APK: nel browser, e nell'app Android con un APK più vecchio di quello richiesto.
+È solo un'etichetta: gli aggiornamenti confrontano `build`.
+
 Quando serve un nuovo APK, aggiungi una voce in `src/apk.js`: chi ha quello vecchio vede in Impostazioni cosa gli manca.
 
 Le versioni sono `1.x.y`. `x` aumenta quando serve un nuovo APK, e `y` riparte da 0. Negli altri casi aumenta `y`. Il passaggio a `2` lo decide

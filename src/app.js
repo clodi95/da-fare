@@ -2111,6 +2111,8 @@ const autoUpdate = () => localStorage.getItem('aggiorna') !== 'no';
 let outside = false, checkedAt = 0; // outside: si sta scegliendo un file o un'impostazione fuori dall'app
 const leaving = () => { outside = true; };
 const applyUpdate = async () => (await Update.apply({ running: __BUILD__ })).applied;
+// "-lite" è solo un'etichetta: manca qualcosa che richiede l'APK. Gli aggiornamenti confrontano "build".
+const shownVersion = () => `${__APP_VERSION__}${!isNative || old ? '-lite' : ''}`;
 let apk = null, old = null; // APK installato, e cosa gli manca (null = va bene)
 async function readApk() {
   try { apk = await App.getInfo(); old = outdated(apk); } catch (e) { console.warn(e); }
@@ -2148,7 +2150,7 @@ $('updates').hidden = !isNative;
 function sayUpdated() {
   const before = localStorage.getItem('versione');
   localStorage.setItem('versione', __APP_VERSION__);
-  if (before && before !== __APP_VERSION__) toast(`App aggiornata alla versione ${__APP_VERSION__}${old ? `. Serve anche l’APK ${old.version}: vedi Impostazioni` : ''}`);
+  if (before && before !== __APP_VERSION__) toast(`App aggiornata alla versione ${shownVersion()}${old ? `. Serve anche l’APK ${old.version}: vedi Impostazioni` : ''}`);
 }
 
 /* ---------- sezione Impostazioni ---------- */
@@ -2169,7 +2171,10 @@ for (const r of document.querySelectorAll('[name=tema]')) {
 applyTheme();
 
 async function renderSettings() {
-  $('version').textContent = `Versione ${__APP_VERSION__}${apk ? `, APK ${apk.version}` : ''}`;
+  $('lite').hidden = isNative && !old;
+  $('lite').textContent = isNative ? `Lite: per avere tutto serve il nuovo APK ${old?.version}. Cosa manca è scritto qui sopra, in Aggiornamenti.`
+    : 'Lite: nel browser mancano le funzioni che ha solo l’app Android. Sono gli avvisi puntuali anche ad app chiusa, le notifiche delle altre app con regole, cronologia e tasto "Apri", e i file del telefono da sfogliare, rinominare e spostare.';
+  $('version').textContent = `Versione ${shownVersion()}${apk ? `, APK ${apk.version}` : ''}`;
   renderApk();
   $('web-note').hidden = isNative;
   $('about').textContent = isNative ? 'I dati restano sul telefono. Se usi il backup di Google, Android può includere i todo.' : 'I tuoi dati restano su questo dispositivo.';
