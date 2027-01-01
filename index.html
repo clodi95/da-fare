@@ -22,6 +22,8 @@
   <symbol id="i-left" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-right" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11.2v5M12 7.8v.1"/></g></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
   <symbol id="i-todo" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.6 2.6 4.9-5.4"/></g></symbol>
   <symbol id="i-dossier" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
   <symbol id="i-calendario" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10.5h16M8.5 3.5v4M15.5 3.5v4"/></g></symbol>
@@ -444,6 +446,8 @@
           <p class="small">Puoi scrivere anche "frase esatta", -parola da escludere, *.pdf oppure est:pdf,docx.</p>
           <button id="q-reset" class="chip" type="button">Togli i filtri</button>
         </details>
+        <label class="switch"><span>Mostra file nascosti</span><input id="q-hidden" type="checkbox" role="switch"></label>
+        <p id="q-hidden-note" class="small" role="status" hidden></p>
       </div>
       <div id="sea-bars">
         <div class="bar"><span><button id="sea-up" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg><span id="sea-up-text"></span></button></span><button id="sea-mk" class="text" type="button" hidden>Nuova cartella</button></div>
@@ -469,8 +473,8 @@
 </dialog>
 <dialog id="grid" aria-labelledby="grid-title">
   <form id="grid-form" method="dialog">
-    <h2 id="grid-title" tabindex="-1"></h2>
-    <p class="small">Tocca un file per togliere o rimettere la spunta. Tieni premuto per vederlo grande.</p>
+    <div class="grid-head"><h2 id="grid-title" tabindex="-1"></h2><button id="grid-less" class="round" type="button" aria-label="File più piccoli"><svg aria-hidden="true"><use href="#i-minus"/></svg></button><button id="grid-more" class="round" type="button" aria-label="File più grandi"><svg aria-hidden="true"><use href="#i-plus"/></svg></button></div>
+    <p class="small">Tocca un file per togliere o rimettere la spunta. Tieni premuto per vederlo grande. Con due dita cambi la dimensione.</p>
     <ul id="grid-list"></ul>
     <div class="actions"><button id="grid-name" class="text" type="button">Rinomina</button><button id="grid-del" class="text danger" type="button">Elimina</button><button id="grid-end" class="primary" type="submit">Fine</button></div>
   </form>
@@ -503,9 +507,11 @@
     <label id="peek-mark"><input id="peek-on" class="tick" type="checkbox" aria-label="Seleziona questo file"></label>
     <p id="peek-name"></p>
     <form id="peek-rename" hidden><input id="peek-new" type="text" maxlength="60" autocomplete="off" enterkeyhint="done" aria-label="Nuovo nome"><span id="peek-ext"></span><button class="chip" type="submit">Salva</button></form>
+    <button id="peek-more" class="round" type="button" aria-label="Dettagli" aria-expanded="false" aria-controls="peek-info"><svg aria-hidden="true"><use href="#i-info"/></svg></button>
     <button id="peek-close" class="round" type="button" aria-label="Chiudi l'anteprima"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
   </div>
   <div id="peek-body" tabindex="-1"></div>
+  <dl id="peek-info" tabindex="-1" hidden></dl>
   <div id="peek-did" hidden><span id="peek-did-text" role="status"></span><button id="peek-undo" class="text" type="button" hidden>Annulla</button></div>
   <div class="peek-foot small">
     <button id="peek-prev" class="round" type="button" aria-label="File precedente"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
