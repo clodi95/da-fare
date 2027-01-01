@@ -52,7 +52,7 @@ export const active = (q, f) => !!(q.all.length || q.not.length || q.like.length
 const extOf = (name) => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i + 1) : ''; };
 const wordStart = (s, i) => i === 0 || !/[\p{L}\p{N}]/u.test(s[i - 1]);
 
-// f: { kind, lib, from, to (secondi), min, max (byte), sort: '' | 'time' | 'size' | 'name' }. Conta tutto, restituisce i primi `limit`.
+// f: { kind, lib, from, to (secondi), min, max (byte), visible (niente file nascosti), sort: '' | 'time' | 'size' | 'name' }. Conta tutto, restituisce i primi `limit`.
 export function search(libs, q, f = {}, limit = 100) {
   const found = [], keys = [], kind = KINDS[f.kind]?.[1], dirsOnly = f.kind === 'dir';
   const seek = [...q.all, q.hint ?? ''].reduce((a, b) => (b.length > a.length ? b : a), '');
@@ -73,6 +73,7 @@ export function search(libs, q, f = {}, limit = 100) {
       const s = size[i], t = time[i];
       if ((onlyFiles && s < 0) || (dirsOnly && s >= 0) || (f.from && t < f.from) || (f.to && t >= f.to) || (f.min && s < f.min) || (f.max && s > f.max)) continue;
       const line = hay.slice(hat[i], hat[i + 1] - 1);
+      if (f.visible && line.includes('/.')) continue;
       if (q.all.length > 1 && !q.all.every((w) => line.includes(w))) continue;
       if (q.not.some((w) => line.includes(w))) continue;
       const name = line.slice(line.lastIndexOf('/') + 1);

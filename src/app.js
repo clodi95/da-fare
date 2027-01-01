@@ -22,6 +22,10 @@ import * as N from './arrivals.js';
 import * as R from './bulk.js';
 import * as O from './origin.js';
 import { outdated } from './apk.js';
+import { droppable } from './drop.js';
+import { exifIn, shotText, sizeIn } from './exif.js';
+import { zoomable } from './zoom.js';
+import { nearest, resizable, sizeOf } from './pinch.js';
 
 const isNative = Capacitor.isNativePlatform();
 const $ = (id) => document.getElementById(id);
@@ -1080,6 +1084,7 @@ async function checkOriginals() {
     if (D.state.error || !D.state.ready) return skip('Non riesco a leggere i file del telefono', mine);
     for (const f of mine) {
       if (!D.mounted(f.src.path)) { skip('La scheda SD non c’è', [f]); continue; }
+      if (D.isHidden(f.src.path) && !(hiddenOn() && D.state.hidden)) { skip('È tra i file nascosti, che ora non si leggono', [f]); continue; }
       try { await judge(f, D.find(f.src.path), () => D.read(f.src.path)); } catch (e) { console.warn(e); skip('Non riesco a leggere i file del telefono', [f]); }
     }
   };
@@ -1216,16 +1221,33 @@ const gridEye = new IntersectionObserver((list) => {
   for (const { target, isIntersecting } of list) {
     if (!isIntersecting) continue;
     gridEye.unobserve(target);
-    const { key, source } = target.item;
-    if (!tiles.has(key)) tiles.set(key, K.tile(source).then((r) => (r instanceof Blob ? URL.createObjectURL(r) : { text: r })).catch((e) => { if (gridOf) console.warn(e); return null; }));
+    const { source } = target.item, side = sharp, key = `${target.item.key} ${side}`;
+    if (!tiles.has(key)) tiles.set(key, K.tile(source, side).then((r) => (r instanceof Blob ? URL.createObjectURL(r) : { text: r })).catch((e) => { if (gridOf) console.warn(e); return null; }));
     tiles.get(key).then((r) => {
-      if (!r || !target.isConnected || (typeof r !== 'string' && r.text === null)) return;
+      if (!r || !target.isConnected || target.side > side || (typeof r !== 'string' && r.text === null)) return;
       const n = typeof r === 'string' ? el('img') : el('pre', '', r.text || 'Vuoto');
       if (n.tagName === 'IMG') { n.alt = ''; n.src = r; }
+      target.side = side;
       target.replaceChildren(n);
     });
   }
 }, { root: grid, rootMargin: '50% 0px' });
+let sharp = 400; // lato delle miniature: di più quando le caselle sono larghe
+const gridSize = resizable(grid, $('grid-list'), {
+  // Le colonne scelte valgono a schermo dritto: girandolo, le caselle restano grandi più o meno uguali.
+  start: (w) => { const size = Number(localStorage.getItem('griglia')) || 168; return nearest(w, size, 1); },
+  changed: (n, auto) => {
+    const list = $('grid-list'), size = sizeOf(list.clientWidth, n), was = sharp;
+    if (!auto) localStorage.setItem('griglia', Math.round(size));
+    list.classList.toggle('tight', size < 100);
+    sharp = size * devicePixelRatio > 600 ? 1000 : 400;
+    if (sharp > was) for (const v of list.querySelectorAll('.view:has(img)')) { gridEye.unobserve(v); gridEye.observe(v); }
+    const can = gridSize?.limits();
+    if (can) { $('grid-more').disabled = !can.bigger; $('grid-less').disabled = !can.smaller; }
+  },
+});
+$('grid-more').onclick = () => gridSize.step(1);
+$('grid-less').onclick = () => gridSize.step(-1);
 function openGrid(g) {
   gridOf = g;
   drawGrid();
@@ -1241,8 +1263,10 @@ function drawGrid() {
     v.append(el('span', '', A.ext(x.name)));
     v.item = { key: x.source.key + x.source.name, source: x.source };
     i.type = 'checkbox';
+    i.setAttribute('aria-label', x.name);
     i.checked = !!x.on;
     i.onchange = () => { gridOf.toggle(x.key, i.checked); countGrid(); };
+    l.title = x.name;
     l.append(v, el('span', 'name', x.name), i);
     peeks.set(l, x.source);
     gridEye.observe(v);
@@ -1378,7 +1402,63 @@ function openPeek({ src, row }) {
   peekDid('');
   showPeek();
 }
+const zoom = zoomable($('peek-body'), { image: () => $('peek-body').querySelector(':scope > img') });
+// Giù chiude i dettagli, se sono aperti, altrimenti l'anteprima. Su li apre.
+droppable($('peek'), $('peek-body'), { can: () => !zoom.busy() && !infoOpen, close: () => peek.close(), up: () => { if (!zoom.busy()) showInfo(true); } });
+let infoOpen = false;
+$('peek-more').onclick = () => showInfo(!infoOpen);
+function showInfo(on) {
+  infoOpen = on;
+  $('peek-more').setAttribute('aria-expanded', on);
+  $('peek-info').hidden = !on;
+  zoom.reset(); // lo spazio per l'immagine cambia
+  if (!on) return void $('peek-info').replaceChildren();
+  $('peek-info').animate([{ transform: 'translateY(40%)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 160, easing: 'ease-out' });
+  $('peek-info').scrollTop = 0;
+  drawInfo();
+}
+{ // un dito verso il basso li richiude
+  let y = null;
+  const from = (e) => { y = infoOpen && !zoom.busy() && e.touches.length === 1 && !($('peek-info').contains(e.target) && $('peek-info').scrollTop > 0) && !($('peek-body').contains(e.target) && $('peek-body').scrollTop > 0) ? [e.touches[0].clientX, e.touches[0].clientY] : null; };
+  peek.addEventListener('touchstart', from, { passive: true });
+  peek.addEventListener('touchmove', (e) => { if (y && e.touches[0].clientY > y[1] && e.cancelable && Math.abs(e.touches[0].clientX - y[0]) < e.touches[0].clientY - y[1]) e.preventDefault(); }, { passive: false });
+  peek.addEventListener('touchend', (e) => { const t = e.changedTouches[0]; if (y && t.clientY - y[1] > 50 && t.clientY - y[1] > 1.5 * Math.abs(t.clientX - y[0])) showInfo(false); y = null; });
+}
+async function drawInfo() {
+  const src = peekList[peekAt], run = peekRun, f = src.file, o = src.origin, when = (ms) => new Date(ms).toLocaleString('it-IT', { dateStyle: 'long', timeStyle: 'short' });
+  const draw = (x = {}, px = null) => {
+    const rel = f && folders.find((d) => d.id === f.folder), rows = [
+      ['Nome', src.name],
+      ['Tipo', A.ext(src.name) + (src.type && src.type !== 'application/octet-stream' ? `, ${src.type}` : '')],
+      ['Dimensione', A.fmtSize(src.size)],
+      ['Risoluzione', px && `${px[0]} × ${px[1]}${px[0] * px[1] >= 1e6 ? ` (${(px[0] * px[1] / 1e6).toLocaleString('it-IT', { maximumFractionDigits: 1 })} megapixel)` : ''}`],
+      ['Scattata', x.taken && when(x.taken)], ['Fotocamera', x.camera], ['Obiettivo', x.lens], ['Scatto', shotText(x)],
+      ['Luogo', x.place && (() => { const t = x.place.map((v) => v.toFixed(5)).join(', '); return isNative ? Object.assign(el('a', '', `${t} (apri nelle mappe)`), { href: `geo:${x.place}?q=${x.place}` }) : t; })()],
+      ['Modificato', o?.time ? when(o.time * 1000) : f?.src?.time ? when(f.src.time * 1000) : null],
+      ['Aggiunto', f?.addedAt && when(f.addedAt)],
+      ['Dove', o ? o.where : rel ? [F.pathOf(folders, rel.id), ...(f.dir ? [f.dir] : [])].join(' / ') : f && 'Nessuna relazione'],
+      ['Todo', f?.todo && byId(f.todo)?.title],
+      ['Originale', f?.src && `${f.src.repo === D.ID ? 'Telefono' : `Seafile${libOf(f.src.repo) ? ` (${libOf(f.src.repo).name})` : ''}`}: ${f.src.path}`],
+    ];
+    $('peek-info').replaceChildren(...rows.filter(([, v]) => v).flatMap(([k, v]) => { const d = el('dd'); d.append(v); return [el('dt', '', k), d]; }));
+  };
+  draw();
+  if (K.kindOf(src) !== 'image') return;
+  try {
+    const b = new Uint8Array(await (await src.head(Math.min(src.size, 2 ** 18))).arrayBuffer()), x = exifIn(b), px = sizeIn(b);
+    if (run === peekRun && infoOpen) draw(x, px && x.turned ? px.toReversed() : px);
+  } catch (e) { console.warn(e); } // senza rete restano le altre righe
+}
+// Una miniatura già pronta dello stesso file, da mostrare mentre arriva l'immagine.
+async function quickOf(src) {
+  const now = (p) => p && Promise.race([p, new Promise((ok) => setTimeout(ok, 0))]), id = src.key + src.name;
+  for (const p of [tiles.get(`${id} 1000`), tiles.get(`${id} 400`), icons.get(src.key)]) { const u = await now(p); if (typeof u === 'string') return u; }
+  if (src.file?.shot) return img.thumbUrl(src.file.id);
+  const b = await src.mini?.();
+  return b && URL.createObjectURL(b);
+}
 function clearPeek() {
+  zoom.reset();
   peekRun++;
   unwatch?.();
   unwatch = null;
@@ -1398,6 +1478,15 @@ async function showPeek() {
   $('peek-ask').hidden = true;
   drawPeek();
   if (!peek.open) { peek.showModal(); $('peek-body').focus({ preventScroll: true }); }
+  if (infoOpen) drawInfo();
+  if (K.kindOf(src) === 'image' && !src.big) quickOf(src).then((u) => {
+    if (!u || run !== peekRun || $('peek-body').firstChild) return;
+    const d = el('div', 'quick'), i = el('img');
+    i.alt = '';
+    i.src = u;
+    d.append(i);
+    $('peek-body').append(d);
+  }).catch(() => {});
   try {
     const { node, note, watch } = await K.load(src, peekWidth());
     if (run !== peekRun) return;
@@ -1409,6 +1498,7 @@ async function showPeek() {
   } catch (e) {
     console.warn(e);
     if (run !== peekRun) return;
+    if (!$('peek-body').querySelector('.quick')) $('peek-body').replaceChildren();
     $('peek-note').textContent = e.name === 'PasswordException' ? 'Questo PDF è protetto da una password.' : e.code === 'locked' ? 'Questo file è protetto da una password.' : e.code === 'format' ? 'Questo formato non si può mostrare qui.'
       : e.code ? seaText(e) : 'Non riesco a mostrare questo file.';
   }
@@ -1424,8 +1514,9 @@ $('peek-prev').onclick = () => stepPeek(-1);
 $('peek-next').onclick = () => stepPeek(1);
 $('peek-close').onclick = () => peek.close();
 peek.onclick = (e) => { if (e.target === peek) peek.close(); };
-peek.onclose = () => { clearPeek(); peekList = []; if (gridOf) drawGrid(); };
+peek.onclose = () => { showInfo(false); clearPeek(); peekList = []; if (gridOf) drawGrid(); };
 peek.onkeydown = (e) => {
+  if (!e.target.matches('#peek-new, video') && ['+', '-'].includes(e.key)) return zoom.by(e.key === '+' ? 1.5 : 1 / 1.5);
   if (e.target.matches('#peek-new, video') || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
   e.preventDefault();
   stepPeek(e.key === 'ArrowLeft' ? -1 : 1);
@@ -1436,7 +1527,7 @@ $('peek-body').onpointerup = (e) => {
   if (!swipe) return;
   const x = e.clientX - swipe[0], y = e.clientY - swipe[1];
   swipe = null;
-  if (Math.abs(x) > 50 && Math.abs(x) > 2 * Math.abs(y)) stepPeek(x < 0 ? 1 : -1);
+  if (!zoom.busy() && Math.abs(x) > 50 && Math.abs(x) > 2 * Math.abs(y)) stepPeek(x < 0 ? 1 : -1);
 };
 $('peek-body').onpointercancel = () => { swipe = null; };
 
@@ -3137,7 +3228,7 @@ async function showDest(next) {
     else {
       if (next.at.id === D.ID) await D.look(next.dir).catch(console.warn);
       const all = next.at.id === D.ID ? D.folder(next.dir) : await S.folder(next.at.id, next.dir);
-      list = all.filter((x) => x.dir).map((x) => ({ name: x.name, to: { at: next.at, dir: `${next.dir}${x.name}/` } }));
+      list = all.filter((x) => x.dir && (hiddenOn() || !x.name.startsWith('.'))).map((x) => ({ name: x.name, to: { at: next.at, dir: `${next.dir}${x.name}/` } }));
     }
   } catch (e) {
     if (run !== destRun) return;
@@ -3244,7 +3335,7 @@ function originalSource(at, full, x) {
   return {
     ...base, ...(phone && K.kindOf(x) !== 'text' && x.size > 150 * 2 ** 20 && { big: true }),
     origin: {
-      at, key: `${at.id}${full}`,
+      at, time: x.time, key: `${at.id}${full}`,
       pick: () => pickOf(at, full, x),
       where: phone ? place : `Seafile (${place})`,
       ready: () => !phone || D.state.edit,
@@ -3306,8 +3397,33 @@ function seaFile(at, full, x, name, where) {
   return li;
 }
 const inPlace = (x) => [x.library, ...x.folder.split('/').filter(Boolean)].join(' / ');
+// File e cartelle che cominciano con un punto, sul telefono e su Seafile.
+const hiddenOn = () => localStorage.getItem('nascosti') === 'si';
+$('q-hidden').checked = hiddenOn();
+if (D.available) D.showHidden(hiddenOn());
+$('q-hidden').onchange = () => {
+  const on = $('q-hidden').checked;
+  localStorage.setItem('nascosti', on ? 'si' : 'no');
+  const inside = !on && repo && D.isHidden(path); // si era dentro una cartella nascosta
+  if (inside) path = '/';
+  if (D.available) { D.showHidden(on).catch(console.warn); if (place === 'phone' && path !== TRASH) D.look(path).catch(console.warn); }
+  if (place === 'phone') shownList = phoneList(path);
+  if ($('sea-list').dataset.found && !(inside && place === 'sea')) searchSea(true);
+  else if (inside && place === 'sea') browse({ repo, path });
+  else renderSea(shownList);
+  hiddenNote();
+};
+function hiddenNote() {
+  const on = hiddenOn() && D.state.granted, old_ = on && !D.state.hidden;
+  $('q-hidden-note').textContent = old_ ? 'Per vedere quelli del telefono serve l’APK 1.24.0. Su Seafile si vedono già.' : 'Cerco i file nascosti del telefono…';
+  $('q-hidden-note').hidden = !(old_ || (on && D.state.looking));
+}
 function renderSea(list) {
   shownList = list;
+  hiddenNote();
+  const full = list.length;
+  if (!hiddenOn() && repo && path !== TRASH) list = list.filter((x) => !x.name.startsWith('.'));
+  const less = full - list.length;
   delete $('sea-list').dataset.found;
   const phone = place !== 'sea', gate = phone && !(D.available && D.state.granted), top = phone ? path === '/' : !repo;
   $('sea-title').textContent = phone && top ? 'Aggiungi file' : !repo ? 'Librerie Seafile' : path === '/' ? repo.name : path === TRASH ? 'Eliminati da qui' : path.split('/').at(-2);
@@ -3320,9 +3436,9 @@ function renderSea(list) {
   $('sea-pick').textContent = isNative ? 'Scegli con il selettore di Android' : 'Scegli dal dispositivo';
   $('sea-pick').className = gate && !D.available ? 'primary' : 'chip';
   const wait = phone && !gate && (place === 'recent' ? !list.length : true) && !D.state.ready && !D.state.error;
-  $('sea-empty').textContent = wait ? 'Leggo i file del telefono…' : phone && D.state.error ? 'Non riesco a leggere i file del telefono.' : 'Qui non c’è niente.';
+  $('sea-empty').textContent = wait ? 'Leggo i file del telefono…' : phone && D.state.error ? 'Non riesco a leggere i file del telefono.' : less ? 'Qui ci sono solo file nascosti.' : 'Qui non c’è niente.';
   $('sea-empty').hidden = list.length > 0 || gate;
-  $('sea-found').textContent = '';
+  $('sea-found').textContent = less ? (less === 1 ? '1 elemento nascosto' : `${less} elementi nascosti`) : '';
   $('sea-more').hidden = true;
   $('sea-list').replaceChildren(...list.map((x) => (path === TRASH ? binRow(x) : place === 'recent' && !repo ? seaFile(PHONE, x.path, x, el('span', '', x.name), inPlace(x))
     : !repo ? seaDir(x.name, x.encrypted && 'Cifrata', { repo: x, path: '/' })
@@ -3351,7 +3467,7 @@ function countFilters() {
 const daySeconds = (v, add = 0) => { if (!v) return 0; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d + add).getTime() / 1000; };
 function searchSea(keep) {
   if (!keep) limit = 100;
-  const q = Q.parse($('sea-find').value), f = { kind: $('q-kind').value, lib: $('q-lib').value, sort: $('q-sort').value, from: daySeconds($('q-from').value), to: daySeconds($('q-to').value, 1), ...SIZES[$('q-size').value] };
+  const q = Q.parse($('sea-find').value), f = { kind: $('q-kind').value, lib: $('q-lib').value, sort: $('q-sort').value, from: daySeconds($('q-from').value), to: daySeconds($('q-to').value, 1), ...SIZES[$('q-size').value], visible: !hiddenOn() };
   countFilters();
   if (!Q.active(q, f)) { if ($('sea-list').dataset.found) renderSea(shownList); return; }
   const { total, items: found } = Q.search([...D.libs(), ...X.all()], q, f, limit), items = found.filter((x) => !gone.has(x.lib + x.path));

@@ -30,6 +30,11 @@ import com.getcapacitor.annotation.PermissionCallback;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,7 +47,7 @@ import java.util.concurrent.Executors;
 public class DeviceFilesPlugin extends Plugin {
 
     private static final Uri FILES = MediaStore.Files.getContentUri("external");
-    private final ExecutorService lists = Executors.newSingleThreadExecutor(), thumbs = Executors.newFixedThreadPool(3), transfers = Executors.newSingleThreadExecutor();
+    private final ExecutorService lists = Executors.newSingleThreadExecutor(), thumbs = Executors.newFixedThreadPool(3), transfers = Executors.newSingleThreadExecutor(), walks = Executors.newSingleThreadExecutor();
 
     private boolean granted() {
         return Build.VERSION.SDK_INT >= 30 ? Environment.isExternalStorageManager() : getPermissionState("files") == PermissionState.GRANTED;
@@ -50,7 +55,7 @@ public class DeviceFilesPlugin extends Plugin {
 
     @PluginMethod
     public void state(PluginCall call) {
-        call.resolve(new JSObject().put("granted", granted()).put("edit", true).put("move", true).put("trash", Build.VERSION.SDK_INT >= 30));
+        call.resolve(new JSObject().put("granted", granted()).put("edit", true).put("move", true).put("hidden", true).put("trash", Build.VERSION.SDK_INT >= 30));
     }
 
     @PluginMethod
@@ -120,6 +125,55 @@ public class DeviceFilesPlugin extends Plugin {
         return out.toString();
     }
 
+    /** I file nascosti, che Android non tiene nel suo archivio: si cercano cartella per cartella. Stesse righe di list, senza id. */
+    @PluginMethod
+    public void hidden(PluginCall call) {
+        change(walks, call, () -> {
+            StringBuilder out = new StringBuilder();
+            TreeSet<String> roots = new TreeSet<>();
+            roots.add(Environment.getExternalStorageDirectory().getPath());
+            for (File f : getContext().getExternalFilesDirs(null)) if (f != null && f.getPath().contains("/Android/")) roots.add(f.getPath().substring(0, f.getPath().indexOf("/Android/")));
+            for (String r : roots) hiddenIn(new File(r), out);
+            return new JSObject().put("files", out.toString());
+        });
+    }
+
+    /** Nascosto: il nome, o una delle cartelle sopra, comincia con un punto. Fuori il cestino di Android e i file delle app. */
+    static void hiddenIn(File root, StringBuilder out) throws IOException {
+        int from = root.getPath().length();
+        Files.walkFileTree(root.toPath(), new SimpleFileVisitor<Path>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes a) {
+                String p = dir.toString().substring(from);
+                return p.equals("/Android/data") || p.equals("/Android/obb") ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path f, BasicFileAttributes a) {
+                String path = f.toString(), name = f.getFileName().toString();
+                if (a.isRegularFile() && path.indexOf("/.", from) >= 0 && !bin(name) && path.indexOf('\n') < 0 && path.indexOf('\t') < 0) {
+                    out.append("-1\t").append(a.size()).append('\t').append(a.lastModifiedTime().toMillis() / 1000).append('\t').append(path).append('\n');
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path f, IOException e) {
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path dir, IOException e) {
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    /** I nomi che Android dà ai file eliminati o ancora in arrivo. */
+    private static boolean bin(String name) {
+        return name.startsWith(".trashed-") || name.startsWith(".pending-");
+    }
+
     /** Rinomina un file nella sua cartella, o lo toglie dal cestino. Non sovrascrive mai. */
     @PluginMethod
     public void rename(PluginCall call) {
@@ -176,9 +230,10 @@ public class DeviceFilesPlugin extends Plugin {
     public void dirs(PluginCall call) {
         change(thumbs, call, () -> {
             File dir = file(call.getString("path"));
+            boolean hidden = call.getBoolean("hidden", false);
             JSArray names = new JSArray();
             File[] all = dir.listFiles();
-            if (all != null) for (File f : all) if (!f.getName().startsWith(".") && f.isDirectory()) names.put(f.getName());
+            if (all != null) for (File f : all) if ((hidden || !f.getName().startsWith(".")) && f.isDirectory()) names.put(f.getName());
             return new JSObject().put("names", names);
         });
     }

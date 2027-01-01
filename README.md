@@ -65,6 +65,10 @@ I file di una relazione si organizzano in cartelle (`dirs` nella relazione, `dir
 
 L'anteprima ha gli stessi comandi dell'elenco (seleziona, aggiungi, rinomina, sposta, copia, condividi, elimina), che valgono solo per il file mostrato.
 
+Nell'anteprima un'immagine si ingrandisce con due dita o con il doppio tocco (`src/zoom.js`), un dito verso il basso chiude (`src/drop.js`) e uno verso l'alto mostra i dettagli, con i dati della foto letti dall'inizio del file (`src/exif.js`). Mentre un'immagine arriva si vede la miniatura, se è già pronta. Nella griglia due dita cambiano la dimensione delle caselle (`src/pinch.js`).
+
+"Mostra file nascosti" vale per il telefono (dall'APK 1.24, che li cerca cartella per cartella) e per Seafile: sono quelli con un nome, o una cartella sopra, che comincia con un punto.
+
 I video (`src/video.js`) hanno un tasto play. Quelli sul telefono o già aggiunti partono subito. Per quelli su Seafile un avviso con il peso chiede se guardarli in streaming (il lettore chiede al server solo i pezzi che servono) o scaricarli nella cache, anche sopra i 50 MB. Nell'app lo streaming passa dalla parte nativa (`VideoPlugin`, `RemoteVideo`, dall'APK 1.23), perché il WebView blocca i video in `http`: usa la rete del telefono, VPN compresa, e riprende se cade. Le librerie cifrate permettono solo lo scaricamento. I formati che il telefono non sa leggere si aprono con un'altra app.
 
 Dall'anteprima si rinominano ed eliminano anche gli originali, sempre con una conferma prima di eliminare. Su Seafile vanno nel cestino

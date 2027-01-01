@@ -82,6 +82,23 @@ public class DeviceFilesTest {
     }
 
     @Test
+    public void fileNascosti() throws Exception {
+        File root = tmp.newFolder("sd");
+        for (String p : new String[] { "a.txt", ".nota", "Foto/.miniature/x/1.jpg", "Foto/2.jpg", "Foto/.trashed-1800000000-3.jpg", "Android/data/app/.segreto", "Android/media/.ok" }) {
+            File f = new File(root, p);
+            f.getParentFile().mkdirs();
+            java.nio.file.Files.write(f.toPath(), new byte[3]);
+            f.setLastModified(1700000000000L);
+        }
+        StringBuilder out = new StringBuilder();
+        DeviceFilesPlugin.hiddenIn(root, out);
+        String[] got = out.toString().split("\n");
+        java.util.Arrays.sort(got);
+        String at = "-1\t3\t1700000000\t" + root.getPath();
+        assertArrayEquals(new String[] { at + "/.nota", at + "/Android/media/.ok", at + "/Foto/.miniature/x/1.jpg" }, got);
+    }
+
+    @Test
     public void miniaturaDalFile() throws Exception {
         File f = tmp.newFile("a.png");
         try (FileOutputStream o = new FileOutputStream(f)) {

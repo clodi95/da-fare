@@ -379,3 +379,17 @@ test('promemoria a parte dalla scadenza', () => {
   assert.deepEqual([done.due - t.due, done.nudge.at - w.nudge.at], [7 * M.DAY, 7 * M.DAY]);
   assert.equal(M.applyAction({ ...w, nudge: { ...w.nudge, repeat: { n: 1, unit: 2 } } }, 'done', now).nudge.at, w.nudge.at);
 });
+
+test('dettagli di una foto: dimensioni ed EXIF', async () => {
+  const { exifIn, sizeIn, shotText } = await import('../src/exif.js');
+  // TIFF piccolo: modello, orientamento, scatto e luogo
+  const b = Buffer.alloc(400), e = (at, tag, type, n, v) => { b.writeUInt16LE(tag, at); b.writeUInt16LE(type, at + 2); b.writeUInt32LE(n, at + 4); if (type === 3) b.writeUInt16LE(v, at + 8); else b.writeUInt32LE(v, at + 8); };
+  b.write('II*\0', 0, 'latin1'); b.writeUInt32LE(8, 4); b.writeUInt16LE(5, 8);
+  e(10, 0x10f, 2, 6, 200); e(22, 0x110, 2, 9, 210); e(34, 0x112, 3, 1, 6); e(46, 0x8769, 4, 1, 80); e(58, 0x8825, 4, 1, 140);
+  b.writeUInt16LE(3, 80); e(82, 0x9003, 2, 20, 220); e(94, 0x829d, 5, 1, 240); e(106, 0x829a, 5, 1, 248);
+  b.writeUInt16LE(4, 140); e(142, 1, 2, 2, 0x4e); e(154, 2, 5, 3, 260); e(166, 3, 2, 2, 0x57); e(178, 4, 5, 3, 284);
+  b.write('Prova\0', 200); b.write('Prova X1\0', 210); b.write('2026:05:04 10:20:30\0', 220); [18, 10, 1, 120].forEach((v, i) => b.writeUInt32LE(v, 240 + 4 * i)); [45, 1, 30, 1, 0, 1, 9, 1, 15, 1, 0, 1].forEach((v, i) => b.writeUInt32LE(v, 260 + 4 * i));
+  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1, 1, 0x98]), Buffer.from('Exif\0\0', 'latin1'), b, Buffer.from([0xff, 0xc0, 0, 17, 8, 3, 0, 4, 0, 3, 0, 0, 0, 0, 0, 0, 0])]), u = new Uint8Array(jpg), x = exifIn(u);
+  assert.deepEqual(sizeIn(u), [1024, 768]); assert.equal(x.camera, 'Prova X1'); assert.equal(x.turned, true); assert.equal(x.taken, new Date(2026, 4, 4, 10, 20).getTime()); assert.deepEqual(x.place, [45.5, -9.25]); assert.equal(shotText(x), 'f/1,8, 1/120 s');
+  assert.deepEqual(exifIn(new Uint8Array(100)), {}); assert.doesNotThrow(() => exifIn(u.slice(0, 120))); assert.equal(sizeIn(new Uint8Array(100)), null);
+});

@@ -96,9 +96,23 @@ async function pdf(src, width) {
 async function image(src) {
   const i = new Image();
   i.alt = src.name;
-  const url = URL.createObjectURL(await (src.thumb ? src.thumb().catch(() => src.all()) : src.all()));
+  let small = null;
+  let url = URL.createObjectURL(await (src.thumb ? src.thumb().then((b) => { small = b; return b; }, () => src.all()) : src.all()));
   i.src = url;
   try { await i.decode(); } catch { URL.revokeObjectURL(url); throw Object.assign(new Error('formato'), { code: 'format' }); }
+  // Ingrandendo serve l'originale: la miniatura del server si sgrana.
+  if (small && src.size > small.size && src.size < 40 * 2 ** 20) i.sharpen = () => {
+    i.sharpen = null;
+    src.all().then(async (b) => {
+      const full = URL.createObjectURL(b), probe = new Image();
+      probe.src = full;
+      try { await probe.decode(); } catch { return URL.revokeObjectURL(full); } // formato che il telefono non legge: resta la miniatura
+      URL.revokeObjectURL(url);
+      i.style.width = `${i.offsetWidth}px`; // stessa misura a schermo: cambia solo il dettaglio
+      i.style.height = `${i.offsetHeight}px`;
+      i.src = url = full;
+    }).catch(console.warn);
+  };
   return { node: i, note: '', free: () => URL.revokeObjectURL(url) };
 }
 async function text(src) {
@@ -132,28 +146,29 @@ export function load(src, width) {
 const SIDE = 400;
 let running = 0;
 const queue = [];
-export const tile = (src) => new Promise((ok, no) => { queue.push({ src, ok, no }); pump(); });
+export const tile = (src, side = SIDE) => new Promise((ok, no) => { queue.push({ src, side, ok, no }); pump(); });
 export const dropTiles = () => { for (const q of queue.splice(0)) q.no(new Error('chiusa')); };
 function pump() {
   while (running < 3 && queue.length) {
-    const { src, ok, no } = queue.shift();
+    const { src, side, ok, no } = queue.shift();
     running++;
-    small(src).then(ok, no).finally(() => { running--; pump(); });
+    small(src, side).then(ok, no).finally(() => { running--; pump(); });
   }
 }
 const shrink = (c) => new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('immagine'))), 'image/jpeg', .85));
-async function small(src) {
+async function small(src, side) {
   const kind = src.big && !src.mini ? null : kindOf(src);
   if (kind === 'text') { const b = src.size ? await src.head(1500) : new Blob([]); return decode(await b.arrayBuffer(), src.size > b.size); }
   if (kind === 'pdf') {
-    const p = await pdf(src, SIDE);
+    const p = await pdf(src, side);
     try { return await shrink(p.node.querySelector('canvas')); } finally { p.free(); }
   }
   if (kind === 'doc' || kind === 'sheet') return officeText(src);
   if (kind !== 'image' && kind !== 'video') return null;
-  const b = await (src.mini?.().catch(() => null)) ?? (src.big || kind === 'video' ? null : await src.all());
+  const sharp = side > SIDE && kind === 'image' && !src.big; // casella larga: non basta la miniatura
+  const b = await (sharp ? src.thumb?.().catch(() => null) : src.mini?.().catch(() => null)) ?? (src.big || kind === 'video' ? null : await src.all());
   if (!b) return null;
-  const whole = await createImageBitmap(b), k = Math.min(1, SIDE / Math.max(whole.width, whole.height)), c = document.createElement('canvas');
+  const whole = await createImageBitmap(b), k = Math.min(1, side / Math.max(whole.width, whole.height)), c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(whole.width * k));
   c.height = Math.max(1, Math.round(whole.height * k));
   const x = c.getContext('2d');

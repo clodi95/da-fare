@@ -7,8 +7,10 @@ import { typeOf } from './seafile.js';
 export const ID = 'telefono', NAME = 'Telefono';
 export const available = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('DeviceFiles');
 const plugin = available ? registerPlugin('DeviceFiles') : null;
-export const state = { granted: false, ready: false, error: false, edit: false, trash: false, move: false }; // edit: dall'APK 1.17, move: dall'1.19
+export const state = { granted: false, ready: false, error: false, edit: false, trash: false, move: false, hidden: false, looking: false }; // hidden: dall'APK 1.24; // edit: dall'APK 1.17, move: dall'1.19
 let all = [];
+let secret = false; // si mostrano anche i file nascosti
+export const isHidden = (path) => path.includes('/.');
 let lib = null, folders = new Map(), ids = new Map(), recent = [], root = '', token = null, running = null, listener = () => {};
 export const onChange = (f) => { listener = f; };
 export const libs = () => (lib ? [lib] : []);
@@ -42,10 +44,11 @@ export function group(list) {
   return dirs;
 }
 const item = (f) => { const cut = f.path.lastIndexOf('/') + 1; return { lib: ID, library: NAME, path: f.path, folder: f.path.slice(0, cut), name: f.path.slice(cut), dir: false, size: f.size, time: f.time }; };
-const remember = (list) => { recent = list.slice(0, 60).map(item); };
+const remember = (list) => { recent = list.filter((f) => !isHidden(f.path)).slice(0, 60).map(item); }; // tra i recenti niente cache e miniature
 
 let version = 0, edits = 0;
 function index(list) {
+  if (!secret) list = list.filter((f) => !isHidden(f.path));
   all = list;
   ids = new Map(list.map((f) => [f.path, f.id]));
   folders = group(list);
@@ -121,7 +124,7 @@ export const send = async (path, url, dir) => (await remote(plugin.send({ path: 
 const empty = new Map();
 export async function look(path) {
   if (!state.move) return;
-  const { names } = await plugin.dirs({ path: absolute(path, root) }), had = (empty.get(path) ?? []).join('/');
+  const { names } = await plugin.dirs({ path: absolute(path, root), hidden: secret }), had = (empty.get(path) ?? []).join('/');
   empty.set(path, names.filter((n) => path !== '/' || n !== 'Android'));
   if (empty.get(path).join('/') !== had) listener();
 }
@@ -145,7 +148,7 @@ export const mounted = (path) => !path.startsWith('/Scheda SD ') || folders.has(
 export const refresh = () => (running ??= (async () => {
   try {
     const s = await plugin.state();
-    Object.assign(state, { granted: s.granted, edit: !!s.edit, trash: !!s.trash, move: !!s.move });
+    Object.assign(state, { granted: s.granted, edit: !!s.edit, trash: !!s.trash, move: !!s.move, hidden: !!s.hidden });
     if (!state.granted) { lib = token = null; recent = []; folders = new Map(); ids = new Map(); state.ready = false; return listener(); }
     listener();
     if (!lib) { // subito gli ultimi file, poi tutto il resto
@@ -161,14 +164,30 @@ export const refresh = () => (running ??= (async () => {
     do { await batching; n = edits; r = await plugin.list({ known: token }); } while (n !== edits || batching); // un elenco letto prima di una modifica è già vecchio
     if (!r.same) {
       root = r.root;
-      index(parse(r.files, root));
+      index([...parse(r.files, root), ...all.filter((f) => isHidden(f.path))].sort((a, b) => b.time - a.time));
       token = r.token ?? null;
+    }
+    if (secret && state.hidden) {
+      state.ready = state.looking = true;
+      listener();
+      do { await batching; n = edits; r = await plugin.hidden(); } while (n !== edits || batching);
+      if (secret) index([...all.filter((f) => !isHidden(f.path)), ...parse(r.files, root)].sort((a, b) => b.time - a.time));
     }
     state.ready = true;
     state.error = false;
   } catch (e) { console.warn(e); state.error = true; }
+  state.looking = false;
   listener();
 })().finally(() => { running = null; }));
+export async function showHidden(on) {
+  if (secret === on) return;
+  secret = on;
+  empty.clear();
+  if (!available || !lib) return;
+  if (!on) { index(all); return listener(); }
+  await running;
+  await refresh();
+}
 export const ask = () => plugin.ask();
 
 const byName = (a, b) => a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' });
