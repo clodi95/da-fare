@@ -18,6 +18,12 @@ La PWA mostra l'avviso se è aperta, altrimenti alla riapertura. Le due versioni
 Todo, Relazioni (con la rubrica), Calendario (todo per giorno di scadenza) e Impostazioni: tema, notifiche, copia dei dati.
 La copia è un file `.dafare` con todo, relazioni, rubrica, immagini e file allegati, e passa i dati tra PWA e app Android.
 
+## Inviami una notifica
+
+Un promemoria (`todo.nudge`) con un momento e una ripetizione suoi, indipendente dalla scadenza. Android non ripete da solo ogni frequenza,
+quindi l'app programma le prossime 30 volte e le rinnova ogni volta che si apre. Si annulla quando il todo è fatto o eliminato.
+In un todo ricorrente il promemoria singolo resta alla stessa distanza dalla nuova scadenza.
+
 ## Relazioni e rubrica
 
 Un todo può stare in una relazione o in una sua sottorelazione. In Todo si filtra l'elenco. Eliminare una relazione non elimina i todo.

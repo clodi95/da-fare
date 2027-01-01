@@ -85,6 +85,7 @@ export async function unpack(file) {
     })),
     ...(num(t.due) != null && Number.isInteger(t.repeat?.n) && t.repeat.n > 0 && t.repeat.n < 1000 && [2, 3, 4, 5].includes(t.repeat.unit)
       && { repeat: { n: t.repeat.n, unit: t.repeat.unit, from: num(t.repeat.from) ?? t.due } }),
+    ...(num(t.nudge?.at) != null && { nudge: { at: t.nudge.at, repeat: Number.isInteger(t.nudge.repeat?.n) && t.nudge.repeat.n > 0 && t.nudge.repeat.n < 1000 && [2, 3, 4, 5].includes(t.nudge.repeat.unit) ? { n: t.nudge.repeat.n, unit: t.nudge.repeat.unit } : null, snooze: num(t.nudge.snooze), notified: num(t.nudge.notified) } }),
     ...(t.proposed === true && { proposed: true }),
     ...(t.mail && typeof t.mail === 'object' && { mail: {
       from: str(t.mail.from, 300), ...(str(t.mail.app, 100) && { app: str(t.mail.app, 100) }), text: str(t.mail.text, 4000) ?? '', link: FAIRMAIL.test(t.mail.link) ? t.mail.link : null,

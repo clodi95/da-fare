@@ -272,7 +272,7 @@
       <p id="mail-text"></p>
       <a id="mail-link" target="_blank" rel="noreferrer">Apri in FairEmail</a>
     </details>
-    <fieldset>
+    <fieldset id="due-set">
       <legend>Scadenza</legend>
       <div class="wheels">
         <span>Tra</span>
@@ -304,6 +304,8 @@
       <p id="att-note" class="small" hidden></p>
     </div>
     <label class="switch"><span>Tieni tra le notifiche</span><input id="f-pin" type="checkbox" role="switch"></label>
+    <label class="switch"><span>Inviami una notifica</span><input id="f-nudge" type="checkbox" role="switch"></label>
+    <div id="nudge-box" hidden></div>
     <p id="error" role="alert" hidden></p>
     <div class="actions">
       <button id="delete" class="text danger" type="button">Elimina</button>

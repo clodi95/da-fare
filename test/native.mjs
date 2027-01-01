@@ -69,13 +69,25 @@ const spin = async (n, unit) => { for (const [id, i] of [['w-num', n], ['w-unit'
 const st = () => p.evaluate(() => ({ shown: [...shown.values()], pending: [...pending.values()], pins: JSON.parse(calls.filter((c) => c.m === 'set').at(-1)?.o.value ?? '[]') }));
 const until = async (f, m) => { for (let i = 0; i < 40; i++) { const s = await st(); if (f(s)) return s; await p.waitForTimeout(100); } assert.fail(m + JSON.stringify(await st())); };
 await p.goto(`http://localhost:${srv.address().port}/`); await p.waitForSelector('.empty');
+const shot = (n) => process.argv[2] && p.screenshot({ path: `${process.argv[2]}/${n}.png` });
+// "Inviami una notifica": momento suo, senza scadenza
+const nudges = () => p.evaluate(() => [...pending.values()].filter((n) => n.actionTypeId === 'nudge').sort((a, b) => a.schedule.at < b.schedule.at ? -1 : 1)), nudgesAre = async (n) => { for (let i = 0; i < 60; i++) { if ((await nudges()).length === n) return nudges(); await p.waitForTimeout(50); } assert.fail(`promemoria: ${(await nudges()).length} invece di ${n}`); };
+const nspin = async (n, unit) => { for (const [id, i] of [['n-w-num', n], ['n-w-unit', unit]]) { await p.evaluate(([id, i]) => { const w = document.getElementById(id); w.scrollTop = i * w.firstChild.offsetHeight; }, [id, i]); await p.waitForFunction(([id, i]) => document.getElementById(id).getAttribute('aria-valuenow') === String(i), [id, i]); } };
+await p.click('#add'); await p.fill('#f-title', 'Chiamare Anna'); await p.check('#f-nudge'); await p.click('#save'); assert.match(await p.textContent('#error'), /Scegli quando/); await nspin(2, 1); assert.match(await p.textContent('#n-hint'), /^Notifica .*\.$/); assert.equal(await p.inputValue('#f-date'), ''); await shot('promemoria'); await p.click('#save');
+const [nudge] = await nudgesAre(1); assert.equal(nudge.body, 'Promemoria'); assert.ok(nudge.id < 0 && Math.abs(new Date(nudge.schedule.at) - Date.now() - 72e5) < 61e3); assert.match(await p.textContent('.row'), /Notifica (oggi|domani) alle/);
+// rinominare non lo sposta; "Tra 10 minuti" lo rimanda; ripetuto si programma in anticipo; spento o fatto si annulla
+await p.click('.title'); assert.ok(await p.isChecked('#f-nudge')); await p.fill('#f-title', 'Chiamare Anna B'); await p.click('#save'); await p.waitForFunction(() => [...pending.values()].some((n) => n.title === 'Chiamare Anna B')); assert.equal((await nudgesAre(1))[0].schedule.at, nudge.schedule.at);
+await p.evaluate((n) => cb.localNotificationActionPerformed({ actionId: 'later', notification: n }), nudge); assert.ok(Math.abs(new Date((await nudgesAre(2))[0].schedule.at) - Date.now() - 6e5) < 5e3);
+await p.click('.title'); await p.selectOption('#n-f-repeat', '1-3'); await p.click('#save'); { const l = await nudgesAre(30); assert.equal(Math.round((new Date(l[1].schedule.at) - new Date(l[0].schedule.at)) / 864e5), 7); } assert.match(await p.textContent('.row'), /poi ogni settimana/); await shot('promemoria-elenco');
+await p.click('.check'); await nudgesAre(0); await p.click('#undo'); await nudgesAre(30); await p.click('.title'); await p.uncheck('#f-nudge'); assert.equal(await p.isVisible('#nudge-box'), false); await p.click('#save'); await nudgesAre(0);
+await p.click('.title'); await p.click('#delete'); await p.waitForSelector('.empty'); await p.evaluate(() => { calls.length = calls.findIndex((c) => c.m === 'registerActionTypes') + 1; });
 await p.click('#add'); await p.fill('#f-title', 'Comprare il latte'); await spin(1, 1); await p.check('#f-pin');
 assert.match(await p.textContent('#hint'), /^Avviso [^,]*\.$/);
 await p.click('.primary');
 let s = await until((s) => s.shown.length === 1 && s.pending.length === 1 && s.pins.length === 1, 'fissa + scadenza ');
 const types = await p.evaluate(() => calls.find((c) => c.m === 'registerActionTypes').o.types);
 await mkdir('android/app/src/test/resources', { recursive: true });
-await writeFile('android/app/src/test/resources/payloads.json', JSON.stringify({ types, pin: s.shown[0], reminder: s.pending[0] }, null, 2) + '\n');
+await writeFile('android/app/src/test/resources/payloads.json', JSON.stringify({ types, pin: s.shown[0], reminder: s.pending[0], nudge }, null, 2) + '\n');
 const fire = (n, actionId) => p.evaluate(([n, actionId]) => { shown.delete(n.id); cb.localNotificationActionPerformed({ actionId, notification: n }); }, [n, actionId]);
 const [pin, rem] = [s.shown[0], s.pending[0]];
 await fire(pin, 'tap'); await until((s) => s.shown.length === 1, 'tocco: deve tornare ');
@@ -126,7 +138,6 @@ const shares = () => p.evaluate(() => calls.filter((c) => c.m === 'share').lengt
 await p.evaluate(() => { noApp = true; }); await p.click('.file-main'); await p.waitForFunction((n) => calls.filter((c) => c.m === 'share').length > n, n0);
 await p.evaluate(() => cb.backButton({})); assert.equal(await p.textContent('#heading'), 'Relazioni'); await p.evaluate(() => cb.backButton({})); assert.equal(await p.isVisible('#v-todo'), true);
 // notifiche delle altre app: permesso, elenco, un tocco, scheda, regole
-const shot = (n) => process.argv[2] && p.screenshot({ path: `${process.argv[2]}/${n}.png` });
 const called = (m) => p.waitForFunction((m) => calls.some((c) => c.m === m), m);
 const arrive = (...items) => p.evaluate((items) => { arr.items.push(...items.map((i) => ({ app: 'Posta', pkg: 'x.posta', at: Date.now(), ...i }))); cb.change({}); }, items);
 await p.click('#tabs [data-view=impostazioni]'); await p.click('#r-on'); await called('openAccess'); assert.equal(await p.isVisible('#r-help'), true); await p.locator('#reading').scrollIntoViewIfNeeded(); await shot('arrivi-permesso');

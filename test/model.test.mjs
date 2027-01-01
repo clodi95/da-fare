@@ -361,3 +361,21 @@ test('todo nati da notifiche prima della 1.22', () => {
   assert.equal(N.guessSource(t, [], [...apps, { pkg: 'q', name: 'Posta' }]), null);
   assert.equal(N.guessSource(t, [], []), null);
 });
+
+test('promemoria a parte dalla scadenza', () => {
+  const t = T({ nid: 1e9, due: now + 5 * M.DAY, nudge: { at: now + M.HOUR, repeat: null, snooze: null, notified: null } });
+  assert.deepEqual(M.nudgeTimes(t, now).map((x) => x.at), [now + M.HOUR]);
+  assert.equal(M.remindAt(t), t.due); // la scadenza avvisa lo stesso
+  assert.ok(M.nudgeIds(t).every((i) => i < 0 && i > -(2 ** 31)) && new Set(M.nudgeIds(t)).size === 33);
+  assert.deepEqual([M.nextNudge({ ...t, done: true }, now), M.nextNudge({ ...t, proposed: true }, now), M.lastNudge(t, now), M.lastNudge(t, now + M.DAY)], [null, null, null, now + M.HOUR]);
+  const later = M.applyAction({ ...t, nudge: { ...t.nudge, at: now } }, 'later', now);
+  assert.deepEqual([later.nudge.snooze, later.snooze, M.nextNudge(later, now), M.lastNudge(later, now + M.HOUR)], [now + 10 * M.MIN, null, now + 10 * M.MIN, now + 10 * M.MIN]);
+  // ripetuto: id stabili anche quando passa il tempo, e il 31 resta l'ultimo del mese
+  const r = { ...t, nudge: { ...t.nudge, at: new Date(2027, 0, 31, 9).getTime(), repeat: { n: 1, unit: 4 } } }, a = M.nudgeTimes(r, now), b = M.nudgeTimes(r, a[1].at);
+  assert.deepEqual([a.length, b[0], new Date(a[1].at).getDate(), new Date(a[2].at).getDate()], [30, a[2], 28, 31]);
+  assert.equal(M.lastNudge(r, a[2].at + 1), a[2].at);
+  // todo ricorrente: il promemoria singolo segue la scadenza, quello ripetuto no
+  const w = { ...t, repeat: { n: 1, unit: 3, from: t.due }, nudge: { ...t.nudge, at: t.due - 2 * M.DAY } }, done = M.applyAction(w, 'done', now);
+  assert.deepEqual([done.due - t.due, done.nudge.at - w.nudge.at], [7 * M.DAY, 7 * M.DAY]);
+  assert.equal(M.applyAction({ ...w, nudge: { ...w.nudge, repeat: { n: 1, unit: 2 } } }, 'done', now).nudge.at, w.nudge.at);
+});

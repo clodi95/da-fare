@@ -33,14 +33,14 @@ public class NotificationsTest {
     Application app;
     NotificationManager nm;
     NotificationStorage storage;
-    LocalNotification pin, reminder;
+    LocalNotification pin, reminder, nudge;
     JSONObject pinJson;
 
     @Before
     public void setUp() throws Exception {
         app = RuntimeEnvironment.getApplication();
         nm = app.getSystemService(NotificationManager.class);
-        for (String c : new String[] { "scadenze", "fissati" }) nm.createNotificationChannel(new NotificationChannel(c, c, 4));
+        for (String c : new String[] { "scadenze", "fissati", "promemoria" }) nm.createNotificationChannel(new NotificationChannel(c, c, 4));
         storage = new NotificationStorage(app);
         String raw = new String(getClass().getResourceAsStream("/payloads.json").readAllBytes(), StandardCharsets.UTF_8);
         JSObject all = new JSObject(raw);
@@ -50,6 +50,9 @@ public class NotificationsTest {
         r.getJSONObject("schedule").put("at", "2099-01-02T08:30:00.000Z");
         pin = LocalNotification.Companion.buildNotificationFromJSObject(JSObject.fromJSONObject(pinJson));
         reminder = LocalNotification.Companion.buildNotificationFromJSObject(JSObject.fromJSONObject(r));
+        JSONObject u = all.getJSONObject("nudge");
+        u.getJSONObject("schedule").put("at", "2099-01-03T08:30:00.000Z");
+        nudge = LocalNotification.Companion.buildNotificationFromJSObject(JSObject.fromJSONObject(u));
         ShadowAlarmManager.setCanScheduleExactAlarms(true);
     }
 
@@ -89,6 +92,21 @@ public class NotificationsTest {
         Notification n = shadowOf(nm).getNotification(reminder.getId());
         assertEquals("Comprare il latte", n.extras.getString(Notification.EXTRA_TITLE));
         assertEquals("scadenze", n.getChannelId());
+        assertEquals("Tra 10 minuti", n.actions[1].title.toString());
+    }
+
+    @Test
+    public void promemoria() {
+        // Id negativo: il plugin deve accettarlo, e tenerlo distinto dall'avviso di scadenza, anche dopo un riavvio.
+        storage.appendNotifications(List.of(reminder, nudge));
+        new LocalNotificationRestoreReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
+        assertEquals(2, alarms().getScheduledAlarms().size());
+        ShadowAlarmManager.ScheduledAlarm a = alarms().getScheduledAlarms().stream().filter((x) -> x.getTriggerAtMs() == java.time.Instant.parse("2099-01-03T08:30:00Z").toEpochMilli()).findFirst().get();
+        new TimedNotificationPublisher().onReceive(app, shadowOf(a.operation).getSavedIntent());
+        assertTrue(nudge.getId() < 0);
+        Notification n = shadowOf(nm).getNotification(nudge.getId());
+        assertEquals("Chiamare Anna", n.extras.getString(Notification.EXTRA_TITLE));
+        assertEquals("promemoria", n.getChannelId());
         assertEquals("Tra 10 minuti", n.actions[1].title.toString());
     }
 

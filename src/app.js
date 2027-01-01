@@ -87,6 +87,14 @@ async function syncAll() {
 async function checkDue() {
   if (isNative || !reg || !(await allowed())) return;
   for (const t of todos) {
+    const at = M.lastNudge(t);
+    if (at == null || at <= (t.nudge.notified ?? 0)) continue;
+    const next = { ...t, nudge: { ...t.nudge, notified: at } };
+    await db.put(next);
+    todos = todos.map((x) => (x.id === t.id ? next : x));
+    await web.showNudge(reg, next);
+  }
+  for (const t of todos) {
     const at = M.remindAt(t);
     if (at == null || at > Date.now() || t.notified === at) continue;
     const next = { ...t, notified: at };
@@ -228,6 +236,8 @@ function row(t) {
     main.append(c);
   }
   if (t.snooze > Date.now()) main.append(el('span', 'due', `Rimandato alle ${M.fmtTime(t.snooze)}`));
+  const nudgeAt = M.nextNudge(t);
+  if (nudgeAt) main.append(el('span', 'due', `Notifica ${M.fmtDue(nudgeAt)}${t.nudge.repeat ? `, poi ${M.fmtRepeat(t.nudge.repeat).toLowerCase()}` : ''}`));
   if (sourceOf(t.mail) && !t.done) main.append(el('span', 'due', sourceOf(t.mail)));
   const nFiles = t.done ? 0 : filesOf(t).length;
   if (nFiles) {
@@ -2367,6 +2377,7 @@ function openSheet(t = null) {
   $('delete').hidden = !t;
   setDue(t?.due ?? null);
   setRepeat(t?.repeat ?? null);
+  setNudge(t);
   renderFolderSelect(t ? t.folder : shownFolder());
   steps = [...(t?.steps ?? [])];
   $('path').hidden = !t || !!t.proposed;
@@ -2381,6 +2392,7 @@ function openSheet(t = null) {
   renderAtts();
   sheet.showModal();
   resetWheels(); // una rotella nascosta non può scorrere
+  nudge_.resetWheels();
   if (t) $('sheet-title').focus(); else $('f-title').focus();
 }
 function renderSteps() {
@@ -3597,64 +3609,95 @@ function showImages(blobs, index) {
 viewer.onclose = () => { $('slides').replaceChildren(); urls.forEach((u) => URL.revokeObjectURL(u)); urls = []; };
 $('close-viewer').onclick = () => viewer.close();
 
-// Rotelle "Tra n unità". Il numero 0 ("–") vuol dire che non si usano.
-const wNum = wheel($('w-num'), ['–', ...Array.from({ length: 60 }, (_, i) => i + 1)], onWheel);
-const wUnit = wheel($('w-unit'), M.UNITS.map((u) => u[1]), onWheel);
-const DAYS = 2;
-function onWheel() {
-  wUnit.relabel(M.UNITS.map((u) => u[wNum.value === 1 ? 0 : 1]));
-  fillDue(wNum.value ? M.dueIn(wNum.value, wUnit.value) : wheelUsed ? null : M.parseDue($('f-date').value, $('f-time').value));
-  wheelUsed = wNum.value > 0;
+// I comandi per scegliere un momento: rotelle, data, ora e ripetizione. Uno per la scadenza e uno, con gli stessi
+// elementi e "n-" davanti agli id, per "Inviami una notifica". Il numero 0 ("–") della rotella vuol dire che non si usa.
+function whenPicker(pre, hintOf) {
+  const g = (id) => $(pre + id), DAYS = 2, names = (k) => M.UNITS.map((u) => u[k]);
+  let used = false;
+  const num = wheel(g('w-num'), ['–', ...Array.from({ length: 60 }, (_, i) => i + 1)], onWheel), unit = wheel(g('w-unit'), names(1), onWheel);
+  const typed = () => M.parseDue(g('f-date').value, g('f-time').value);
+  function onWheel() {
+    unit.relabel(names(num.value === 1 ? 0 : 1));
+    fill(num.value ? M.dueIn(num.value, unit.value) : used ? null : typed());
+    used = num.value > 0;
+  }
+  function resetWheels() {
+    used = false;
+    num.set(0);
+    unit.set(DAYS);
+    unit.relabel(names(1));
+  }
+  function fill(ms) {
+    g('f-date').value = ms ? M.toDateInput(ms) : '';
+    g('f-time').value = ms ? M.toTimeInput(ms) : '';
+    hint();
+  }
+  const set = (ms) => { resetWheels(); fill(ms); };
+  // Con le rotelle conta da adesso, cioè da quando si salva.
+  const read = () => (num.value ? M.dueIn(num.value, unit.value) : typed());
+  const hint = () => { const at = read(); g('clear-due').hidden = at == null; g('hint').textContent = hintOf(at); };
+  // Ripeti: le frequenze comuni, oppure "Ogni n unità".
+  g('f-rep-unit').replaceChildren(...[2, 3, 4, 5].map((u) => new Option(M.UNITS[u][1], u)));
+  const custom = () => { g('rep-custom').hidden = g('f-repeat').value !== 'x'; };
+  function setRepeat(r) {
+    g('f-repeat').value = !r ? '' : r.n === 1 ? `1-${r.unit}` : 'x';
+    g('f-rep-n').value = r?.n ?? 2;
+    g('f-rep-unit').value = r?.unit ?? 3;
+    custom();
+  }
+  function readRepeat() {
+    const v = g('f-repeat').value;
+    if (!v) return null;
+    const [n, u] = v === 'x' ? [Math.min(999, Math.max(1, Math.round(+g('f-rep-n').value) || 1)), +g('f-rep-unit').value] : v.split('-').map(Number);
+    return { n, unit: u };
+  }
+  g('f-date').oninput = g('f-time').oninput = () => { resetWheels(); hint(); };
+  g('clear-due').onclick = () => { set(null); setRepeat(null); };
+  g('f-repeat').onchange = () => {
+    custom();
+    const r = readRepeat();
+    // Una ricorrenza parte da una data: se manca, propongo la prima volta.
+    if (r && read() == null) fill(M.dueIn(r.n, r.unit));
+  };
+  return { set, fill, read, setRepeat, readRepeat, resetWheels };
 }
-let wheelUsed = false;
-function resetWheels() {
-  wheelUsed = false;
-  wNum.set(0);
-  wUnit.set(DAYS);
-  wUnit.relabel(M.UNITS.map((u) => u[1]));
+const late = 'Quest’ora è già passata: non arriverà nessun avviso.', onlyOpen = isNative ? '.' : ', solo se l’app è aperta. Con l’app Android arriva sempre.';
+const due_ = whenPicker('', (at) => (at == null ? '' : at <= Date.now() ? late : `Avviso ${M.fmtDue(at)}${onlyOpen}`));
+const { set: setDue, fill: fillDue, read: readDue, setRepeat, readRepeat, resetWheels } = due_;
+{
+  const c = $('due-set').cloneNode(true);
+  for (const n of [c, ...c.querySelectorAll('[id]')]) n.id = `n-${n.id}`;
+  c.querySelector('legend').textContent = 'Quando avvisarti';
+  c.querySelector('#n-clear-due').textContent = 'Azzera';
+  $('nudge-box').append(c);
 }
-function setDue(ms) {
-  resetWheels();
-  fillDue(ms);
+const nudge_ = whenPicker('n-', (at) => (at == null ? 'Scegli quando. Non cambia la scadenza.' : at <= Date.now() ? late : `Notifica ${M.fmtDue(at)}${onlyOpen}`));
+let nudgeShown = null; // come si vedeva aprendo la scheda: se non cambia, resta quella di prima
+function setNudge(t) {
+  const at = t && M.nextNudge({ ...t, done: false, proposed: false, nudge: t.nudge && { ...t.nudge, snooze: null } }), on = at != null;
+  nudgeShown = on ? { at, repeat: t.nudge.repeat } : null;
+  $('f-nudge').checked = on;
+  $('nudge-box').hidden = !on;
+  nudge_.set(at);
+  nudge_.setRepeat(on ? t.nudge.repeat : null);
 }
-function fillDue(ms) {
-  $('f-date').value = ms ? M.toDateInput(ms) : '';
-  $('f-time').value = ms ? M.toTimeInput(ms) : '';
-  dueHint();
-}
-// Con le rotelle conta da adesso, cioè da quando si salva.
-const readDue = () => wNum.value ? M.dueIn(wNum.value, wUnit.value) : M.parseDue($('f-date').value, $('f-time').value);
-function dueHint() {
-  const due = readDue();
-  $('clear-due').hidden = due == null;
-  $('hint').textContent = due == null ? ''
-    : due <= Date.now() ? 'Quest’ora è già passata: non arriverà nessun avviso.'
-    : isNative ? `Avviso ${M.fmtDue(due)}.`
-    : `Avviso ${M.fmtDue(due)}, solo se l’app è aperta. Con l’app Android arriva sempre.`;
-}
-$('f-date').oninput = $('f-time').oninput = () => { resetWheels(); dueHint(); };
-$('clear-due').onclick = () => { setDue(null); setRepeat(null); };
-// Ripeti: le frequenze comuni, oppure "Ogni n unità".
-$('f-rep-unit').replaceChildren(...[2, 3, 4, 5].map((u) => new Option(M.UNITS[u][1], u)));
-function setRepeat(r) {
-  const key = r ? `1-${r.unit}` : '';
-  $('f-repeat').value = !r ? '' : r.n === 1 ? key : 'x';
-  $('f-rep-n').value = r?.n ?? 2;
-  $('f-rep-unit').value = r?.unit ?? 3;
-  $('rep-custom').hidden = $('f-repeat').value !== 'x';
-}
-function readRepeat() {
-  const v = $('f-repeat').value;
-  if (!v) return null;
-  const [n, unit] = v === 'x' ? [Math.min(999, Math.max(1, Math.round(+$('f-rep-n').value) || 1)), +$('f-rep-unit').value] : v.split('-').map(Number);
-  return { n, unit };
-}
-$('f-repeat').onchange = () => {
-  $('rep-custom').hidden = $('f-repeat').value !== 'x';
-  const r = readRepeat();
-  // Una ricorrenza parte da una data: se manca, propongo la prima volta.
-  if (r && readDue() == null) fillDue(M.dueIn(r.n, r.unit));
+$('f-nudge').onchange = () => {
+  $('nudge-box').hidden = !$('f-nudge').checked;
+  if (!$('f-nudge').checked) return;
+  nudge_.set(nudge_.read()); // una rotella nascosta non può scorrere
+  $('nudge-box').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 };
+// null = nessuno, { error } se manca il momento, altrimenti il promemoria da salvare.
+function readNudge(cur) {
+  if (!$('f-nudge').checked) return null;
+  const repeat = nudge_.readRepeat(), at = nudge_.read(), was = nudgeShown;
+  const same = (a, b) => (a?.n ?? 0) === (b?.n ?? 0) && a?.unit === b?.unit;
+  // I campi arrivano al minuto.
+  if (cur?.nudge && was && at != null && Math.floor(at / M.MIN) === Math.floor(was.at / M.MIN) && same(repeat, was.repeat)) return cur.nudge;
+  if (at == null) return { error: 'Scegli quando inviarti la notifica, oppure spegni "Inviami una notifica".' };
+  if (at <= Date.now() && !repeat) return { error: 'L’ora della notifica è già passata. Scegline una futura.' };
+  return { at, repeat, snooze: null, notified: at <= Date.now() ? Date.now() : null };
+}
 $('add').onclick = () => {
   if (view === 'dossier' && area === 'people' && !inside) return openPerson();
   openSheet();
@@ -3681,15 +3724,17 @@ $('form').onsubmit = async (e) => {
     await adding;
     const rep = readRepeat(), due = readDue() ?? (rep ? M.dueIn(rep.n, rep.unit) : null), pinned = $('f-pin').checked, folder = $('f-folder').value || null;
     const extra = fresh.filter((i) => shots.includes(i.id)), images = [...shots];
-    if (pinned || due > Date.now()) await ensurePermission();
     // Rileggo lo stato attuale: nel frattempo una notifica può averlo cambiato.
-    const cur = editing && (byId(editing.id) ?? editing);
+    const now_ = () => editing && (byId(editing.id) ?? editing), nudge = readNudge(now_());
+    if (nudge?.error) { sheetError(nudge.error); return void $('nudge-box').scrollIntoView({ block: 'center' }); }
+    if (pinned || due > Date.now() || nudge) await ensurePermission();
+    const cur = now_();
     const moved = cur && cur.due !== due;
     const same = cur?.repeat && !moved && rep && rep.n === cur.repeat.n && rep.unit === cur.repeat.unit;
     const repeat = same ? cur.repeat : rep && { ...rep, from: due };
     const t = cur
-      ? { ...(cur.proposed ? confirmed(cur) : cur), title, due, repeat, pinned, images, steps, folder, ...(moved && { snooze: null, notified: null }) }
-      : { ...M.newTodo({ title, due, pinned }), repeat, images, folder };
+      ? { ...(cur.proposed ? confirmed(cur) : cur), title, due, repeat, pinned, nudge, images, steps, folder, ...(moved && { snooze: null, notified: null }) }
+      : { ...M.newTodo({ title, due, pinned }), repeat, nudge, images, folder };
     const added = freshFiles.filter((n) => atts.some((f) => f.id === n.meta.id));
     const metas = [...added.map((n) => ({ ...left(n.meta, t), todo: t.id })),
       ...extra.map((i) => ({ ...left(A.ofImage(i, Date.now(), i.name), t), todo: t.id })),
@@ -3723,7 +3768,7 @@ const onAction = (id, action) => serial(async () => {
     render();
     await native.sync(next, todos);
     if (action === 'done') toast(doneText(next), () => save(t));
-    if (action === 'snooze') toast('Te lo ricordo tra 10 minuti');
+    if (action === 'snooze' || action === 'later') toast('Te lo ricordo tra 10 minuti');
   } else {
     // Android toglie la notifica quando la tocchi: se è fissata va rimessa.
     await native.reconcile(todos);

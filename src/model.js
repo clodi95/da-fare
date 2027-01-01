@@ -15,6 +15,40 @@ export function newTodo({ title, due = null, pinned = false }, now = Date.now())
 
 export const pinId = (t) => t.nid * 2;
 export const remId = (t) => t.nid * 2 + 1;
+// Promemoria a parte ("Inviami una notifica"): id negativi, uno per volta programmata. Il resto della divisione fa sì
+// che la stessa volta abbia sempre lo stesso id; l'ultimo è per "Tra 10 minuti".
+const SLOTS = 32;
+const nudgeId = (t, k) => -(t.nid * 2 + k);
+export const nudgeIds = (t) => Array.from({ length: SLOTS + 1 }, (_, k) => nudgeId(t, k));
+/* t.nudge: { at, repeat: { n, unit } o null, snooze, notified }. Indipendente dalla scadenza.
+   Le prossime volte, al massimo max: Android non ripete da solo "ogni 2 settimane", quindi si programmano in anticipo. */
+export function nudgeTimes(t, now = Date.now(), max = 30) {
+  const u = t.nudge, out = [];
+  if (!u || t.done || t.proposed) return out;
+  if (u.snooze > now) out.push({ id: nudgeId(t, SLOTS), at: u.snooze });
+  if (!u.repeat) return u.at > now ? [...out, { id: nudgeId(t, 0), at: u.at }] : out;
+  for (let k = 0; k < 20000 && out.length < Math.min(max, SLOTS - 2); k++) {
+    const at = addTime(u.at, u.repeat.n * k, u.repeat.unit);
+    if (at > now) out.push({ id: nudgeId(t, k % SLOTS), at });
+  }
+  return out;
+}
+export const nextNudge = (t, now = Date.now()) => nudgeTimes(t, now, 1).map((x) => x.at).sort((a, b) => a - b)[0] ?? null;
+// (solo browser) L'ultima volta già arrivata.
+export function lastNudge(t, now = Date.now()) {
+  const u = t.nudge;
+  if (!u || t.done || t.proposed) return null;
+  let last = u.at <= now ? u.at : null;
+  if (u.repeat) for (let k = 1; k < 20000; k++) { const at = addTime(u.at, u.repeat.n * k, u.repeat.unit); if (at > now) break; last = at; }
+  return u.snooze <= now && u.snooze > (last ?? 0) ? u.snooze : last;
+}
+// Todo ricorrente fatto: un promemoria singolo resta alla stessa distanza dalla scadenza; uno che si ripete va avanti da solo.
+function moveNudge(u, from, to, now) {
+  if (!u) return {};
+  const at = u.repeat ? u.at : addTime(u.at, Math.round((dayStart(to) - dayStart(from)) / DAY), 2);
+  return { nudge: { ...u, at, snooze: null, notified: u.repeat ? u.notified ?? null : at <= now ? at : null } };
+}
+
 export const remindAt = (t) => (t.done ? null : t.snooze ?? t.due);
 
 export function applyAction(t, action, now = Date.now()) {
@@ -22,10 +56,12 @@ export function applyAction(t, action, now = Date.now()) {
     // Ricorrente: resta da fare, con la scadenza successiva. Il percorso ricorda le ultime 30 volte.
     const done = [...(t.steps ?? []), { id: crypto.randomUUID(), at: now, kind: 'done', text: t.title }];
     const extra = done.filter((s) => s.kind === 'done').slice(0, -30);
-    return { ...t, due: nextDue(t, now), snooze: null, notified: null, steps: done.filter((s) => !extra.includes(s)) };
+    const due = nextDue(t, now);
+    return { ...t, ...moveNudge(t.nudge, t.due, due, now), due, snooze: null, notified: null, steps: done.filter((s) => !extra.includes(s)) };
   }
   if (action === 'done') return { ...t, done: true, doneAt: now, snooze: null };
   if (action === 'snooze') return { ...t, snooze: now + 10 * MIN };
+  if (action === 'later' && t.nudge) return { ...t, nudge: { ...t.nudge, snooze: now + 10 * MIN } };
   if (action === 'unpin') return { ...t, pinned: false };
   return t;
 }
