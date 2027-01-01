@@ -200,7 +200,7 @@ test('ricerca nei file', () => {
   assert.deepEqual(Q.marks('Così è', ['cosi']), [['Così', true], [' è', false]]);
 });
 test('anteprima: tipo e lettere accentate', () => {
-  assert.deepEqual(['a.PDF', 'b.jpeg', 'c.txt', 'd.docx', 'e'].map((name) => kindOf({ name })), ['pdf', 'image', 'text', null, null]); assert.equal(kindOf({ name: 'x', type: 'text/x' }), 'text');
+  assert.deepEqual(['a.PDF', 'b.jpeg', 'c.txt', 'd.docx', 'e'].map((name) => kindOf({ name })), ['pdf', 'image', 'text', 'doc', null]); assert.equal(kindOf({ name: 'x', type: 'text/x' }), 'text');
   const b = new TextEncoder().encode('perché'); assert.equal(decode(b), 'perché'); assert.equal(decode(b.slice(0, -1), true), 'perch'); assert.equal(decode(Uint8Array.of(0xe9, 0x20)), 'é ');
 });
 test('colori delle relazioni', () => {
@@ -259,4 +259,31 @@ test('provenienza: al suo posto, spostato, vecchio, conteso', () => {
   assert.deepEqual([...r.seen], [['ok', 1]]);
   assert.deepEqual(r.lost.map((l) => [l.f.id, l.list.map((c) => c.path)]), [['mosso', ['/dir/x.txt', '/dir/c.txt']], ['c', ['/dir/c.txt', '/dir/x.txt']]]);
   assert.equal(O.clean({ repo: 'L', path: 'x' }), null);
+});
+
+import * as W from '../src/office.js';
+import { readFile as file_ } from 'node:fs/promises';
+const office_ = async (n) => { const b = new Blob([await file_(new URL(`./office/${n}`, import.meta.url))]); return W.read({ size: b.size, all: async () => b }); };
+test('Word ed Excel, nuovi e vecchi', async () => {
+  for (const n of ['lettera.docx', 'lettera.doc']) {
+    const { blocks, cut } = await office_(n), flat = blocks.map((b) => (b.t === 'table' ? b.rows : b.runs.map((r) => r.s).join('')));
+    assert.deepEqual(flat, ['Contratto di affitto', 'Parti', 'Il locatore Mario & figli affitta <tutto> perché sì.', 'uno', 'due', [['r0c0 è', 'r0c1 è', 'r0c2 è'], ['r1c0 è', 'r1c1 è', 'r1c2 è']], 'Dopo la tabella'], n);
+    assert.equal(cut, false);
+  }
+  const { blocks } = await office_('lettera.docx'); assert.equal(blocks[0].h, 1); assert.equal(blocks[3].li, 0); assert.deepEqual(blocks[2].runs[1], { s: 'Mario & figli', b: true });
+  for (const n of ['spese.xlsx', 'spese.xls']) {
+    const { sheets } = await office_(n); assert.deepEqual(sheets.map((s) => s.name), ['Spese 2026', 'Altro']); // quello nascosto non si mostra
+    const { rows } = await sheets[0].open(); assert.deepEqual(rows[1].map((c) => c.s), ['05/03/2026', 'Gas è & luce', '1.234,50 €', '25%', 'VERO', '2469'], n); assert.equal(rows[4][2].s, '0,3'); assert.equal(rows[4][0], null);
+    assert.equal((await sheets[1].open()).rows[1][1].s, '02/01/2026 03:04');
+  }
+  await assert.rejects(W.read({ size: 4, all: async () => new Blob(['\0\0\0\0']) }), { code: 'format' });
+  for (let i = 0; i < 300; i++) { // file rovinati: un errore, mai un blocco
+    const b = new Uint8Array(await file_(new URL(`./office/${['lettera.docx', 'lettera.doc', 'spese.xls', 'spese.xlsx'][i % 4]}`, import.meta.url)));
+    for (let k = 0; k < 12; k++) b[(i * 7919 + k * k * 104729) % b.length] = (i * 31 + k * 17) & 255;
+    const r = await W.read({ size: b.length, all: async () => new Blob([b.subarray(0, i % 3 ? b.length : b.length - i * 9)]) }).catch((e) => e); if (r.sheets) for (const s of r.sheets) await s.open().catch(() => {});
+  }
+});
+test('numeri come in Excel', () => {
+  assert.deepEqual([W.show(1234.5), W.show(0.1 + 0.2), W.show(-5, 1), W.show(0.256, 10), W.show(46086.75, 22), W.show(0.5, 20), W.show(1.5, 200, '[h]:mm'), W.show(3, 200, '"n. "0'), W.show(1, 14, '', true), W.show(12, 201, '[$CHF] #,##0.00')],
+    ['1234,5', '0,3', '-5', '25,60%', '05/03/2026 18:00', '12:00', '36:00', '3', '02/01/1904', '12,00 CHF']);
 });

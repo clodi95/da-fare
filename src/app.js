@@ -877,7 +877,7 @@ async function showPeek() {
   } catch (e) {
     console.warn(e);
     if (run !== peekRun) return;
-    $('peek-note').textContent = e.name === 'PasswordException' ? 'Questo PDF è protetto da una password.' : e.code === 'format' ? 'Questo formato non si può mostrare qui.'
+    $('peek-note').textContent = e.name === 'PasswordException' ? 'Questo PDF è protetto da una password.' : e.code === 'locked' ? 'Questo file è protetto da una password.' : e.code === 'format' ? 'Questo formato non si può mostrare qui.'
       : e.code ? seaText(e) : 'Non riesco a mostrare questo file.';
   }
 }

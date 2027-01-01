@@ -1,18 +1,14 @@
+import { decode } from './text.js';
+import { officeOf, draw as office, text as officeText } from './office.js';
+export { decode };
 // Anteprima lampo: si tiene premuto un file. Si comincia a leggere appena il dito si ferma, prima ancora di mostrare qualcosa.
 // Una fonte è { key, name, type, size, thumb?(), all(), head(n), range?(da, a) }: per i file lontani si scarica solo il necessario.
 const TEXT = /\.(txt|md|markdown|csv|tsv|log|json|xml|html?|css|js|mjs|ts|py|java|c|h|cpp|sh|ini|conf|cfg|ya?ml|toml|srt|vtt|tex|sql|vcf|ics|eml|gpx|kml)$/i;
 const IMAGE = /\.(jpe?g|png|gif|webp|avif|bmp|svg|heic|heif)$/i;
 export const kindOf = ({ name, type = '' }) => (type === 'application/pdf' || /\.pdf$/i.test(name) ? 'pdf'
-  : /^image\//.test(type) || IMAGE.test(name) ? 'image' : /^text\//.test(type) || TEXT.test(name) ? 'text' : null);
+  : /^image\//.test(type) || IMAGE.test(name) ? 'image' : /^text\//.test(type) || TEXT.test(name) ? 'text' : officeOf(name));
 
 const HEAD = 48 * 1024, WHOLE = 1.5 * 2 ** 20, CHUNK = 128 * 1024;
-export function decode(buffer, cut = false) {
-  const b = new Uint8Array(buffer);
-  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
-  if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
-  // stream: il testo può essere tagliato a metà di una lettera.
-  try { return new TextDecoder('utf-8', { fatal: true }).decode(b, { stream: cut }); } catch { return new TextDecoder('windows-1252').decode(b); }
-}
 
 let lib = null, worker = null;
 const pdfjs = () => (lib ??= import(new URL('pdf/pdf.js', document.baseURI).href).then((m) => {
@@ -119,7 +115,7 @@ const kept = new Map(); // le ultime anteprime: riaprirle è immediato
 export function load(src, width) {
   const had = kept.get(src.key);
   if (had) { kept.delete(src.key); kept.set(src.key, had); return had; }
-  const kind = src.big ? null : kindOf(src), p = kind === 'pdf' ? pdf(src, width) : kind === 'image' ? image(src) : kind === 'text' ? text(src) : none(src);
+  const kind = src.big ? null : kindOf(src), p = kind === 'pdf' ? pdf(src, width) : kind === 'image' ? image(src) : kind === 'text' ? text(src) : kind ? office(src) : none(src);
   kept.set(src.key, p);
   p.catch(() => kept.delete(src.key));
   if (kept.size > 12) {
@@ -151,6 +147,7 @@ async function small(src) {
     const p = await pdf(src, SIDE);
     try { return await shrink(p.node.querySelector('canvas')); } finally { p.free(); }
   }
+  if (kind === 'doc' || kind === 'sheet') return officeText(src);
   if (kind !== 'image') return null;
   const b = await (src.mini?.().catch(() => null)) ?? (src.big ? null : await src.all());
   if (!b) return null;

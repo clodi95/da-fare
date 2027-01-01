@@ -386,3 +386,18 @@ button:disabled { opacity: .45; cursor: default; }
 #bulk-list .new { font-weight: 650; }
 #bulk-busy:empty, #bulk-text:empty { display: none; }
 #bulk-go.late { background: var(--late); color: var(--panel); }
+
+/* anteprima di Word ed Excel */
+.office { padding: .75rem 1rem 1.5rem; font-size: .95rem; line-height: 1.45; overflow-wrap: anywhere; }
+.office p { min-height: .7em; margin: 0 0 .4rem; white-space: pre-wrap; }
+.office h3, .office h4, .office h5, .office h6 { margin: .9rem 0 .4rem; font-size: 1.05rem; line-height: 1.3; }
+.office h3 { font-size: 1.3rem; }
+.office .li { margin-inline-start: 1rem; text-indent: -.9rem; }
+.office .li::before { content: '•'; display: inline-block; width: .9rem; text-indent: 0; }
+.office .scroll { overflow-x: auto; margin: 0 0 .75rem; touch-action: pan-x pan-y; }
+.office table { width: max-content; border-collapse: collapse; font-size: .85rem; }
+.office td { border: 1px solid var(--line); padding: .3rem .5rem; min-width: 2.5rem; max-width: 18rem; vertical-align: top; white-space: pre-wrap; overflow-wrap: break-word; }
+.office .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.office .sheets { display: flex; gap: .4rem; overflow-x: auto; padding-bottom: .75rem; touch-action: pan-x pan-y; }
+.office .sheets .chip { flex: none; }
+.office .sheets [aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }

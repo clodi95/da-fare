@@ -46,6 +46,9 @@ Per elencare i file del telefono serve l'accesso a tutti i file di Android, chie
 Tenendo premuto un file si apre un'anteprima (`src/peek.js`): immagini, testo e pagine dei PDF (pdf.js, caricato solo quando serve).
 Da Seafile si scaricano solo la miniatura o i pezzi necessari.
 
+Word ed Excel, nuovi (docx, xlsx) e vecchi (doc, xls), si vedono senza impaginazione: testo, titoli, elenchi, tabelle e fogli (`src/office.js`,
+senza librerie). Dei file nuovi si leggono solo le parti che servono.
+
 Dall'anteprima si rinominano ed eliminano anche gli originali, sempre con una conferma prima di eliminare. Su Seafile vanno nel cestino
 della libreria; sul telefono nel cestino di Android per 30 giorni (`.trashed-…`), da cui l'app li ripristina. Prima di Android 11 il cestino
 non c'è e l'app lo dice. Le copie già aggiunte all'app restano.
