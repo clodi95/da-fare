@@ -2422,6 +2422,7 @@ function renderSteps() {
   };
   const start = end('start', 'Inizio', editing?.createdAt, steps.find((s) => s.kind === 'goal')?.from);
   const finish = editing?.done ? end('finish', 'Concluso', editing.doneAt) : end('finish todo', 'Da concludere');
+  $('finish').textContent = editing?.done ? 'Riapri' : 'Concluso';
   $('steps').replaceChildren(start, ...steps.map((s) => {
     const li = el('li', s.kind);
     const body = el('div');
@@ -3729,8 +3730,10 @@ sheet.onclick = (e) => { if (e.target === sheet) sheet.close(); };
 $('f-title').onkeydown = (e) => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); }
 };
-$('form').onsubmit = async (e) => {
-  e.preventDefault();
+$('form').onsubmit = (e) => { e.preventDefault(); saveSheet(); };
+// Come la spunta nell'elenco, ma prima tiene le modifiche fatte nella scheda.
+$('finish').onclick = () => saveSheet(true);
+async function saveSheet(finish) {
   commitStep(); // anche se si preme Salva senza "Aggiungi"
   if (stepKind) return; // manca il nuovo obiettivo
   const title = $('f-title').value.trim();
@@ -3742,9 +3745,9 @@ $('form').onsubmit = async (e) => {
     const rep = readRepeat(), due = readDue() ?? (rep ? M.dueIn(rep.n, rep.unit) : null), pinned = $('f-pin').checked, folder = $('f-folder').value || null;
     const extra = fresh.filter((i) => shots.includes(i.id)), images = [...shots];
     // Rileggo lo stato attuale: nel frattempo una notifica può averlo cambiato.
-    const now_ = () => editing && (byId(editing.id) ?? editing), nudge = readNudge(now_());
+    const now_ = () => editing && (byId(editing.id) ?? editing), read = readNudge(now_()), nudge = finish && read?.error ? now_().nudge ?? null : read; // un promemoria scaduto non impedisce di concludere
     if (nudge?.error) { sheetError(nudge.error); return void $('nudge-box').scrollIntoView({ block: 'center' }); }
-    if (pinned || due > Date.now() || nudge) await ensurePermission();
+    if (!finish && (pinned || due > Date.now() || nudge)) await ensurePermission();
     const cur = now_();
     const moved = cur && cur.due !== due;
     const same = cur?.repeat && !moved && rep && rep.n === cur.repeat.n && rep.unit === cur.repeat.unit;
@@ -3752,14 +3755,17 @@ $('form').onsubmit = async (e) => {
     const t = cur
       ? { ...(cur.proposed ? confirmed(cur) : cur), title, due, repeat, pinned, nudge, images, steps, folder, ...(moved && { snooze: null, notified: null }) }
       : { ...M.newTodo({ title, due, pinned }), repeat, nudge, images, folder };
+    const last = !finish ? t : t.done ? { ...t, done: false, doneAt: null } : M.applyAction(t, 'done');
     const added = freshFiles.filter((n) => atts.some((f) => f.id === n.meta.id));
     const metas = [...added.map((n) => ({ ...left(n.meta, t), todo: t.id })),
       ...extra.map((i) => ({ ...left(A.ofImage(i, Date.now(), i.name), t), todo: t.id })),
       ...attached(t).filter((f) => !(f.shot ? images.includes(f.id) : atts.some((x) => x.id === f.id))).map((f) => ({ ...left(f, t), todo: null }))];
-    if (await save(t, extra.map(({ id, full, thumb }) => ({ id, full, thumb })), metas, added.map((n) => ({ id: n.meta.id, blob: n.blob })))) sheet.close();
-    else sheetError('Non salvato: forse lo spazio sul telefono è finito. Togli un allegato e riprova.');
+    if (await save(last, extra.map(({ id, full, thumb }) => ({ id, full, thumb })), metas, added.map((n) => ({ id: n.meta.id, blob: n.blob })))) {
+      sheet.close();
+      if (finish) toast(t.done ? 'Riaperto' : doneText(last), () => save(t));
+    } else sheetError('Non salvato: forse lo spazio sul telefono è finito. Togli un allegato e riprova.');
   } finally { busy = false; }
-};
+}
 sheet.onclose = () => { fresh = []; freshFiles = []; };
 $('delete').onclick = () => {
   const t = byId(editing.id) ?? editing;
