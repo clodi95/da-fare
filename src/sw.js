@@ -27,7 +27,11 @@ self.addEventListener('fetch', (e) => {
     })());
     return;
   }
-  if (r.method !== 'GET' || new URL(r.url).origin !== location.origin) return;
+  const url = new URL(r.url);
+  if (r.method !== 'GET' || url.origin !== location.origin) return;
+  // Solo la pagina dell'app viene dalla cache: un altro indirizzo (app/da-fare.apk, gli aggiornamenti) va alla rete.
+  const root = new URL('./', location.href).pathname, page = url.pathname === root || url.pathname === `${root}index.html`;
+  if (r.mode === 'navigate' ? !page : url.pathname.startsWith(`${root}app/`)) return;
   e.respondWith((async () => {
     const c = await caches.open(CACHE);
     const hit = await c.match(r.mode === 'navigate' ? './' : r, { ignoreSearch: true });

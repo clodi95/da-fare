@@ -114,7 +114,7 @@ Se la versione nuova non parte, torna a quella dentro l'APK. Le modifiche in Jav
 La versione mostrata finisce con `-lite` quando mancano funzioni che richiedono l'APK: nel browser, e nell'app Android con un APK più vecchio di quello richiesto.
 È solo un'etichetta: gli aggiornamenti confrontano `build`.
 
-L'ultimo APK si scarica da https://clodi95.github.io/da-fare/app/da-fare.apk, e dal tasto in Impostazioni.
+L'ultimo APK si scarica da https://raw.githubusercontent.com/clodi95/da-fare/gh-pages/app/da-fare.apk, e dal tasto in Impostazioni. Non dal sito: lì una versione web già aperta (prima della 1.23.1) rispondeva con la sua pagina.
 
 Quando serve un nuovo APK, aggiungi una voce in `src/apk.js`: chi ha quello vecchio vede in Impostazioni cosa gli manca.
 
