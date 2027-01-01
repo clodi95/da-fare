@@ -137,7 +137,7 @@
       </div>
       <div id="r-tools" class="pair" hidden>
         <button id="r-apps" class="chip" type="button">Scegli le app</button>
-        <button id="r-rules" class="chip" type="button">Regole automatiche</button>
+        <button id="r-rules" class="chip" type="button">Regole di filtro</button>
       </div>
       <button id="r-off" class="text" type="button" hidden>Disattiva</button>
     </div>
@@ -268,6 +268,18 @@
     <div class="actions"><button id="close-folders" class="text" type="button">Fine</button></div>
   </form>
 </dialog>
+<dialog id="app-acts" aria-labelledby="acts-title">
+  <form method="dialog">
+    <h2 id="acts-title" tabindex="-1"></h2>
+    <button id="acts-clear" class="chip" type="button"></button>
+    <p class="small">Le toglie da questo elenco. Nella tendina di Android restano.</p>
+    <button id="acts-mute" class="chip" type="button">Escludi questa app</button>
+    <p class="small">Toglie queste e non raccoglie più le prossime, nemmeno per le regole. La riammetti in Impostazioni, da "Scegli le app".</p>
+    <button id="acts-rules" class="chip" type="button"></button>
+    <p class="small">Scegli quali notifiche diventano todo da sole e quali non mostrare.</p>
+    <div class="actions"><button id="acts-close" class="text" type="button">Chiudi</button></div>
+  </form>
+</dialog>
 <dialog id="apps" aria-labelledby="apps-title">
   <form method="dialog">
     <h2 id="apps-title" tabindex="-1">App da leggere</h2>
@@ -279,14 +291,18 @@
 </dialog>
 <dialog id="rules" aria-labelledby="rules-title">
   <form id="rule-form" novalidate>
-    <h2 id="rules-title" tabindex="-1">Regole automatiche</h2>
-    <p class="small">Una notifica che rispetta una regola diventa un todo da sola, quando apri Da fare.</p>
+    <h2 id="rules-title" tabindex="-1">Regole di filtro</h2>
+    <p class="small">Una notifica che rispetta una regola diventa un todo da sola, oppure non si mostra. Le regole valgono quando apri Da fare.</p>
+    <p id="rule-none" class="none">Ancora nessuna regola.</p>
     <ul id="rule-list"></ul>
+    <button id="rule-all" class="chip" type="button" hidden></button>
+    <h3 id="rule-form-title">Nuova regola</h3>
     <label class="field"><span>App</span><select id="rule-app"></select></label>
     <label class="field"><span>Se contiene (più parole: separale con la virgola)</span><input id="rule-words" type="text" maxlength="200" enterkeyhint="done" autocapitalize="none"></label>
     <p id="rule-error" class="error" role="alert" hidden>Scegli un’app o scrivi una parola.</p>
-    <label class="field"><span>Relazione</span><select id="rule-folder"></select></label>
-    <button class="chip" type="submit">Aggiungi regola</button>
+    <label class="field"><span>Cosa fare</span><select id="rule-do"><option value="todo">Crea un todo</option><option value="hide">Non mostrarla</option></select></label>
+    <label id="rule-where" class="field"><span>Relazione</span><select id="rule-folder"></select></label>
+    <div class="pair"><button id="rule-save" class="chip" type="submit">Aggiungi regola</button><button id="rule-cancel" class="text" type="button" hidden>Annulla modifica</button></div>
     <div class="actions"><button id="close-rules" class="primary" type="button">Fine</button></div>
   </form>
 </dialog>
