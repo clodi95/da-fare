@@ -106,6 +106,8 @@ Se la versione nuova non parte, torna a quella dentro l'APK. Le modifiche in Jav
 La versione mostrata finisce con `-lite` quando mancano funzioni che richiedono l'APK: nel browser, e nell'app Android con un APK più vecchio di quello richiesto.
 È solo un'etichetta: gli aggiornamenti confrontano `build`.
 
+L'ultimo APK si scarica da https://clodi95.github.io/da-fare/app/da-fare.apk, e dal tasto in Impostazioni.
+
 Quando serve un nuovo APK, aggiungi una voce in `src/apk.js`: chi ha quello vecchio vede in Impostazioni cosa gli manca.
 
 Le versioni sono `1.x.y`. `x` aumenta quando serve un nuovo APK, e `y` riparte da 0. Negli altri casi aumenta `y`. Il passaggio a `2` lo decide

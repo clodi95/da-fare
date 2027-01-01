@@ -2172,6 +2172,7 @@ applyTheme();
 
 async function renderSettings() {
   $('lite').hidden = isNative && !old;
+  $('get-app').hidden = isNative;
   $('lite').textContent = isNative ? `Lite: per avere tutto serve il nuovo APK ${old?.version}. Cosa manca è scritto qui sopra, in Aggiornamenti.`
     : 'Lite: nel browser mancano le funzioni che ha solo l’app Android. Sono gli avvisi puntuali anche ad app chiusa, le notifiche delle altre app con regole, cronologia e tasto "Apri", e i file del telefono da sfogliare, rinominare e spostare.';
   $('version').textContent = `Versione ${shownVersion()}${apk ? `, APK ${apk.version}` : ''}`;
