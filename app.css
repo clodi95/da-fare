@@ -426,3 +426,12 @@ button:disabled { opacity: .45; cursor: default; }
 .both-acts { display: grid; gap: .5rem; padding-bottom: 1.25rem; }
 #both-yes.danger { color: var(--late); }
 #bulk-also { gap: .75rem; justify-content: flex-start; }
+
+/* cartelle nella scheda File */
+#d-dir { margin-top: 1rem; }
+#d-dir h2 { font-size: 1.25rem; margin: .25rem 0 .75rem; overflow-wrap: anywhere; outline: none; }
+.open-dir { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 60px; padding: .75rem .75rem .75rem 1rem; text-align: left; }
+.open-dir .file-text { flex: 1; }
+.open-dir svg { flex: none; width: 24px; height: 24px; color: var(--soft); }
+.open-dir .ext svg { color: var(--accent); }
+.dir + li, .file + .dir { border-top: 1px solid var(--line); }
