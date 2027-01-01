@@ -249,3 +249,14 @@ test('rinomina in massa: doppioni e scambi', () => {
     assert.deepEqual([...disk.values()], items.map((x) => name(x.key)));
   }
 });
+
+import * as O from '../src/origin.js';
+import { build as lib_ } from '../src/search.js';
+test('provenienza: al suo posto, spostato, vecchio, conteso', () => {
+  const libs = [lib_('L', 'Casa', [{ p: '/', n: ['a.txt', 'b.txt', 'dir'], s: [5, 7, -1], m: [1, 2, 0], d: {} }, { p: '/dir/', n: ['c.txt', 'x.txt'], s: [9, 9], m: [3, 4], d: {} }])];
+  const f = (id, size, path, more) => ({ id, size, name: `${id}.txt`, ...(path && { src: { repo: 'L', path, size, time: null, ...more } }) });
+  const r = O.look([f('ok', 5, '/a.txt'), f('mosso', 9, '/via.txt', { time: 4 }), f('c', 9), f('perso', 77, '/z'), f('altrove', 5, null), { ...f('q', 5, '/q'), src: { repo: 'K', path: '/q' } }], libs);
+  assert.deepEqual([...r.seen], [['ok', 1]]);
+  assert.deepEqual(r.lost.map((l) => [l.f.id, l.list.map((c) => c.path)]), [['mosso', ['/dir/x.txt', '/dir/c.txt']], ['c', ['/dir/c.txt', '/dir/x.txt']]]);
+  assert.equal(O.clean({ repo: 'L', path: 'x' }), null);
+});

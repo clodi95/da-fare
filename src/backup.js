@@ -1,6 +1,7 @@
 // Copia dei dati in un file: serve a cambiare telefono e a passare tra PWA e app Android.
 // Formato 2: una riga con la lunghezza dell'indice, l'indice JSON, poi i contenuti uno dopo l'altro.
 // Così il file si scrive e si legge senza tenerlo tutto in memoria. Il formato 1 (app 1.6 e 1.7) era solo JSON.
+import { clean as cleanSrc } from './origin.js';
 import { cleanName } from './files.js';
 import { clean } from './people.js';
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
@@ -85,6 +86,7 @@ export async function unpack(file) {
   const files = arr(d.files).filter((f) => f.shot !== true || fulls.has(f.id)).map((f) => (f.shot === true ? { ...f, blob: fulls.get(f.id) } : f)).map((f) => ({
     ...(f.shot === true && { shot: true }),
     ...(f.moved === true && { moved: true }),
+    ...(cleanSrc(f.src) && { src: cleanSrc(f.src) }),
     id: f.id, name: cleanName(f.name), type: /^[\w.+-]+\/[\w.+-]+$/.test(f.type) ? f.type : 'application/octet-stream', size: f.blob.size,
     addedAt: num(f.addedAt) ?? Date.now(), todo: str(f.todo, 100), title: str(f.title, 300), folder: folderIds.has(f.folder) ? f.folder : null, blob: f.blob,
   }));

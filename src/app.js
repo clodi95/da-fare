@@ -20,6 +20,7 @@ import { wheel } from './wheel.js';
 import { fromShare, sourceOf } from './mail.js';
 import * as N from './arrivals.js';
 import * as R from './bulk.js';
+import * as O from './origin.js';
 
 const isNative = Capacitor.isNativePlatform();
 const $ = (id) => document.getElementById(id);
@@ -559,7 +560,7 @@ function fileMain(f, meta, mark_) {
     mark.alt = '';
     img.thumbUrl(f.id).then((u) => { if (u) mark.src = u; }).catch(console.warn);
   }
-  b.append(mark, text, ...(mark_ ? [mark_] : []));
+  b.append(...(mark_ ? [mark_] : []), mark, text);
   if (!mark_) b.onclick = () => openFile(f);
   peeks.set(b, localSource(f));
   return b;
@@ -594,6 +595,7 @@ function fileRow(f) {
   if (marks) {
     tick = el('input');
     tick.type = 'checkbox';
+    tick.className = 'tick';
     tick.checked = marks.has(f.id);
     tick.onchange = () => { if (tick.checked) marks.add(f.id); else marks.delete(f.id); renderMarks(); };
   }
@@ -639,7 +641,8 @@ function changeFiles(list, edit) {
     render();
   });
   put(edit);
-  return () => put((f) => { const was = ids.get(f.id), { moved, ...rest } = f; return { ...rest, name: was.name, folder: was.folder, ...(was.moved && { moved: true }) }; });
+  return () => put((f) => { const was = ids.get(f.id), { moved, ...rest } = f; // src può essere cambiato nel frattempo: resta quello di ora
+    return { ...rest, name: was.name, folder: was.folder, ...(was.moved && { moved: true }) }; });
 }
 const files_ = (n) => (n === 1 ? '1 file' : `${n} file`);
 $('m-name').onclick = () => {
@@ -1647,8 +1650,24 @@ function sheetSink() {
       renderAtts();
       return true;
     },
+    where: 'a questo todo', from: 'dal todo',
+    has: (key) => (mine === freshFiles ? atts.filter((f) => f.src && f.src.repo + f.src.path === key) : []),
+    drop: (list) => {
+      const was = atts;
+      atts = atts.filter((f) => !list.includes(f));
+      renderAtts();
+      return () => { if (mine === freshFiles) { atts = was; renderAtts(); } };
+    },
     fail: sheetError,
   };
+}
+let srcMap = new Map(), srcOf = null;
+function copiesOf(key) { // le copie nell'app di un originale
+  if (srcOf !== files) {
+    srcOf = files;
+    srcMap = Map.groupBy(files.filter((f) => f.src), (f) => f.src.repo + f.src.path);
+  }
+  return srcMap.get(key) ?? [];
 }
 function relationSink() {
   const folder = inside === F.NONE ? null : inside;
@@ -1662,13 +1681,16 @@ function relationSink() {
       toast(++n === 1 ? 'File aggiunto' : `${n} file aggiunti`);
       return true;
     },
+    where: folder ? `a ${F.pathOf(folders, folder)}` : 'a "Senza relazione"', from: folder ? `da ${F.pathOf(folders, folder)}` : 'da "Senza relazione"',
+    has: (key) => copiesOf(key).filter((f) => F.placeOf(f, todos) === folder),
+    drop: (list) => { const backs = list.map((f) => deleteFile(f)); return () => { for (const b of backs.toReversed()) b(); }; },
     fail: toast,
   };
 }
-async function takeFiles(list, sink) {
+async function takeFiles(list, sink, src) { // src: da dove viene, se si sa (vedi origin.js)
   for (const file of list) {
     let n;
-    try { n = await A.fromFile(file); } catch (e) {
+    try { n = await A.fromFile(file); if (src) n.meta.src = src; } catch (e) {
       console.warn(e);
       sink.fail(e instanceof RangeError ? `"${A.cleanName(file.name)}" è troppo grande: il massimo è 50 MB.` : 'Non riesco a leggere questo file. Prova con un altro.');
       continue;
@@ -1822,7 +1844,7 @@ async function browse(where = null) {
       if (!live()) return;
       repo = where?.repo ?? null;
       path = where?.path ?? '/';
-      if (!repo) X.sync(list);
+      if (!repo) X.sync(list); else if (!repo.encrypted) learn(repo, path, list);
       renderSea(list);
       searchSea(); // chi ha già iniziato a cercare non perde quello che ha scritto
     } catch (e) {
@@ -1877,6 +1899,64 @@ const seen = new IntersectionObserver((list) => {
     }, had ? 0 : 120);
   }
 });
+/* ---------- provenienza delle copie ---------- */
+// Un originale spostato o rinominato dall'app: le sue copie lo seguono.
+function follow(repo_, from, toRepo, to) {
+  const src = (f) => ({ ...f.src, repo: toRepo, path: to, ...(toRepo !== repo_ && { time: null, id: null }) });
+  // Anche nella scheda aperta, dove i file possono non essere ancora salvati.
+  const mine = (f) => f.src && f.src.repo === repo_ && f.src.path === from;
+  for (const n of freshFiles) if (mine(n.meta)) n.meta = { ...n.meta, src: src(n.meta) };
+  atts = atts.map((f) => (mine(f) ? freshFiles.find((n) => n.meta.id === f.id)?.meta ?? { ...f, src: src(f) } : f));
+  const list = copiesOf(repo_ + from);
+  if (!list.length) return;
+  files = files.map((f) => (list.some((x) => x.id === f.id) ? { ...f, src: src(f) } : f));
+  const ids = list.map((f) => f.id);
+  serial(async () => { for (const f of files.filter((x) => ids.includes(x.id))) await db.putFile(f); });
+}
+const sameBytes = async (a, b) => { const h = async (x) => new Uint8Array(await crypto.subtle.digest('SHA-256', await x.arrayBuffer())).join(); return a.size === b.size && (await h(a)) === (await h(b)); };
+// c è davvero l'originale di f? Dal server si scarica solo se è piccolo: se no bastano nome e dimensione uguali.
+async function isOrigin(f, c) {
+  const name = c.path.slice(c.path.lastIndexOf('/') + 1), dir = c.path.slice(0, c.path.lastIndexOf('/') + 1);
+  if (c.repo === D.ID) return sameBytes(await D.read(c.path), await blobOf(f));
+  if (f.src?.id) return (await S.folder(c.repo, dir)).some((x) => x.name === name && x.id === f.src.id);
+  const small = c.size <= 100 * 1024;
+  if (A.cleanName(name) !== f.name && !(f.src && (small || f.src.path.endsWith(`/${name}`)))) return false;
+  return !small || sameBytes(await S.download(c.repo, c.path, c.size), await blobOf(f));
+}
+// L'id del contenuto arriva solo aprendo la cartella: si segna per i file che non lo hanno ancora.
+function learn(at, dir, list) {
+  const next = list.filter((x) => !x.dir && typeof x.id === 'string').flatMap((x) => copiesOf(at.id + dir + x.name).filter((f) => !f.src.id && f.size === x.size).map((f) => ({ ...f, src: { ...f.src, id: x.id, time: x.time } })));
+  if (next.length) serial(async () => { putFiles(next); for (const f of next) await db.putFile(f); });
+}
+let relinking = false, relinkAt = 0;
+const tried = new Map(); // ricerche già fatte senza risultato: si ripetono solo se cambiano i candidati
+function relinkSoon() { clearTimeout(relinkAt); relinkAt = setTimeout(() => relink().catch(console.warn), 400); }
+async function relink() {
+  if (relinking || syncing || quiet || changing || X.state.busy || !sea.open || (D.available && D.state.granted && !D.state.ready)) return;
+  relinking = true;
+  try {
+    const { seen: there, lost } = O.look(files, [...D.libs(), ...X.all()]), found = new Map();
+    for (const [id, time] of there) { const f = files.find((x) => x.id === id); if (f && !f.src.time && time) found.set(id, { ...f.src, time }); }
+    for (const { f, list } of lost) {
+      const mark = list.map((c) => c.repo + c.path).join('\n');
+      if (tried.get(f.id) === mark) continue;
+      let ok = true;
+      for (const c of list) {
+        if (gone.has(c.repo + c.path) || [...found.values()].some((s) => s.repo === c.repo && s.path === c.path)) continue;
+        try { if (await isOrigin(f, c)) { found.set(f.id, O.clean({ ...c, id: f.src?.repo !== D.ID && c.repo !== D.ID ? f.src?.id : null })); break; } } catch (e) { console.warn(e); ok = false; }
+      }
+      if (ok && !found.has(f.id)) tried.set(f.id, mark);
+    }
+    if (!found.size) return;
+    await serial(async () => {
+      const list = files.filter((f) => found.has(f.id)).map((f) => ({ ...f, src: found.get(f.id) }));
+      for (const f of list) await db.putFile(f);
+      putFiles(list);
+    });
+    redrawSea(true);
+  } finally { relinking = false; }
+}
+
 const gone = new Set(); // originali appena tolti da Seafile: nascosti finché l'indice non è aggiornato
 let syncing = null, syncAgain = false;
 async function resync() {
@@ -1889,6 +1969,7 @@ async function resync() {
       await X.sync(list);
     } while (syncAgain);
     gone.clear();
+    relinkSoon();
   })().catch(console.warn);
   await syncing;
   syncing = null;
@@ -2054,7 +2135,7 @@ async function transferOne(p, { at, dir }, move) {
   const cut = p.path.lastIndexOf('/') + 1, from = p.path.slice(0, cut), old = p.path.slice(cut), phone = p.repo === D.ID, toPhone = at.id === D.ID;
   if (move && p.repo === at.id && from === dir) return null;
   const here = p.source.origin.at, x = { name: old, dir: false, size: p.size, time: p.time };
-  const arrived = (name) => listChanged(at, dir, null, { ...x, name }), left_ = () => listChanged(here, from, old, null);
+  const arrived = (name) => { if (move) follow(p.repo, p.path, at.id, dir + name); listChanged(at, dir, null, { ...x, name }); }, left_ = () => listChanged(here, from, old, null);
   const back = () => listChanged(here, from, null, x);
   let name;
   if (phone === toPhone) { // dentro il telefono, o dentro Seafile
@@ -2065,6 +2146,7 @@ async function transferOne(p, { at, dir }, move) {
       if (!move) { await (phone ? D.remove(dir + name) : S.remove(at.id, dir + name)); return listChanged(at, dir, name, null); }
       let n = await (phone ? D.transfer(dir + name, from, true) : S.transfer(at.id, dir + name, p.repo, from, true));
       if (n !== old) n = await (phone ? D : S).rename(...(phone ? [from + n, old] : [p.repo, from + n, old]));
+      follow(at.id, dir + name, p.repo, from + n);
       listChanged(at, dir, name, null);
       back();
     } };
@@ -2077,7 +2159,7 @@ async function transferOne(p, { at, dir }, move) {
     left_();
   }
   return { undo: move && !key ? null : async () => {
-    if (move) { await (phone ? D.restore(key) : S.restore(p.repo, p.path, key)); back(); }
+    if (move) { await (phone ? D.restore(key) : S.restore(p.repo, p.path, key)); follow(at.id, dir + name, p.repo, p.path); back(); }
     await (toPhone ? D.remove(dir + name) : S.remove(at.id, dir + name));
     listChanged(at, dir, name, null);
   } };
@@ -2245,6 +2327,7 @@ function originalSource(at, full, x) {
         : D.state.trash ? 'Resta 30 giorni nel cestino, da cui puoi ripristinarlo.' : 'Questo telefono non ha un cestino: è un’eliminazione definitiva.'),
       rename: async (name) => {
         const was = picked.has(`${at.id}${full}`), got = await (phone ? D : S).rename(...(phone ? [full, name] : [at.id, full, name]));
+        follow(at.id, full, at.id, dir + got);
         listChanged(at, dir, x.name, { ...x, name: got });
         if (was) { picked.set(`${at.id}${dir}${got}`, pickOf(at, dir + got, { ...x, name: got })); browseKeep(); countSea(); }
         return got;
@@ -2261,23 +2344,40 @@ function originalSource(at, full, x) {
     },
   };
 }
-const pickOf = (at, full, x) => ({ repo: at.id, path: full, size: x.size, name: x.name, time: x.time, big: x.size > S.maxSize(at, A.MAX), source: originalSource(at, full, x) });
+const pickOf = (at, full, x) => ({ id: at.id !== D.ID && typeof x.id === 'string' ? x.id : null, repo: at.id, path: full, size: x.size, name: x.name, time: x.time, big: x.size > S.maxSize(at, A.MAX), source: originalSource(at, full, x) });
 function seaFile(at, full, x, name, where) {
   const li = el('li'), l = el('label', 'switch sea-file'), i = el('input'), t = el('span', 'pick-text');
   const key = `${at.id}${full}`, max = S.maxSize(at, A.MAX), big = x.size > max;
   i.type = 'checkbox';
+  i.className = 'tick';
   i.dataset.key = key;
   i.checked = picked.has(key);
   i.onchange = () => { if (i.checked) picked.set(key, pickOf(at, full, x)); else picked.delete(key); countSea(); };
   const about = [x.time && new Date(x.time * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' }), big ? `${A.fmtSize(x.size)}, troppo grande: il massimo è ${max / 2 ** 20} MB` : A.fmtSize(x.size)];
   t.append(name, el('span', 'due', about.filter(Boolean).join(' · ')));
   if (where) t.append(el('span', 'due', where));
+  const here = seaSink?.has(key) ?? [], other = [...new Set(copiesOf(key).filter((f) => !here.some((h) => h.id === f.id)).map((f) => F.pathOf(folders, F.placeOf(f, todos)) || 'Senza relazione'))];
+  const edited = [...here, ...copiesOf(key)].every((f) => f.size !== x.size) ? '. Poi l’originale è cambiato' : '';
+  if (here.length || other.length) t.append(el('span', 'due added', `Già aggiunto ${[here.length && seaSink.where, other.length && `in ${other.join(', ')}`].filter(Boolean).join(' e ')}${edited}`));
   const device = at.id === D.ID, kind = K.kindOf(x);
   peeks.set(l, originalSource(at, full, x));
   const mark = el('span', 'ext', A.ext(x.name));
   if (kind === 'image' && !at.encrypted) seen.observe(Object.assign(mark, { thumb: { key: `${key} ${x.time}`, get: () => (device ? D.thumb(full) : S.icon96(at.id, full).then((b) => URL.createObjectURL(b))) } }));
-  l.append(mark, t, i);
+  l.append(i, mark, t);
   li.append(l);
+  if (here.length) {
+    const b = el('button', 'on');
+    b.type = 'button';
+    b.setAttribute('role', 'switch');
+    b.setAttribute('aria-checked', 'true');
+    b.setAttribute('aria-label', `Aggiunto ${seaSink.where}: ${x.name}`);
+    b.onclick = () => {
+      const to = seaSink, back = to.drop(here), again = () => serial(async () => redrawSea(true));
+      again();
+      seaDid(`Tolto ${to.from}. L’originale resta dov’è.`, () => { back(); again(); });
+    };
+    li.append(b);
+  }
   return li;
 }
 const inPlace = (x) => [x.library, ...x.folder.split('/').filter(Boolean)].join(' / ');
@@ -2359,6 +2459,7 @@ function indexChanged() {
   $('sea-index').textContent = busy ? `Preparo la ricerca: leggo ${busy}${count ? `, ${count.toLocaleString('it-IT')} elementi` : ''}…`
     : error ? `Ricerca non aggiornata: qualche libreria non si legge. ${n} file già pronti.`
       : libs.length ? `La ricerca copre ${n} file${locked ? ', escluse le librerie cifrate' : ''}.` : '';
+  if (sea.open) relinkSoon();
   const key = libs.map((l) => l.id + l.head).join();
   if (key === lastLibs) return;
   lastLibs = key;
@@ -2368,14 +2469,15 @@ function indexChanged() {
   if ($('q-lib').selectedIndex < 0) $('q-lib').value = '';
   if (sea.open && $('sea-list').dataset.found) searchSea(true);
 }
-const addable = () => [...picked.values()].filter((p) => !p.big);
+const isHere = (p) => !!seaSink?.has(p.repo + p.path).some((f) => f.size === p.size);
+const addable = () => [...picked.values()].filter((p) => !p.big && !isHere(p));
 function countSea() {
-  const n = picked.size, ok = addable().length, list = ticks();
+  const n = picked.size, ok = addable().length, had = [...picked.values()].filter(isHere).length, list = ticks();
   $('sea-mk').hidden = !repo || path === TRASH || !!$('sea-list').dataset.found || (repo.id === D.ID && !phoneReady());
   $('sea-ok').textContent = ok ? `Aggiungi ${ok}` : 'Aggiungi';
   $('sea-ok').disabled = !ok;
   $('sea-marks').hidden = !n;
-  $('sea-count').textContent = `${n === 1 ? '1 selezionato' : `${n} selezionati`}${n > ok && seaSink ? `, ${n - ok} ${n - ok === 1 ? 'troppo grande' : 'troppo grandi'} da aggiungere` : ''}`;
+  $('sea-count').textContent = `${n === 1 ? '1 selezionato' : `${n} selezionati`}${had && seaSink ? `, ${had} già ${had === 1 ? 'aggiunto' : 'aggiunti'}` : ''}${n - ok - had && seaSink ? `, ${n - ok - had} ${n - ok - had === 1 ? 'troppo grande' : 'troppo grandi'} da aggiungere` : ''}`;
   $('sea-all').hidden = list.length < 2;
   $('sea-all').textContent = list.every((i) => i.checked) ? `Deseleziona questi ${list.length}` : `Seleziona questi ${list.length}`;
 }
@@ -2414,7 +2516,7 @@ $('sea-form').onsubmit = async (e) => {
       try {
         const file = await (f.repo === D.ID ? D.read(f.path) : S.download(f.repo, f.path, f.size));
         if (!live()) return;
-        await takeFiles([file], to);
+        await takeFiles([file], to, O.clean({ repo: f.repo, path: f.path, size: f.size, time: f.time, id: f.id }));
         picked.delete(`${f.repo}${f.path}`);
       } catch (err) {
         console.warn(err);

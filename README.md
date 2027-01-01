@@ -54,6 +54,9 @@ Selezionando più file si rinominano con una regola (`src/bulk.js`), si guardano
 copiano, anche tra telefono e Seafile (`Transfer.java`). Spostando tra i due, l'originale va nel cestino solo quando la copia è completa.
 Nella scheda File le stesse azioni valgono per le copie nell'app.
 
+Ogni copia ricorda il suo originale (`src/origin.js`): "Aggiungi file" mostra "Già aggiunto" e la relazione. La provenienza segue gli
+spostamenti fatti dall'app; per quelli fatti fuori si cerca un file con la stessa dimensione e si confronta il contenuto.
+
 ## Percorso
 
 Ogni todo va da inizio a concluso, con in mezzo gli stati intermedi: tappe raggiunte e cambi di scopo, con data e ora. Il nuovo scopo diventa il titolo
