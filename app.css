@@ -475,3 +475,11 @@ button:disabled { opacity: .45; cursor: default; }
 #u-apk-title { font-weight: 700; color: var(--pin); }
 #u-apk-list { list-style: disc; padding-left: 1.25rem; background: none; border-radius: 0; overflow: visible; }
 .get-apk { display: inline-flex; align-items: center; text-decoration: none; }
+
+/* video nell'anteprima */
+.video { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.video > video { flex: 1; min-height: 0; width: 100%; background: #000; }
+.poster { flex: 1; min-height: 12rem; display: grid; place-items: center; background: #0b0f14 center / contain no-repeat; }
+.play { width: 84px; height: 84px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); }
+.play svg { width: 48px; height: 48px; }
+.video-ask { padding: .9rem 1rem; display: grid; gap: .75rem; background: var(--panel); }
