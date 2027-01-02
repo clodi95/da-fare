@@ -7,8 +7,6 @@ import android.app.Activity;
 import android.app.Application;
 import android.content.ClipData;
 import android.content.Intent;
-import android.content.pm.PackageInfo;
-import android.content.pm.Signature;
 import android.net.Uri;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
@@ -51,18 +49,6 @@ public class PdfEditTest {
         assertEquals("dark", i.getStringExtra("tema"));
         assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, i.getFlags()); // niente NEW_TASK: il risultato non tornerebbe
         assertFalse(PdfEditPlugin.installed(app));
-        assertEquals("{\"installed\":false}", PdfEditPlugin.about(app).toString());
-        // Un'app con lo stesso nome ma un'altra firma non conta.
-        PackageInfo p = new PackageInfo();
-        p.packageName = PdfEditPlugin.APP;
-        p.versionName = "1.1.0";
-        p.setLongVersionCode(2);
-        p.signatures = new Signature[] { new Signature("0b") };
-        shadowOf(app.getPackageManager()).installPackage(p);
-        assertEquals("{\"installed\":false}", PdfEditPlugin.about(app).toString());
-        p.signatures = shadowOf(app.getPackageManager()).getInternalMutablePackageInfo(app.getPackageName()).signatures = new Signature[] { new Signature("0a") };
-        shadowOf(app.getPackageManager()).installPackage(p);
-        assertEquals("{\"installed\":true,\"code\":2,\"version\":\"1.1.0\"}", PdfEditPlugin.about(app).toString());
     }
 
     @Test

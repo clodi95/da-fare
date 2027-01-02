@@ -21,7 +21,7 @@ import { fromShare, sourceOf } from './mail.js';
 import * as N from './arrivals.js';
 import * as R from './bulk.js';
 import * as O from './origin.js';
-import { LIST, outdated, published } from './apk.js';
+import { APKS, LIST, outdated, published } from './apk.js';
 import { droppable } from './drop.js';
 import { exifIn, shotText, sizeIn } from './exif.js';
 import { zoomable } from './zoom.js';
@@ -2788,36 +2788,20 @@ let apk = null, old = null; // APK installato, e cosa gli manca (null = va bene)
 async function readApk() {
   try {
     apk = await App.getInfo();
-    const own = lastApks()['da-fare'];
-    old = outdated(apk) ?? (own?.code > Number(apk.build) ? { version: own.version, installed: apk.version, missing: [] } : null);
+    const own = published(JSON.parse(localStorage.getItem('apk-pubblicati'))); // letto l'ultima volta che c'era rete
+    // Di quelli in APKS si sa già se servono; qui contano solo i più nuovi.
+    old = outdated(apk) ?? (own?.code > Math.max(Number(apk.build), APKS.at(-1).code) ? { version: own.version, installed: apk.version, missing: [] } : null);
   } catch (e) { console.warn(e); }
-  try { pdfApp = PDF.available() ? await PDF.about() : null; } catch (e) { console.warn(e); }
 }
-let pdfApp = null; // "Da fare PDF" su questo telefono: { installed, code, version }, o null se non si può sapere
-const lastApks = () => { try { return published(JSON.parse(localStorage.getItem('apk-pubblicati'))); } catch { return {}; } }; // letti l'ultima volta che c'era rete
-const pdfNews = () => { const p = lastApks()['da-fare-pdf']; return pdfApp?.installed && pdfApp.code && p?.code > pdfApp.code ? p : null; };
-// Chiede quali APK sono pubblicati. Se ce n'è uno nuovo di Da fare PDF lo dice, una volta sola per versione.
-async function lookForApks(byHand) {
+// Chiede qual è l'APK pubblicato.
+async function lookForApk() {
   const r = await fetch(LIST, { cache: 'no-store', credentials: 'omit' });
   if (!r.ok) throw new Error(`apk.json ${r.status}`);
-  localStorage.setItem('apk-pubblicati', JSON.stringify(published(await r.json())));
+  localStorage.setItem('apk-pubblicati', JSON.stringify(await r.json()));
   await readApk();
   if (view === 'impostazioni') render();
-  const p = pdfNews();
-  if (!p || byHand || topDialog() || localStorage.getItem('apk-detto') === p.version) return;
-  localStorage.setItem('apk-detto', p.version);
-  toast(`C’è un nuovo APK di Da fare PDF, ${p.version}: lo trovi in Impostazioni`);
-}
-function renderPdfApk() {
-  const p = pdfNews(), v = pdfApp?.version;
-  $('u-pdf').hidden = !pdfApp;
-  if (!pdfApp) return;
-  $('u-pdf-title').textContent = p ? `C’è un nuovo APK di Da fare PDF: ${p.version}` : `Da fare PDF${v ? ` ${v}` : ''}`;
-  $('u-pdf-text').textContent = p ? `Hai installato la ${v}. Installalo sopra quello che hai.` : !pdfApp.installed ? 'Non è installata. Serve per modificare i PDF.' : !v ? 'Per sapere se è aggiornata serve il nuovo APK di Da fare.' : lastApks()['da-fare-pdf'] ? 'È aggiornata.' : 'Non ho ancora potuto controllare se è aggiornata.';
-  $('u-pdf-get').hidden = !p && pdfApp.installed;
 }
 function renderApk() {
-  renderPdfApk();
   $('u-apk').hidden = !old;
   if (!old) return;
   $('u-apk-title').textContent = `Serve il nuovo APK ${old.version}`;
@@ -2828,8 +2812,8 @@ async function checkUpdate(byHand) {
   if (!byHand && (!autoUpdate() || Date.now() - checkedAt < 36e5)) return;
   checkedAt = Date.now();
   if (byHand) $('u-state').textContent = 'Cerco…';
-  const apks = lookForApks(byHand).catch((e) => console.warn(e));
-  if (byHand) await apks;
+  const look = lookForApk().catch((e) => console.warn(e));
+  if (byHand) await look;
   let text = old ? `Da sola l’app non può aggiornarsi oltre: serve l’APK ${old.version}.` : 'Hai già l’ultima versione.';
   try {
     const r = await Update.check();
@@ -4555,7 +4539,7 @@ async function start() {
         if (f) await pdfDone(f, r); else await keepPages([...(r.file ? [r.file] : []), ...r.extracted], null); // meglio una copia in più che perdere il lavoro
       } catch (e) { console.warn(e); toast('Le modifiche al PDF non sono arrivate.'); }
     });
-    App.addListener('resume', () => { if (sea.open && D.available) D.refresh(); outside = false; reload(); readApk().then(() => { if (view === 'impostazioni') render(); }); checkUpdate(); });
+    App.addListener('resume', () => { if (sea.open && D.available) D.refresh(); outside = false; reload(); checkUpdate(); });
     App.addListener('pause', () => { if (!outside && !topDialog()) applyUpdate().catch(console.warn); });
     App.addListener('backButton', () =>
       (topDialog() ? topDialog().close() : marks ? $('m-end').click() : view === 'dossier' && inside && part === 'file' && cwd ? dirUp() : view === 'dossier' && inside ? $('d-back').click() : view !== 'todo' ? setView('todo') : App.minimizeApp()));

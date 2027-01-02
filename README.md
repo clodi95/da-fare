@@ -128,7 +128,7 @@ La versione mostrata finisce con `-lite` quando mancano funzioni che richiedono 
 
 L'ultimo APK si scarica da https://raw.githubusercontent.com/clodi95/da-fare/gh-pages/app/da-fare.apk, e dal tasto in Impostazioni. Non dal sito: lì una versione web già aperta (prima della 1.23.1) rispondeva con la sua pagina.
 
-Accanto c'è `app/da-fare-pdf.apk`, l'app per modificare i PDF, che si aggiorna installando l'APK nuovo. Non ha accesso alla rete: è "Da fare" a controllare se ce n'è uno.
+Accanto c'è `app/da-fare-pdf.apk`, l'app per modificare i PDF, che si aggiorna installando l'APK nuovo. Ognuna delle due app controlla da sé il proprio.
 Per questo `app/apk.json` dice quale versione delle due app è pubblicata. A ogni nuovo APK, di una o dell'altra, si rigenera dagli APK veri prima del commit su `gh-pages`: `node scripts/apk-list.mjs <cartella di gh-pages>`.
 
 Quando serve un nuovo APK, aggiungi una voce in `src/apk.js`: chi ha quello vecchio vede in Impostazioni cosa gli manca.
