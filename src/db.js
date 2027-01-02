@@ -40,6 +40,7 @@ export const putFile = (f) => run('readwrite', ['files'], (s) => s.put(f));
 export const cleanFiles = () => run('readwrite', ['files', 'blobs'], (fi, bl) => {
   fi.getAll().onsuccess = (e) => e.target.result.filter((f) => f.gone).forEach((f) => { fi.delete(f.id); bl.delete(f.id); });
 });
+export const putImage = (i) => run('readwrite', ['images'], (s) => s.put(i));
 export const image = (id) => run('readonly', ['images'], (s) => s.get(id));
 // Todo e allegati insieme: o si salva tutto o niente.
 export const put = (t, images = [], files = [], blobs = []) => run('readwrite', ['todos', 'images', 'files', 'blobs'], (s, im, fi, bl) => {

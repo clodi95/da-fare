@@ -1,0 +1,49 @@
+plugins { id 'com.android.application' }
+
+// La stessa chiave di "Da fare" (android/keystore.properties): non sta nel repository.
+def signing = new Properties()
+def signingFile = rootProject.file('../android/keystore.properties')
+if (signingFile.exists()) signingFile.withInputStream { signing.load(it) }
+
+android {
+    namespace = 'app.dafare.immagini'
+    compileSdk = 37
+    defaultConfig {
+        applicationId 'app.dafare.immagini'
+        minSdk = 29
+        targetSdk = 37
+        versionCode 1
+        versionName '1.0.0'
+        // Serve solo all'OCR: arm64 per i telefoni; -Pabi=x86_64 per l'emulatore.
+        ndk { abiFilters(project.findProperty('abi') ?: 'arm64-v8a') }
+    }
+    androidResources { localeFilters += ['it'] }
+    signingConfigs {
+        release {
+            if (signingFile.exists()) {
+                storeFile rootProject.file("../android/${signing.storeFile}")
+                storePassword signing.password
+                keyAlias signing.alias
+                keyPassword signing.password
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (signingFile.exists()) signingConfig signingConfigs.release
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    packaging { jniLibs { useLegacyPackaging = true } } // librerie compresse: APK e download più piccoli
+    testOptions { unitTests.includeAndroidResources = true }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.19.1'
+    implementation 'com.google.mlkit:text-recognition:16.0.1' // il modello è nell'APK: niente rete
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.18.1'
+}

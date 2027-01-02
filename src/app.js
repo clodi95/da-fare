@@ -30,6 +30,7 @@ import * as W from './note.js';
 import * as Y from './sync.js';
 import * as J from './queue.js';
 import * as PDF from './pdfedit.js';
+import * as IMG from './imgedit.js';
 import { decode } from './text.js';
 import * as T from './tags.js';
 import { nearest, resizable, sizeOf } from './pinch.js';
@@ -1167,64 +1168,90 @@ $('note-tools').append(...[['title', 'Titolo', 'H'], ['bold', 'Grassetto', 'B'],
   b.onclick = () => typeNote(W.command(k, noteText.value, noteText.selectionStart, noteText.selectionEnd));
   return b;
 }));
-$('peek-write').onclick = () => { if (PDF.isPdf(peekList[peekAt])) return editPdf(peekList[peekAt]); const f = nowFile(peekList[peekAt].file); openNote(f).then(() => noteView?.show(false)); };
+$('peek-write').onclick = () => { const e = editorOf(peekList[peekAt]); if (e) return editOut(peekList[peekAt], e); const f = nowFile(peekList[peekAt].file); openNote(f).then(() => noteView?.show(false)); };
 
-/* ---------- modificare un PDF ("Da fare PDF") ---------- */
-let pdfBusy = false;
-async function editPdf(src) {
-  if (pdfBusy) return;
+/* ---------- modificare un PDF o un'immagine nelle app a parte ("Da fare PDF", "Da fare Editor Immagini") ---------- */
+const EDITORS = {
+  pdf: { app: PDF, needs: 'Per modificare i PDF serve l’APK 1.26.0: lo trovi in Impostazioni.', big: 'Questo PDF è troppo grande da modificare da qui.', lost: 'Le modifiche non sono arrivate. Il PDF di prima è ancora qui.', closed: 'Non riesco ad aprire questo PDF nell’editor.', done: 'PDF aggiornato', it: 'Il PDF', before: 'Quello', version: 'La versione',
+    title: 'Serve "Da fare PDF"', text: 'È un’app a parte, piccola: ruota, ritaglia, riordina, estrae ed elimina le pagine e riconosce il testo. Scaricala, installala e poi tocca di nuovo Modifica.' },
+  img: { app: IMG, needs: 'Per modificare le immagini serve l’APK 1.29.0: lo trovi in Impostazioni.', big: 'Questa immagine è troppo grande da modificare da qui.', lost: 'Le modifiche non sono arrivate. L’immagine di prima è ancora qui.', closed: 'Non riesco ad aprire questa immagine nell’editor.', done: 'Immagine aggiornata', it: 'L’immagine', before: 'Quella', version: 'La versione',
+    title: 'Serve "Da fare Editor Immagini"', text: 'È un’app a parte, piccola: ritaglia, ruota, disegna, nasconde zone, scrive, ridimensiona e legge il testo. Le immagini restano sul telefono. Scaricala, installala e poi tocca di nuovo Modifica.' },
+};
+const editorOf = (src) => (PDF.isPdf(src) ? EDITORS.pdf : K.kindOf(src) === 'image' && !/svg/.test(src.type ?? '') && !/\.svg$/i.test(src.name) ? EDITORS.img : null);
+let outBusy = false;
+async function editOut(src, k) {
+  if (outBusy) return;
   const f = src.file && nowFile(src.file), p = src.origin?.pick(), say = (t) => (peek.open ? peekDid(t) : toast(t));
-  if (!PDF.available()) return say('Per modificare i PDF serve l’APK 1.26.0: lo trovi in Impostazioni.');
+  if (!k.app.available()) return say(k.needs);
   const direct_ = p?.repo === D.ID && D.uri(p.path);
-  if (p?.big && !direct_) return say('Questo PDF è troppo grande da modificare da qui.');
+  if (p?.big && !direct_) return say(k.big);
   if (p && !src.origin.ready()) return say(ORIGINAL_ERRORS.FAILED);
-  pdfBusy = true;
+  outBusy = true;
   const note = $('peek-note'), before = note.textContent, wait = 'Apro l’editor…';
   say('');
   try {
-    if (!(await PDF.installed())) return askPdfApp();
+    if (!(await k.app.installed())) return askEditor(k);
     note.textContent = wait;
-    const blob = direct_ ? null : f ? await blobOf(f) : await src.all();
+    const blob = direct_ ? null : f ? fresh.find((i) => f.shot && i.id === f.id)?.full ?? await blobOf(f) : await src.all();
     const uri = direct_ || await A.toCache(blob, A.cleanName(src.name)), theme_ = theme();
     leaving();
-    const r = await PDF.edit({ id: f ? f.id : p.repo + p.path, uri, name: src.name, theme: theme_ === 'auto' ? '' : theme_ });
-    if (f) await pdfDone(f, r);
+    const r = await k.app.edit({ id: f ? f.id : p.repo + p.path, uri, name: src.name, type: blob?.type || src.type || 'image/*', theme: theme_ === 'auto' ? '' : theme_ });
+    if (k === EDITORS.img) {
+      if (!r.file) return;
+      if (f?.shot ? !/^image\//.test(r.file.type) : !IMG.sameType(r.file.type, blob?.type || src.type)) return await keepPages([r.file], f ?? null, 'Aggiunto'); // un altro formato: è un file in più
+      if (f?.shot) return await shotDone(f.id, r.file);
+    }
+    if (f) await outDone(f, r, k);
     else {
-      await keepPages(r.extracted, null);
-      if (r.file) askPdfOriginal(src, p, blob, r);
+      await keepPages(r.extracted ?? [], null);
+      if (r.file) askOutOriginal(src, p, blob, r, k);
     }
   } catch (e) {
     console.warn(e);
-    if (e?.code === 'NO_APP') askPdfApp(); else say(e?.code === 'LOST' ? 'Le modifiche non sono arrivate. Il PDF di prima è ancora qui.' : p ? originalText(e) : 'Non riesco ad aprire questo PDF nell’editor.');
+    if (e?.code === 'NO_APP') askEditor(k); else say(e?.code === 'LOST' ? k.lost : p ? originalText(e) : k.closed);
   } finally {
-    pdfBusy = false;
+    outBusy = false;
     if (note.textContent === wait) note.textContent = before;
   }
 }
-function askPdfApp() {
+// Un'immagine di un todo: l'app la tiene in un suo formato, con la miniatura.
+async function shotDone(id, file) {
+  const new_ = fresh.find((i) => i.id === id), was = new_ ? { ...new_ } : await db.image(id), now = { ...await img.fromFile(file), id };
+  const put = (i) => serial(async () => {
+    if (new_) Object.assign(new_, i); else await db.putImage(i);
+    img.remember(i);
+    const f = files.find((x) => x.id === id);
+    if (f) { const n = { ...f, size: i.full.size, edited: Date.now() }; await db.putFile(n); putFiles([n]); showChanged(n); } else render();
+    if (sheet.open) renderShots();
+  });
+  await put(now);
+  const back = () => put(was);
+  toast('Immagine aggiornata', back);
+  if (peek.open) peekDid('Immagine aggiornata', back);
+}
+function askEditor(k) {
   askBoth({
-    title: 'Serve "Da fare PDF"', yes: 'Scarica', late: false,
-    text: 'È un’app a parte, piccola e senza accesso alla rete: ruota, ritaglia, riordina, estrae ed elimina le pagine e riconosce il testo. Scaricala, installala e poi tocca di nuovo Modifica.',
-    other: () => { const a = el('a'); a.href = PDF.APK; a.target = '_blank'; a.rel = 'noreferrer'; leaving(); document.body.append(a); a.click(); a.remove(); },
+    title: k.title, yes: 'Scarica', late: false, text: k.text,
+    other: () => { const a = el('a'); a.href = k.app.APK; a.target = '_blank'; a.rel = 'noreferrer'; leaving(); document.body.append(a); a.click(); a.remove(); },
   });
 }
-// Il PDF di una copia nell'app è tornato modificato.
-async function pdfDone(file, r) {
+// Una copia nell'app è tornata modificata.
+async function outDone(file, r, k) {
   const f = nowFile(file);
-  await keepPages(r.extracted, f);
+  await keepPages(r.extracted ?? [], f);
   if (!r.file) return;
-  const was = { f, blob: await blobOf(f) }, n = { f, fresh: freshFiles.some((x) => x.meta.id === f.id) }, body = new Blob([r.file], { type: 'application/pdf' });
+  const was = { f, blob: await blobOf(f) }, n = { f, fresh: freshFiles.some((x) => x.meta.id === f.id) }, body = new Blob([r.file], { type: r.file.type });
   const put = (meta, blob) => serial(async () => { await keepNote(n, meta, blob); showChanged(n.f); });
   const { inside: _, ...rest } = f;
   await put({ ...rest, size: body.size, edited: Date.now() }, body);
   embedSoon();
   const back = () => { const { edited, ...now } = nowFile(f); put({ ...now, size: f.size, ...(f.edited && { edited: f.edited }) }, was.blob); };
   const o = originalOf(nowFile(f)), phone = o?.repo === D.ID, done = (t, undo) => { toast(t, undo); if (peek.open) peekDid(t, undo); };
-  if (!o) return done('PDF aggiornato', back);
-  if (phone && !D.state.write) return done('PDF aggiornato qui. L’originale non è cambiato.', back);
+  if (!o) return done(k.done, back);
+  if (phone && !D.state.write) return done(`${k.done} qui. L’originale non è cambiato.`, back);
   askBoth({
-    title: 'Aggiornare anche l’originale?', kept: 'Le modifiche restano nella copia qui.', only: 'Solo la copia qui', text: `Il PDF viene da ${o.source.origin.where}. ${phone ? 'Quello di prima viene sostituito.' : 'Su Seafile la versione di prima resta nella cronologia del file.'}`,
-    copy: (did) => done(did ? phone ? 'Aggiornato qui e nell’originale' : 'Aggiornato qui e su Seafile' : 'PDF aggiornato', did ? undefined : back),
+    title: 'Aggiornare anche l’originale?', kept: 'Le modifiche restano nella copia qui.', only: 'Solo la copia qui', text: `${k.it} viene da ${o.source.origin.where}. ${phone ? `${k.before} di prima viene sostituit${k === EDITORS.img ? 'a' : 'o'}.` : 'Su Seafile la versione di prima resta nella cronologia del file.'}`,
+    copy: (did) => done(did ? `${k.done} qui e ${phone ? 'nell’originale' : 'su Seafile'}` : k.done, did ? undefined : back),
     original: async () => {
       await matchOriginal(f, await overwrite(o, nowFile(f).src, was.blob, body, r.uri));
       if (!phone) resync();
@@ -1232,7 +1259,7 @@ async function pdfDone(file, r) {
   });
 }
 // Le pagine estratte vanno accanto al PDF da cui vengono. Senza (un originale non copiato), dove si stanno aggiungendo i file.
-async function keepPages(list, f) {
+async function keepPages(list, f, said = 'Pagine estratte') {
   if (!list.length) return;
   const to = !f ? seaSink ?? { ...relationSink(), fail: toast } : freshFiles.some((x) => x.meta.id === f.id) ? sheetSink() : {
     fail: toast,
@@ -1245,15 +1272,15 @@ async function keepPages(list, f) {
     },
   };
   await takeFiles(list, to);
-  toast(list.length === 1 ? `Pagine estratte: ${A.cleanName(list[0].name)}` : `${list.length} PDF estratti`);
+  toast(list.length === 1 ? `${said}: ${A.cleanName(list[0].name)}` : `${list.length} PDF estratti`);
 }
-function askPdfOriginal(src, p, was, r) {
+function askOutOriginal(src, p, was, r, k) {
   const phone = p.repo === D.ID, o = { repo: p.repo, path: p.path, dir: p.path.slice(0, p.path.lastIndexOf('/') + 1), name: p.name }, done = (t) => { seaDid(t); if (peek.open) peekDid(t); };
   askBoth({
     title: 'Sostituire l’originale?', only: 'Tieni come copia nell’app', yes: 'Sostituisci', kept: 'L’originale non è cambiato: puoi tenere la copia nell’app.',
-    text: `Il PDF è in ${src.origin.where}. ${phone ? 'Quello di prima viene sostituito.' : 'La versione di prima resta nella cronologia del file.'}`,
+    text: `${k.it} è in ${src.origin.where}. ${phone ? `${k.before} di prima viene sostituit${k === EDITORS.img ? 'a' : 'o'}.` : 'La versione di prima resta nella cronologia del file.'}`,
     copy: async (did) => {
-      if (!did) { await keepPages([r.file], null); return done('L’originale è rimasto com’era. La versione modificata è nell’app.'); }
+      if (!did) { await keepPages([r.file], null, 'Aggiunto'); return done('L’originale è rimasto com’era. La versione modificata è nell’app.'); }
       done('Originale aggiornato');
     },
     original: async () => {
@@ -2574,7 +2601,7 @@ function drawPeek() {
   $('peek-add').disabled = !!o && adds.has(o.key);
   $('peek-move').hidden = !o && sheet.open; // un file della scheda segue il suo todo
   $('peek-copy').hidden = !o;
-  $('peek-write').hidden = PDF.isPdf(src) ? !isNative : !!o || !W.isNote(src) || src.size >= 2 ** 20;
+  $('peek-write').hidden = editorOf(src) ? !isNative : !!o || !W.isNote(src) || src.size >= 2 ** 20;
   $('peek-acts').dataset.n = [...$('peek-acts').children].filter((b) => !b.hidden).length;
 }
 $('peek-on').onchange = () => {
@@ -4935,9 +4962,10 @@ let urls = [];
 async function openViewer(ids, index) {
   const all = await Promise.all(ids.map((id) => fresh.find((f) => f.id === id) ?? db.image(id)));
   const found = all.filter(Boolean);
-  showImages(found.map((i) => i.full), Math.max(0, found.indexOf(all[index])));
+  showImages(found.map((i) => i.full), Math.max(0, found.indexOf(all[index])), found.map((i) => i.id));
 }
-function showImages(blobs, index) {
+let viewed = null; // gli id, se sono immagini di un todo: quelle si modificano
+function showImages(blobs, index, ids = null) {
   if (!blobs.length || viewer.open) return;
   urls = blobs.map((b) => URL.createObjectURL(b));
   $('slides').replaceChildren(...urls.map((u, n) => {
@@ -4946,11 +4974,19 @@ function showImages(blobs, index) {
     i.alt = `Immagine ${n + 1} di ${urls.length}`;
     return i;
   }));
+  viewed = ids;
+  $('edit-viewer').hidden = !isNative || !ids;
   viewer.showModal();
   $('slides').children[index].scrollIntoView();
 }
 viewer.onclose = () => { $('slides').replaceChildren(); urls.forEach((u) => URL.revokeObjectURL(u)); urls = []; };
 $('close-viewer').onclick = () => viewer.close();
+$('edit-viewer').onclick = async () => {
+  const box = $('slides'), id = viewed[Math.round(box.scrollLeft / box.clientWidth)], f = files.find((x) => x.id === id);
+  viewer.close();
+  const i = fresh.find((x) => x.id === id) ?? await db.image(id);
+  if (i) await editOut({ name: f?.name ?? i.name ?? 'Immagine.webp', type: i.full.type, file: f ?? { id, shot: true, name: i.name ?? 'Immagine.webp', type: i.full.type } }, EDITORS.img);
+};
 
 // I comandi per scegliere un momento: rotelle, data, ora e ripetizione. Uno per la scadenza e uno, con gli stessi
 // elementi e "n-" davanti agli id, per "Inviami una notifica". Il numero 0 ("–") della rotella vuol dire che non si usa.
@@ -5150,14 +5186,15 @@ async function start() {
     Update.ready({ build: __BUILD__ }).catch(console.warn);
     await native.init(onAction);
     N.reader.addListener('change', () => serial(async () => { await takeArrivals(); render(); }));
-    // Android può chiudere quest'app mentre si modifica un PDF: la risposta dell'editor arriva alla riapertura.
+    // Android può chiudere quest'app mentre si modifica un file: la risposta dell'editor arriva alla riapertura.
     App.addListener('appRestoredResult', async (x) => {
-      if (x.pluginId !== 'PdfEdit' || !x.success || !x.data) return;
+      const k = { PdfEdit: EDITORS.pdf, ImgEdit: EDITORS.img }[x.pluginId];
+      if (!k || !x.success || !x.data) return;
       try {
         await queue;
-        const f = files.find((y) => y.id === x.data.id), r = await PDF.opened(x.data, f?.name);
-        if (f) await pdfDone(f, r); else await keepPages([...(r.file ? [r.file] : []), ...r.extracted], null); // meglio una copia in più che perdere il lavoro
-      } catch (e) { console.warn(e); toast('Le modifiche al PDF non sono arrivate.'); }
+        const f = files.find((y) => y.id === x.data.id), r = await k.app.opened(x.data, f?.name), more = k === EDITORS.img && r.file && !(f && (f.shot ? /^image\//.test(r.file.type) : IMG.sameType(r.file.type, f.type)));
+        if (f?.shot && !more) { if (r.file) await shotDone(f.id, r.file); } else if (f && !more) await outDone(f, r, k); else await keepPages([...(r.file ? [r.file] : []), ...(r.extracted ?? [])], f ?? null, 'Aggiunto'); // meglio una copia in più che perdere il lavoro
+      } catch (e) { console.warn(e); toast(k.lost); }
     });
     App.addListener('resume', () => { if (sea.open && D.available) D.refresh(); outside = false; reload(); checkUpdate(); });
     App.addListener('pause', () => { if (!outside && !topDialog() && !queueOf.busy) applyUpdate().catch(console.warn); });

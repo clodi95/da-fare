@@ -86,6 +86,8 @@ I video (`src/video.js`) hanno un tasto play. Quelli sul telefono o già aggiunt
 
 I PDF si modificano (`src/pdfedit.js`, `PdfEditPlugin`, dall'APK 1.26) con "Da fare PDF", un'app a parte in [`pdf/`](pdf/README.md): "Modifica" nell'anteprima la apre sul file e, salvando, si torna dove si era con la copia aggiornata, che si può annullare. L'originale sul telefono o su Seafile si sostituisce solo dopo una conferma, e mai se nel frattempo è cambiato. Le pagine estratte si aggiungono accanto. Da fare non carica niente in più: se l'app manca, propone di scaricarla.
 
+Le immagini si modificano allo stesso modo (`src/imgedit.js`, `ImgEditPlugin`, dall'APK 1.29) con "Da fare Editor Immagini", in [`img/`](img/README.md): dall'anteprima di un file o dalla vista grande di un'immagine di un todo. Se l'editor risponde con un altro formato (per esempio un PDF), il file si aggiunge accanto e l'immagine resta com'era.
+
 Dall'anteprima si rinominano ed eliminano anche gli originali, sempre con una conferma prima di eliminare. Su Seafile vanno nel cestino
 della libreria; sul telefono nel cestino di Android per 30 giorni (`.trashed-…`), da cui l'app li ripristina. Prima di Android 11 il cestino
 non c'è e l'app lo dice. Le copie già aggiunte all'app restano.
