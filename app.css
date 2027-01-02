@@ -518,7 +518,28 @@ button:disabled { opacity: .45; cursor: default; }
 #sync-list li { overflow-wrap: anywhere; }
 #sync-list .pick-text, #sync-list .due { display: block; }
 #sync-list .pick-text { flex: 1; min-width: 0; padding: .6rem 0; }
-#sync-busy:empty { display: none; }
+#queue-home { position: sticky; top: var(--top); z-index: 2; }
+#queue { display: grid; gap: .1rem; width: 100%; margin-bottom: .75rem; padding: .7rem 1rem; text-align: left; background: var(--panel); border: 1px solid var(--accent); border-radius: 14px; box-shadow: 0 4px 16px rgb(8 14 22 / .2); }
+#queue[hidden] { display: none; }
+#queue span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#queue-title { font-weight: 700; }
+#queue-text { min-height: 1.3em; }
+progress { appearance: none; width: 100%; height: 6px; margin-top: .4rem; border: 0; border-radius: 3px; overflow: hidden; background: var(--line); }
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { background: var(--accent); transition: width .2s; }
+progress::-moz-progress-bar { background: var(--accent); }
+progress:indeterminate { background: linear-gradient(90deg, var(--line) 30%, var(--accent) 50%, var(--line) 70%) 0 0 / 200% 100%; animation: slide 1.4s linear infinite; }
+progress:indeterminate::-webkit-progress-bar { background: none; }
+progress:indeterminate::-moz-progress-bar { background: none; }
+@keyframes slide { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { progress:indeterminate { animation: none; } }
+#jobs-list li { display: flex; align-items: center; gap: .75rem; padding: .75rem 0; overflow-wrap: anywhere; }
+#jobs-list .pick-text { flex: 1; min-width: 0; }
+#jobs-list .pick-text > span { display: block; }
+#jobs-note:empty { display: none; }
+#jobs { padding: 1.25rem; }
+#jobs:not([open]) { display: none; }
+#sea-form > #queue { position: sticky; top: .5rem; z-index: 3; }
 #d-dir h2 { font-size: 1.25rem; margin: .25rem 0 .75rem; overflow-wrap: anywhere; outline: none; }
 .open-dir { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 60px; padding: .75rem .75rem .75rem 1rem; text-align: left; }
 .open-dir .file-text { flex: 1; }
