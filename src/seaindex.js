@@ -1,6 +1,6 @@
-// Indice dei nomi dei file su Seafile, tenuto in un database a parte sul dispositivo (fuori dalla copia dei dati).
-// Ogni cartella di Seafile ha un id che cambia quando cambia qualcosa al suo interno: si rileggono solo quelle.
-import * as S from './seafile.js';
+// Indice dei nomi dei file su Seafile e Nextcloud, tenuto in un database a parte sul dispositivo (fuori dalla copia dei dati).
+// Ogni cartella ha un id che cambia quando cambia qualcosa al suo interno: si rileggono solo quelle.
+import * as S from './cloud.js';
 import { build } from './search.js';
 
 const NAME = 'seafile-indice', AT_ONCE = 15000, EMPTY = /^0*$/;
@@ -21,22 +21,26 @@ async function run(mode, names, fn) {
   const r = fn(...names.map((n) => t.objectStore(n)));
   return new Promise((ok, no) => { t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => no(t.error); });
 }
-const who = () => { const a = S.account(); return a && `${a.server} ${a.user ?? ''}`; };
+const who = (repo) => { const a = S.account(repo); return a && `${a.server} ${a.user ?? ''}`; };
 
 export const load = () => (loaded ??= (async () => {
-  const mine = who(), mark = turn, list = await run('readonly', ['built'], (b) => b.getAll());
+  const mark = turn, list = await run('readonly', ['built'], (b) => b.getAll());
   if (mark !== turn) return;
-  if (list.some((l) => l.who !== mine)) await run('readwrite', ['dirs', 'built'], (d, b) => { d.clear(); b.clear(); });
-  else libs = new Map(list.map((l) => [l.id, l]));
+  const ok = list.filter((l) => l.who === who(l.id)), no = list.filter((l) => !ok.includes(l));
+  if (no.length) await run('readwrite', ['dirs', 'built'], (d, b) => { for (const { id } of no) { d.delete(id); b.delete(id); } });
+  libs = new Map(ok.map((l) => [l.id, l]));
   tell({});
 })().catch((e) => { console.warn(e); loaded = null; }));
 
-export async function clear() {
+// Via quello che riguarda un servizio scollegato.
+export async function clear(service) {
   turn++;
-  libs = new Map();
+  const ids = [...libs.keys()].filter((id) => S.serviceOf(id) === service);
+  libs = new Map([...libs].filter(([id]) => !ids.includes(id)));
   loaded = running = null;
   tell({ busy: '', count: 0, at: 0, error: null, locked: 0 });
-  await run('readwrite', ['dirs', 'built'], (d, b) => { d.clear(); b.clear(); }).catch(console.warn);
+  // Anche una lettura rimasta a metà, che tra gli indici finiti non c'è.
+  await run('readwrite', ['dirs', 'built'], (d, b) => { for (const s of [d, b]) s.openKeyCursor().onsuccess = ({ target: { result: c } }) => { if (!c) return; if (S.serviceOf(c.key) === service) s.delete(c.key); c.continue(); }; }).catch(console.warn);
 }
 
 // repos: l'elenco appena ricevuto. Le librerie cifrate restano fuori: i loro nomi non vanno salvati in chiaro.
@@ -45,9 +49,10 @@ async function update(repos, mark) {
   const live = () => mark === turn;
   await load();
   if (!live()) return;
-  const mine = who(), list = repos.filter((r) => !r.encrypted), ids = new Set(list.map((r) => r.id));
-  const old = [...libs.keys()].filter((id) => !ids.has(id));
-  let error = null;
+  const list = repos.filter((r) => !r.encrypted), ids = new Set(list.map((r) => r.id));
+  const old = [...libs.keys()].filter((id) => !ids.has(id) && !repos.failed?.some((x) => x.service === S.serviceOf(id)));
+  const down = new Set();
+  let error = repos.failed?.[0]?.error ?? null;
   try {
     if (old.length) {
       for (const id of old) libs.delete(id);
@@ -55,20 +60,21 @@ async function update(repos, mark) {
     }
     for (const r of list) {
       if (!live()) return;
+      if (down.has(S.serviceOf(r.id))) continue; // non risponde più: inutile insistere
       const had = libs.get(r.id);
       if (had && r.head && had.head === r.head && had.name === r.name) continue;
       tell({ busy: r.name, count: 0, locked: repos.length - list.length });
       try {
         const dirs = await read(r, live);
         if (!live()) return;
-        const b = { ...build(r.id, r.name, dirs), head: r.head, who: mine };
+        const b = { ...build(r.id, r.name, dirs), head: r.head, who: who(r.id) };
         await run('readwrite', ['dirs', 'built'], (d, s) => { d.put({ id: r.id, dirs }); s.put(b); });
-        if (!live()) return clear();
+        if (!live()) return clear(S.serviceOf(r.id));
         libs.set(r.id, b);
       } catch (e) {
         console.warn(e);
         error = e;
-        if (e.code === 'net' || e.code === 'login') break;
+        if (e.code === 'net' || e.code === 'login') down.add(S.serviceOf(r.id));
       }
     }
   } catch (e) { console.warn(e); error = e; }

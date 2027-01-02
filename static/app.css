@@ -538,6 +538,8 @@ progress:indeterminate::-moz-progress-bar { background: none; }
 #jobs-list .pick-text { flex: 1; min-width: 0; }
 #jobs-list .pick-text > span { display: block; }
 #jobs-note:empty { display: none; }
+#sea-join { display: flex; flex-wrap: wrap; gap: .5rem; }
+#sea-join[hidden] { display: none; }
 #jobs { padding: 1.25rem; }
 #jobs:not([open]) { display: none; }
 #sea-form > #queue { position: sticky; top: .5rem; z-index: 3; }

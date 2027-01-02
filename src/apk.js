@@ -14,6 +14,7 @@ export const APKS = [
   { code: 26, version: '1.27.0', adds: [] },
   { code: 27, version: '1.28.0', adds: ['creare file, e spostare o togliere cartelle, nelle cartelle sincronizzate del telefono'] },
   { code: 28, version: '1.29.0', adds: ['la notifica con l’avanzamento delle operazioni sui file, che vanno avanti anche se esci dall’app'] },
+  { code: 29, version: '1.30.0', adds: ['i file di un server Nextcloud'] },
 ];
 // installed: { build, version } da Android. null se non manca niente, o se non si sa quale sia. Un APK che non porta niente (adds vuoto) non si chiede.
 export function outdated(installed, list = APKS) {

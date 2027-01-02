@@ -8,7 +8,7 @@ import * as img from './images.js';
 import { renderCalendar, selectedDay, goToday } from './calendar.js';
 import * as A from './files.js';
 import * as P from './people.js';
-import * as S from './seafile.js';
+import * as S from './cloud.js';
 import * as X from './seaindex.js';
 import * as Q from './search.js';
 import * as K from './peek.js';
@@ -1131,8 +1131,8 @@ noteBox.onclose = async () => {
   const phone = o.repo === D.ID;
   if (phone && !D.state.write) return toast('Nota salvata qui. Per cambiare anche l’originale sul telefono serve l’APK 1.25.0.', back);
   askBoth({
-    title: 'Aggiornare anche l’originale?', kept: 'Le modifiche restano nella copia qui.', only: 'Solo la copia qui', text: `La nota viene da ${o.source.origin.where}. ${phone ? 'Il testo di prima viene sostituito.' : 'Su Seafile la versione di prima resta nella cronologia del file.'}`,
-    copy: (did) => toast(did ? phone ? 'Salvata qui e nell’originale' : 'Salvata qui e su Seafile' : 'Nota salvata', did ? undefined : back),
+    title: 'Aggiornare anche l’originale?', kept: 'Le modifiche restano nella copia qui.', only: 'Solo la copia qui', text: `La nota viene da ${o.source.origin.where}. ${phone ? 'Il testo di prima viene sostituito.' : `Su ${S.nameOf(o.repo)} la versione di prima resta nella cronologia del file.`}`,
+    copy: (did) => toast(did ? phone ? 'Salvata qui e nell’originale' : `Salvata qui e su ${S.nameOf(o.repo)}` : 'Nota salvata', did ? undefined : back),
     original: async () => {
       const x = await overwrite(o, nowFile(n.f).src, n.was.blob, await body);
       await matchOriginal(n.f, x);
@@ -1250,8 +1250,8 @@ async function outDone(file, r, k) {
   if (!o) return done(k.done, back);
   if (phone && !D.state.write) return done(`${k.done} qui. L’originale non è cambiato.`, back);
   askBoth({
-    title: 'Aggiornare anche l’originale?', kept: 'Le modifiche restano nella copia qui.', only: 'Solo la copia qui', text: `${k.it} viene da ${o.source.origin.where}. ${phone ? `${k.before} di prima viene sostituit${k === EDITORS.img ? 'a' : 'o'}.` : 'Su Seafile la versione di prima resta nella cronologia del file.'}`,
-    copy: (did) => done(did ? `${k.done} qui e ${phone ? 'nell’originale' : 'su Seafile'}` : k.done, did ? undefined : back),
+    title: 'Aggiornare anche l’originale?', kept: 'Le modifiche restano nella copia qui.', only: 'Solo la copia qui', text: `${k.it} viene da ${o.source.origin.where}. ${phone ? `${k.before} di prima viene sostituit${k === EDITORS.img ? 'a' : 'o'}.` : `Su ${S.nameOf(o.repo)} la versione di prima resta nella cronologia del file.`}`,
+    copy: (did) => done(did ? `${k.done} qui e ${phone ? 'nell’originale' : `su ${S.nameOf(o.repo)}`}` : k.done, did ? undefined : back),
     original: async () => {
       await matchOriginal(f, await overwrite(o, nowFile(f).src, was.blob, body, r.uri));
       if (!phone) resync();
@@ -1335,7 +1335,7 @@ function retag(items, add, del) {
 }
 /* Tag scritti dentro i file (opzione avanzata). Si scrivono poco dopo ogni modifica; quelli che non si raggiungono, più tardi. */
 const inFiles = () => localStorage.getItem('tag-nei-file') === 'si';
-const EMBED_MAX = 25 * 2 ** 20, WHY = { format: 'questo formato non lo permette', odd: 'il file ha una struttura insolita', locked: 'il PDF è protetto', signed: 'il PDF è firmato', big: 'il file è troppo grande', GONE: 'il file non è più al suo posto', apk: 'per i file del telefono serve l’APK 1.25.0', net: 'Seafile non risponde', login: 'Seafile non è collegato' };
+const EMBED_MAX = 25 * 2 ** 20, WHY = { format: 'questo formato non lo permette', odd: 'il file ha una struttura insolita', locked: 'il PDF è protetto', signed: 'il PDF è firmato', big: 'il file è troppo grande', GONE: 'il file non è più al suo posto', apk: 'per i file del telefono serve l’APK 1.25.0', net: 'il server non risponde', login: 'il server non è collegato' };
 const whyNot = (c) => WHY[c] ?? (ORIGINAL_ERRORS[c] ? 'il file non si lascia modificare' : 'non ci riesco ora');
 const sameIn = (f) => T.alike(f.tags, f.inside?.w);
 // Da scrivere: gli originali, poi le copie. Le immagini dei todo (shot) restano fuori: l'app le tiene in un suo formato.
@@ -1401,7 +1401,7 @@ async function embedCopy(id) {
 async function embedOriginal(key) {
   const cut = key.indexOf('/'), id = key.slice(0, cut), p = key.slice(cut), dir = dirOf(p), name = p.slice(dir.length), phone = id === D.ID, no = (code) => { throw Object.assign(new Error(code), { code }); };
   if (!E.formatOf({ name })) no('format');
-  if (phone ? !(D.available && D.state.write) : !S.account()) no(phone ? 'apk' : 'login');
+  if (phone ? !(D.available && D.state.write) : !S.account(id)) no(phone ? 'apk' : 'login');
   if (phone) { await D.refresh(); if (!D.state.granted) no('DENIED'); }
   const look = async () => (phone ? D.find(p) : (await S.folder(id, dir)).find((x) => !x.dir && x.name === name)), x = await look() ?? no('GONE');
   if (x.size > EMBED_MAX) no('big');
@@ -1549,23 +1549,33 @@ const tagPeek = () => {
 /* ---------- copie e originali ---------- */
 const libNames = new Map(); // librerie Seafile viste in questa sessione: { name, encrypted }
 const libOf = (id) => libNames.get(id) ?? X.all().find((l) => l.id === id);
+// Nextcloud è una libreria sola, che si chiama come il servizio.
+const cloudPath = (id) => (S.serviceOf(id) === 'nextcloud' ? ['Nextcloud'] : ['Seafile', libOf(id)?.name]);
+const cloudPlace = (at) => (S.serviceOf(at.id) === 'nextcloud' ? '' : `${S.nameOf(at.id)} `);
+// "su Seafile", "su Seafile e Nextcloud". keys: id di librerie, anche con il percorso.
+const onCloud = (keys) => `su ${[...new Set(keys.filter((k) => !k.startsWith(`${D.ID}/`) && k !== D.ID).map(S.nameOf))].join(' e ')}`;
+// Cosa succede a quello che si elimina su un server.
+const binText = (keys) => {
+  const list = keys.filter((k) => !k.startsWith(`${D.ID}/`) && k !== D.ID), no = list.filter((k) => !S.hasTrash(k));
+  return `Quelli ${onCloud(list)} spariscono anche dagli altri dispositivi e per chi li condivide${no.length === list.length ? ', e si eliminano per sempre' : `, e restano nel cestino del server${no.length ? ', tranne su Nextcloud, che non ne ha uno' : ''}`}.`;
+};
 function originText(f) {
   const { repo: r, path: p } = f.src, parts = p.split('/').filter(Boolean), last = parts.pop();
-  return [...(r === D.ID ? [D.NAME] : ['Seafile', libOf(r)?.name]), ...parts, A.cleanName(last) !== f.name && last].filter(Boolean).join(' / ');
+  return [...(r === D.ID ? [D.NAME] : cloudPath(r)), ...parts, A.cleanName(last) !== f.name && last].filter(Boolean).join(' / ');
 }
 // L'originale da modificare insieme alla copia. null se non si conosce, non c'è più o da qui non si può cambiare.
 function originalOf(f) {
   const s = f?.src, phone = s?.repo === D.ID;
-  if (!s || f.shot || sheet.open || linkedFile(f) || checks.get(f.id)?.kind === 'missing' || !(phone ? D.available && D.state.granted && D.state.edit : S.account())) return null;
-  const cut = s.path.lastIndexOf('/') + 1, name = s.path.slice(cut), now = checks.get(f.id)?.x ?? s, at = phone ? PHONE : { id: s.repo, name: libOf(s.repo)?.name ?? 'Libreria', encrypted: !!libOf(s.repo)?.encrypted };
+  if (!s || f.shot || sheet.open || linkedFile(f) || checks.get(f.id)?.kind === 'missing' || !(phone ? D.available && D.state.granted && D.state.edit : S.account(s.repo))) return null;
+  const cut = s.path.lastIndexOf('/') + 1, name = s.path.slice(cut), now = checks.get(f.id)?.x ?? s, at = phone ? PHONE : { id: s.repo, name: libOf(s.repo)?.name ?? (S.serviceOf(s.repo) === 'nextcloud' ? 'Nextcloud' : 'Libreria'), encrypted: !!libOf(s.repo)?.encrypted };
   return { repo: s.repo, path: s.path, dir: s.path.slice(0, cut), name, source: originalSource(at, s.path, { name, dir: false, size: now.size, time: now.time, id: s.id }) };
 }
 const alsoText = (list, verb) => {
   const n = new Set(list.map(originalOf).filter(Boolean).map((o) => o.repo + o.path)), phone = [...n].some((k) => k.startsWith(`${D.ID}/`)), server = [...n].some((k) => !k.startsWith(`${D.ID}/`));
   if (!n.size) return null;
   return [`${verb} anche ${n.size === 1 ? '1 originale' : `${n.size} originali`}`, verb === 'Elimina'
-    ? [phone && (D.state.trash ? 'Quelli del telefono restano 30 giorni nel cestino.' : 'Quelli del telefono si eliminano per sempre.'), server && 'Quelli su Seafile spariscono anche per chi condivide la libreria, e restano nel suo cestino.'].filter(Boolean).join(' ')
-    : [phone && 'Sul telefono', server && 'Su Seafile, anche per chi condivide la libreria'].filter(Boolean).join('. ') + '.'];
+    ? [phone && (D.state.trash ? 'Quelli del telefono restano 30 giorni nel cestino.' : 'Quelli del telefono si eliminano per sempre.'), server && binText([...n])].filter(Boolean).join(' ')
+    : [phone && (server ? 'Cambiano sul telefono' : 'Sul telefono'), server && `${phone ? 'e' : 'Cambiano'} ${onCloud([...n])}, anche per chi li condivide`].filter(Boolean).join(' ') + '.'];
 };
 const alsoEnd = (n, bad) => (!n ? '' : bad.length ? `. Originali non riusciti: ${bad[0] ? `${bad.length}. ${originalText(bad[0])}` : 'riprova tra poco.'}` : n === 1 ? ', con l’originale' : ', con gli originali');
 
@@ -1666,26 +1676,30 @@ async function checkOriginals() {
   const server = async () => {
     const mine = list.filter((f) => f.src.repo !== D.ID);
     if (!mine.length && !S.account()) return;
-    if (!S.account()) return skip('Seafile non è collegato', mine);
+    for (const [name, l] of Map.groupBy(mine.filter((f) => !S.account(f.src.repo)), (f) => S.nameOf(f.src.repo))) skip(`${name} non è collegato`, l);
+    if (!S.account()) return;
     X.load().then(() => { if (live()) render(); });
-    if (!mine.length) return;
-    const why = (e) => ({ net: 'Seafile non risponde', login: 'L’accesso a Seafile non è più valido', password: 'La libreria cifrata è chiusa: aprila da "Aggiungi file"', denied: 'Seafile non dà il permesso di leggere la cartella' }[e?.code] ?? 'Seafile non ha risposto bene');
+    const on = mine.filter((f) => S.account(f.src.repo));
+    if (!on.length) return;
+    const why = (e, name) => ({ net: `${name} non risponde`, login: `L’accesso a ${name} non è più valido`, password: 'La libreria cifrata è chiusa: aprila da "Aggiungi file"', denied: `${name} non dà il permesso di leggere la cartella`, closed: `${name} è in manutenzione` }[e?.code] ?? `${name} non ha risposto bene`), nameOf = (f) => S.nameOf(f.src.repo);
     let libs;
-    try { libs = new Map((await S.libraries()).map((l) => [l.id, l])); } catch (e) { console.warn(e); return skip(why(e), mine); }
+    let down;
+    try { const l = await S.libraries(); libs = new Map(l.map((x) => [x.id, x])); down = new Map(l.failed.map((x) => [x.service, x.error])); } catch (e) { console.warn(e); for (const [name, l] of Map.groupBy(on, nameOf)) skip(why(e, name), l); return; }
+    for (const [name, l] of Map.groupBy(on.filter((f) => down.has(S.serviceOf(f.src.repo))), nameOf)) skip(why(down.get(S.serviceOf(l[0].src.repo)), name), l);
     for (const [id, l] of libs) libNames.set(id, l);
-    skip('La libreria non è tra quelle di questo accesso a Seafile', mine.filter((f) => !libs.has(f.src.repo)));
-    const dirs = [...Map.groupBy(mine.filter((f) => libs.has(f.src.repo)), (f) => f.src.repo + dirOf(f.src.path)).values()];
+    for (const [name, l] of Map.groupBy(on.filter((f) => !libs.has(f.src.repo) && !down.has(S.serviceOf(f.src.repo))), nameOf)) skip(name === 'Nextcloud' ? 'Il file viene da un altro accesso a Nextcloud' : 'La libreria non è tra quelle di questo accesso a Seafile', l);
+    const dirs = [...Map.groupBy(on.filter((f) => libs.has(f.src.repo)), (f) => f.src.repo + dirOf(f.src.path)).values()];
     await Promise.all(Array.from({ length: 4 }, async () => {
       for (let l; live() && (l = dirs.shift());) {
         const { repo: r, path: p } = l[0].src;
         let all;
         try { all = new Map((await S.folder(r, dirOf(p))).filter((x) => !x.dir).map((x) => [x.name, { ...x, id: typeof x.id === 'string' ? x.id : null }])); } catch (e) {
-          if (e.code !== 'gone') { console.warn(e); skip(why(e), l); continue; }
+          if (e.code !== 'gone') { console.warn(e); skip(why(e, nameOf(l[0])), l); continue; }
           all = new Map();
         }
         for (const f of l) {
           const x = all.get(f.src.path.slice(dirOf(f.src.path).length));
-          try { await judge(f, x, x?.size <= 100 * 1024 && (() => S.download(r, f.src.path, x.size))); } catch (e) { console.warn(e); skip(why(e), [f]); }
+          try { await judge(f, x, x?.size <= 100 * 1024 && (() => S.download(r, f.src.path, x.size))); } catch (e) { console.warn(e); skip(why(e, nameOf(f)), [f]); }
         }
       }
     }));
@@ -1763,7 +1777,7 @@ async function refreshCopies(list, tick) {
     if (!(await tick(i, todo.length, f.name))) { for (const x of todo.slice(i)) updating.delete(x.id); break; }
     try {
       if (c?.kind !== 'changed') continue;
-      if (c.x.size > S.maxSize({ encrypted: !!libOf(f.src.repo)?.encrypted }, A.MAX)) throw Object.assign(new Error('grande'), { big: true });
+      if (c.x.size > S.maxSize({ id: f.src.repo, encrypted: !!libOf(f.src.repo)?.encrypted }, A.MAX)) throw Object.assign(new Error('grande'), { big: true });
       const { meta, blob } = await A.fromFile(await readOriginal({ repo: f.src.repo, path: f.src.path, size: c.x.size })), old = await db.blob(f.id);
       await serial(async () => {
         const now = files.find((x) => x.id === f.id);
@@ -1798,11 +1812,13 @@ const linkOf = (rel, dir) => (rel && dir ? Y.rootOf(dirsOf(rel), dir) : null);
 const linkedFile = (f) => (f ? linkOf(F.placeOf(f, todos), f.dir) : null);
 const rootNow = (at) => dirsOf(at.rel).find((d) => d.id === at.id && d.link);
 const onPhone = (l) => l.repo === D.ID;
-const sideName = (l) => (onPhone(l) ? 'sul telefono' : 'su Seafile');
-const linkWhere = (l) => [...(onPhone(l) ? [D.NAME] : ['Seafile', libOf(l.repo)?.name]), ...l.path.split('/')].filter(Boolean).join(' / ');
-const tooBig = (l) => (x) => x.size > S.maxSize({ encrypted: !!libOf(l.repo)?.encrypted }, A.MAX);
+const sideName = (l) => (onPhone(l) ? 'sul telefono' : `su ${S.nameOf(l.repo)}`);
+const upper = (t) => t[0].toUpperCase() + t.slice(1);
+const sideOf = (l) => (onPhone(l) ? 'telefono' : S.nameOf(l.repo));
+const linkWhere = (l) => [...(onPhone(l) ? [D.NAME] : cloudPath(l.repo)), ...l.path.split('/')].filter(Boolean).join(' / ');
+const tooBig = (l) => (x) => x.size > S.maxSize({ id: l.repo, encrypted: !!libOf(l.repo)?.encrypted }, A.MAX);
 const safeName = (n) => A.cleanName(n, 120);
-const LINK_ERRORS = { gone: 'La cartella non è più al suo posto. Forse è stata spostata, rinominata o eliminata.', DENIED: 'Manca l’accesso ai file del telefono: si dà da "Aggiungi file".', FAILED: 'Non riesco a leggere i file del telefono.', CARD: 'La scheda SD non c’è.', login: 'Seafile non è collegato. Entra da "Aggiungi file".', password: 'La libreria cifrata è chiusa: aprila da "Aggiungi file".', APK: 'Per creare file e spostare cartelle sul telefono serve l’APK 1.28.0: lo trovi in Impostazioni.', WAIT: 'Prima serve la cartella che lo contiene.', web: 'Le cartelle del telefono si sincronizzano solo nell’app Android.' };
+const LINK_ERRORS = { gone: 'La cartella non è più al suo posto. Forse è stata spostata, rinominata o eliminata.', DENIED: 'Manca l’accesso ai file del telefono: si dà da "Aggiungi file".', FAILED: 'Non riesco a leggere i file del telefono.', CARD: 'La scheda SD non c’è.', login: 'Il server non è collegato. Entra da "Aggiungi file".', password: 'La libreria cifrata è chiusa: aprila da "Aggiungi file".', APK: 'Per creare file e spostare cartelle sul telefono serve l’APK 1.28.0: lo trovi in Impostazioni.', WAIT: 'Prima serve la cartella che lo contiene.', web: 'Le cartelle del telefono si sincronizzano solo nell’app Android.' };
 const linkError = (e) => LINK_ERRORS[e?.code] ?? (e?.name === 'QuotaExceededError' ? 'Lo spazio per l’app è finito.' : originalText(e));
 
 const sides = new Map(), derived = new Map(); // id della cartella legata -> com'è di là { there, busy, error, at, rev }, e il confronto già fatto
@@ -1828,7 +1844,7 @@ const linkEdit = (at, edit) => serial(async () => {
 });
 async function readThere(l) {
   if (onPhone(l) && !D.available) throw Object.assign(new Error('web'), { code: 'web' });
-  if (!onPhone(l) && !S.account()) throw new S.SeaError('login');
+  if (!onPhone(l) && !S.account(l.repo)) throw new S.SeaError('login');
   if (!onPhone(l) && !libOf(l.repo)) for (const x of await S.libraries()) libNames.set(x.id, x);
   const there = { files: new Map(), dirs: new Set() };
   for (const x of onPhone(l) ? await D.under(l.path) : await S.under(l.repo, l.path)) {
@@ -2065,7 +2081,7 @@ const syncBox = $('sync');
 let syncJob = null;
 const localPath = (at, dir, name) => [...F.dirPath(dirsOf(at.rel), dir).slice(F.dirPath(dirsOf(at.rel), at.id).length), name].join(' / ');
 function opText(at, root, o) {
-  const f = files.find((x) => x.id === o.id), d = dirsOf(at.rel).find((x) => x.id === o.id), nice = (r) => r.split('/').filter(Boolean).join(' / '), side = sideName(root.link), sized = o.size !== undefined ? ` · ${A.fmtSize(o.size)}` : '', bin = onPhone(root.link) ? (D.state.trash ? 'Va nel cestino del telefono per 30 giorni' : 'Si elimina per sempre') : 'Va nel cestino di Seafile';
+  const f = files.find((x) => x.id === o.id), d = dirsOf(at.rel).find((x) => x.id === o.id), nice = (r) => r.split('/').filter(Boolean).join(' / '), side = sideName(root.link), sized = o.size !== undefined ? ` · ${A.fmtSize(o.size)}` : '', bin = onPhone(root.link) ? (D.state.trash ? 'Va nel cestino del telefono per 30 giorni' : 'Si elimina per sempre') : S.hasTrash(root.link.repo) ? `Va nel cestino di ${S.nameOf(root.link.repo)}` : 'Si elimina per sempre';
   return {
     mkdir: () => [localPath(at, d.parent, d.name), 'Cartella nuova'], mvdir: () => [localPath(at, d.parent, d.name), `Cartella spostata o rinominata. Era ${nice(o.rel)}`], mv: () => [localPath(at, f.dir, f.name), `Spostato o rinominato. Era ${nice(o.rel)}`],
     up: () => [localPath(at, f.dir, f.name), `File nuovo${sized}`], upd: () => [localPath(at, f.dir, f.name), `Modificato qui${sized}`], del: () => [nice(o.rel), `Tolto da qui. ${bin}`, true], rmdir: () => [nice(o.rel), `Cartella tolta da qui${o.n ? `, con ${files_(o.n)}. ${bin}` : ''}`, true],
@@ -2087,12 +2103,12 @@ const syncPicked = () => syncOps().filter((o) => !syncJob.off.has(o.key));
 function countSync() {
   const n = syncPicked(), load = n.reduce((a, o) => a + (o.k === 'radd' || o.k === 'rupd' ? o.size : 0), 0), { link } = rootNow(syncJob.at) ?? {};
   $('sync-go').disabled = $('sync-skip').disabled = !n.length;
-  $('sync-go').textContent = syncJob.way === 'push' ? (link && onPhone(link) ? 'Fallo anche sul telefono' : 'Fallo anche su Seafile') : load ? `Aggiorna qui (${A.fmtSize(load)})` : 'Aggiorna qui';
+  $('sync-go').textContent = syncJob.way === 'push' ? (link ? `Fallo anche ${sideName(link)}` : 'Fallo') : load ? `Aggiorna qui (${A.fmtSize(load)})` : 'Aggiorna qui';
 }
 function drawSync() {
   const { at, way, off } = syncJob, root = rootNow(at), ops = syncOps(), { big } = linkState(at.rel, root), side = sideName(root.link);
   $('sync-title').textContent = way === 'push' ? `Replicare anche ${side}?` : `Novità ${side}`;
-  $('sync-text').textContent = way === 'push' ? `Hai cambiato la cartella sincronizzata "${root.name}". Scegli cosa fare anche in ${linkWhere(root.link)}.` : `Scegli cosa portare in "${root.name}". ${onPhone(root.link) ? 'Sul telefono' : 'Su Seafile'} non cambia niente.${big ? ` ${big === 1 ? '1 file è troppo grande e resta' : `${big} file sono troppo grandi e restano`} solo di là.` : ''}`;
+  $('sync-text').textContent = way === 'push' ? `Hai cambiato la cartella sincronizzata "${root.name}". Scegli cosa fare anche in ${linkWhere(root.link)}.` : `Scegli cosa portare in "${root.name}". ${upper(sideName(root.link))} non cambia niente.${big ? ` ${big === 1 ? '1 file è troppo grande e resta' : `${big} file sono troppo grandi e restano`} solo di là.` : ''}`;
   $('sync-skip').textContent = way === 'push' ? 'Solo qui' : 'Ignora';
   $('sync-list').replaceChildren(...ops.slice(0, 300).map((o) => {
     const li = el('li'), b = el('label', 'switch'), i = el('input', 'tick'), t = el('span', 'pick-text'), [name, what, bad] = opText(at, root, o);
@@ -2111,7 +2127,7 @@ function runSync(at, way, keys) {
   const root = rootNow(at);
   syncBox.close();
   lined.add(at.id);
-  addJob(way === 'push' ? `Replico "${root.name}" ${sideName(root.link)}` : `Aggiorno "${root.name}" da ${onPhone(root.link) ? 'telefono' : 'Seafile'}`, async (tick) => {
+  addJob(way === 'push' ? `Replico "${root.name}" ${sideName(root.link)}` : `Aggiorno "${root.name}" da ${sideOf(root.link)}`, async (tick) => {
     lined.delete(at.id);
     if (!rootNow(at)) return { text: 'La cartella non è più sincronizzata.' };
     linking = true;
@@ -2202,13 +2218,13 @@ function renderLink() {
   $('link-skipped').onclick = async () => { await linkEdit(at, (k) => { for (const [r, e] of Object.entries(k.base)) if (!e.i) delete k.base[r]; k.solo = []; }); asked.delete(at.id); await lookThere(at); };
   $('link-off').hidden = !top;
   $('link-off').onclick = () => askBoth({
-    title: `Scollegare "${root.name}"?`, text: `Diventa una cartella normale, con tutti i suoi file. ${onPhone(root.link) ? 'Sul telefono' : 'Su Seafile'} non cambia niente.`, yes: 'Scollega', copy: null,
+    title: `Scollegare "${root.name}"?`, text: `Diventa una cartella normale, con tutti i suoi file. ${upper(sideName(root.link))} non cambia niente.`, yes: 'Scollega', copy: null,
     other: () => { const was = rootNow(at)?.link; changeDirs(at.rel, (l) => l.map((d) => { if (d.id !== at.id) return d; const { link, ...rest } = d; return rest; })); toast('Cartella scollegata', () => changeDirs(at.rel, (l) => l.map((d) => (d.id === at.id ? { ...d, link: was } : d)))); },
   });
 }
 $('d-sync').onclick = () => {
   const rel = inside, parent = cwd;
-  if (!phoneReady() && !S.account()) return toast(isNative ? 'Prima collega Seafile, o dai l’accesso ai file del telefono, da "Aggiungi file".' : 'Prima collega Seafile da "Aggiungi file".');
+  if (!phoneReady() && !S.account()) return toast(isNative ? 'Prima collega un servizio cloud, o dai l’accesso ai file del telefono, da "Aggiungi file".' : 'Prima collega un servizio cloud da "Aggiungi file".');
   openDest('Quale cartella vuoi sincronizzare?', 'Sincronizza', async ({ at: to, dir }) => {
     if (dirsOf(rel).some((d) => d.link?.repo === to.id && (d.link.path.startsWith(dir) || dir.startsWith(d.link.path)))) return toast('In questa relazione c’è già una cartella sincronizzata che la contiene, o che sta al suo interno.');
     const first = (dir === '/' ? (to.id === D.ID ? D.NAME : to.name) : Y.leafOf(dir)).slice(0, 56), id = crypto.randomUUID();
@@ -2402,7 +2418,7 @@ const localSource = (f) => ({ key: `${f.id} ${f.size} ${f.src?.time ?? ''} ${f.e
   video: { noFull: isNative && !S.nativeVideo(), play: async () => URL.createObjectURL(await blobOf(f)), other: async () => (isNative ? A.openNative(await blobOf(f), f) : A.download(await blobOf(f), f.name)) } });
 // Un video su Seafile: in streaming, o scaricato nella cache (nel browser, in memoria).
 const seaVideo = (at, full, x) => ({
-  remote: true, encrypted: !!at.encrypted, noFull: isNative && !S.nativeVideo(), needsApk: S.needsApk, streams: () => S.streams(at.id, full), netError: S.streamError,
+  remote: true, encrypted: !!at.encrypted, noFull: isNative && !S.nativeVideo(), needsApk: () => S.needsApk(at.id), streams: () => S.streams(at.id, full), netError: S.streamError,
   pull: async (o) => {
     const type = S.typeOf(x.name);
     if (!isNative) {
@@ -2465,7 +2481,7 @@ async function drawInfo() {
       ['Aggiunto', f?.addedAt && when(f.addedAt)],
       ['Dove', o ? o.where : rel ? [F.pathOf(folders, rel.id), ...(f.dir ? [f.dir] : [])].join(' / ') : f && 'Nessuna relazione'],
       ['Todo', f?.todo && byId(f.todo)?.title],
-      ['Originale', f?.src && `${f.src.repo === D.ID ? 'Telefono' : `Seafile${libOf(f.src.repo) ? ` (${libOf(f.src.repo).name})` : ''}`}: ${f.src.path}`],
+      ['Originale', f?.src && `${f.src.repo === D.ID ? 'Telefono' : cloudPath(f.src.repo).filter(Boolean).join(' / ')}: ${f.src.path}`],
     ];
     $('peek-info').replaceChildren(...rows.filter(([, v]) => v).flatMap(([k, v]) => { const d = el('dd'); d.append(v); return [el('dt', '', k), d]; }));
   };
@@ -2744,7 +2760,7 @@ $('peek-rename').onsubmit = (e) => {
 };
 
 /* Originali sul telefono e su Seafile. origin: { where, trash, ready(), rename(nome), remove() -> annulla | null, moved(nome) } */
-const ORIGINAL_ERRORS = { NEWER: 'L’originale è cambiato dopo che l’hai copiato, quindi non lo sovrascrivo.', denied: 'Su Seafile non hai il permesso di modificare questo file.', EXISTS: 'Lì c’è già un file con questo nome.', GONE: 'Il file non c’è più: forse è stato spostato o eliminato.', DENIED: 'Android non permette di modificare questo file.', FAILED: 'Non riesco a modificare questo file.', FULL_DIR: 'La cartella non è vuota.', NO_DIR: 'La cartella di arrivo non c’è più.', FULL: 'Nella cartella di arrivo non c’è abbastanza spazio.', SEA_FULL: 'Su Seafile non c’è abbastanza spazio.', CUT: 'La copia si è interrotta. L’originale è rimasto al suo posto.', SEA_DENIED: 'Su Seafile non hai il permesso di scrivere in questa cartella.', SERVER: 'Il server non ha accettato il file.' };
+const ORIGINAL_ERRORS = { NEWER: 'L’originale è cambiato dopo che l’hai copiato, quindi non lo sovrascrivo.', denied: 'Sul server non hai il permesso di modificare questo file.', EXISTS: 'Lì c’è già un file con questo nome.', GONE: 'Il file non c’è più: forse è stato spostato o eliminato.', DENIED: 'Android non permette di modificare questo file.', FAILED: 'Non riesco a modificare questo file.', FULL_DIR: 'La cartella non è vuota.', NO_DIR: 'La cartella di arrivo non c’è più.', FULL: 'Nella cartella di arrivo non c’è abbastanza spazio.', SEA_FULL: 'Sul server non c’è abbastanza spazio.', CUT: 'La copia si è interrotta. L’originale è rimasto al suo posto.', SEA_DENIED: 'Su Seafile non hai il permesso di scrivere in questa cartella.', SERVER: 'Il server non ha accettato il file.' };
 const originalText = (e) => ORIGINAL_ERRORS[e?.code] ?? (e?.code ? seaText(e) : ORIGINAL_ERRORS.FAILED);
 let changing = false, holding = null, idle = Promise.resolve(), freed = () => {}; // una modifica alla volta. holding: la sta facendo un lavoro in coda, che tra un file e l'altro lascia passare le altre (urgent)
 const urgent = [];
@@ -3885,6 +3901,11 @@ const SEA_ERRORS = {
   gone: 'Non trovo più questo file o questa cartella sul server.',
   slow: 'Il server chiede di rallentare. Riprova tra un minuto.',
   server: 'Il server ha risposto in modo inatteso. Controlla l’indirizzo e riprova.',
+  closed: 'Il server è in manutenzione. Riprova più tardi.',
+  locked: 'Il file è bloccato sul server, forse qualcuno lo sta modificando. Riprova tra poco.',
+  full: 'Sul server non c’è abbastanza spazio.',
+  taken: 'Lì c’è già qualcosa con questo nome.',
+  across: `Tra Seafile e Nextcloud passano file fino a ${S.ACROSS / 2 ** 20} MB.`,
 };
 const seaText = (e) => (e?.code === 'net'
   ? isNative
@@ -3892,9 +3913,9 @@ const seaText = (e) => (e?.code === 'net'
     : 'Il server non risponde, o non accetta richieste dal browser. Nell’app Android questo limite non c’è.'
   : SEA_ERRORS[e?.code] ?? SEA_ERRORS.server);
 const seaError = (text) => { $('sea-error').textContent = text; $('sea-error').hidden = !text; };
-function openSea(to) {
+function openSea(to, service) { // service: quello da collegare
   seaSink = to;
-  $('sea-places').hidden = !to; // dalle impostazioni si arriva solo a Seafile
+  $('sea-places').hidden = !to; // dalle impostazioni si arriva solo ai servizi cloud
   $('at-recent').hidden = !D.available;
   picked = new Map();
   seaDid('');
@@ -3907,6 +3928,7 @@ function openSea(to) {
   if (S.account()) X.load();
   if (D.available) D.refresh();
   const last = localStorage.getItem('posto');
+  if (service) { place = 'sea'; return seaLogin(service); }
   goTo(!to ? 'sea' : ['recent', 'phone', 'sea'].includes(last) && (D.available || last !== 'recent') ? last : D.available ? 'recent' : 'phone');
   if (S.account() && place !== 'sea') S.libraries().then((l) => X.sync(l)).catch(console.warn); // la ricerca copre tutto da subito
 }
@@ -3921,7 +3943,7 @@ function goTo(p) {
   repo = null;
   path = '/';
   if (p !== 'sea') return browsePhone(p === 'phone' ? '/' : null);
-  if (!S.account()) return seaLogin();
+  if (!S.account()) { seaPage('browse'); $('sea-find').value = ''; resetFilters(); return renderSea([]); }
   renderSea([]); // via subito i file del telefono, mentre il server risponde
   $('sea-empty').hidden = true;
   browse();
@@ -3975,9 +3997,14 @@ function seaPage(name) {
   $('sea-ok').textContent = name === 'login' ? 'Collega' : name === 'lock' ? 'Apri' : 'Aggiungi';
   seaError('');
 }
-function seaLogin() {
+let joining = 'seafile'; // il servizio della pagina di accesso
+function seaLogin(service) {
+  joining = service;
+  const nc = service === 'nextcloud';
   seaPage('login');
-  $('sea-title').textContent = 'Collega Seafile';
+  if (nc && !S.SERVICES.nextcloud.available()) { $('sea-ok').disabled = true; seaError('Per collegare Nextcloud serve l’APK 1.30.0: lo trovi in Impostazioni.'); }
+  $('sea-title').textContent = `Collega ${S.NAMES[service]}`;
+  for (const x of sea.querySelectorAll('[data-service]')) x.hidden = x.dataset.service !== service;
   $('s-password').value = $('s-otp').value = $('s-token').value = '';
   $('sea-title').focus();
 }
@@ -3997,6 +4024,7 @@ async function browse(where = null) {
     for (const x of ['recent', 'phone', 'sea']) $(`at-${x}`).setAttribute('aria-pressed', x === place);
   }
   if (where?.repo.id === D.ID) return browsePhone(where.path);
+  if (!where && !S.account()) { repo = null; path = '/'; return goTo('sea'); }
   $('sea-find').value = '';
   resetFilters();
   seaPage('browse');
@@ -4008,6 +4036,7 @@ async function browse(where = null) {
       path = where?.path ?? '/';
       if (!repo) X.sync(list); else if (!repo.encrypted) learn(repo, path, list);
       renderSea(list);
+      if (list.failed?.length) lostService(list.failed[0].service, list.failed[0].error);
       searchSea(); // chi ha già iniziato a cercare non perde quello che ha scritto
     } catch (e) {
       if (!live()) return;
@@ -4020,13 +4049,21 @@ async function browse(where = null) {
         return $('s-lock').focus();
       }
       if (e.code === 'login') {
-        S.forget();
-        seaLogin();
-        return seaError('L’accesso a Seafile non è più valido. Collegati di nuovo.');
+        const service = where ? S.serviceOf(where.repo.id) : e.service;
+        S.SERVICES[service].forget();
+        seaLogin(service);
+        return seaError(`L’accesso a ${S.NAMES[service]} non è più valido. Collegati di nuovo.`);
       }
+      if (!where && e.service) { repo = null; path = '/'; renderSea([]); $('sea-empty').hidden = true; }
       seaError(seaText(e));
     }
   });
+}
+// Un servizio non risponde, ma gli altri sì.
+function lostService(service, e) {
+  console.warn(e);
+  if (e.code === 'login') { S.SERVICES[service].forget(); renderSea(shownList); }
+  seaError(`${S.NAMES[service]}: ${e.code === 'login' ? 'l’accesso non è più valido. Collegati di nuovo.' : seaText(e)}`);
 }
 const up = (p) => p.slice(0, p.lastIndexOf('/', p.length - 2) + 1);
 let shownList = [], limit = 100; // shownList: la cartella aperta, da rimostrare quando si svuota la ricerca
@@ -4198,7 +4235,7 @@ const seaDid = (text, undo) => {
   $('sea-did-undo').onclick = () => { seaDid(''); undo(); };
 };
 const outcome = (done, n, bad) => [n || !bad.length ? `${done} ${files_(n)}.` : '', bad.length && `${files_(bad.length)} no. ${originalText(bad[0])}`].filter(Boolean).join(' ');
-const hopeless = (e) => ['net', 'login', 'slow'].includes(e?.code); // inutile provare con gli altri
+const hopeless = (e) => ['net', 'login', 'slow', 'closed', 'full'].includes(e?.code); // inutile provare con gli altri
 const pickedList = () => [...picked.values()];
 function oldApk(list) {
   if (list.every((p) => p.source.origin.ready())) return false;
@@ -4276,7 +4313,7 @@ $('sea-del').onclick = () => {
     title: `Eliminare ${list.length === 1 ? '1 originale' : `${list.length} originali`}?`,
     text: [`${where.slice(0, 5).join(', ')}${where.length > 5 ? ` e da altre ${where.length - 5} cartelle` : ''}.`,
       phone && (D.state.trash ? 'Quelli del telefono restano 30 giorni nel cestino, da cui puoi ripristinarli.' : 'Quelli del telefono si eliminano per sempre, perché questo telefono non ha un cestino.'),
-      server && 'Quelli su Seafile spariscono anche dagli altri dispositivi e per chi condivide la libreria. Restano nel cestino della libreria.',
+      server && binText(list.map((p) => p.repo)),
       'Le copie già aggiunte all’app restano.'].filter(Boolean).join(' '),
     names: list.map((p) => p.name), go: 'Elimina gli originali', late: true, see: $('sea-grid'),
     job: () => `Elimino ${list.length === 1 ? '1 originale' : `${list.length} originali`}`,
@@ -4335,20 +4372,20 @@ async function transferOne(p, { at, dir }, move) {
   const arrived = (name) => { if (move) follow(p.repo, p.path, at.id, dir + name); else T.move(p.repo + p.path, at.id + dir + name, true); listChanged(at, dir, null, { ...x, name }); }, left_ = () => listChanged(here, from, old, null);
   const back = () => listChanged(here, from, null, x);
   let name;
-  if (phone === toPhone) { // dentro il telefono, o dentro Seafile
-    name = await (phone ? D.transfer(p.path, dir, move) : S.transfer(p.repo, p.path, at.id, dir, move));
+  if (phone === toPhone) { // dentro il telefono, o da server a server
+    name = await (phone ? D.transfer(p.path, dir, move) : S.transfer(p.repo, p.path, at.id, dir, move, p.size));
     arrived(name);
     if (move) left_();
     return { name, undo: async () => {
       if (!move) { await (phone ? D.remove(dir + name) : S.remove(at.id, dir + name)); return listChanged(at, dir, name, null); }
-      let n = await (phone ? D.transfer(dir + name, from, true) : S.transfer(at.id, dir + name, p.repo, from, true));
+      let n = await (phone ? D.transfer(dir + name, from, true) : S.transfer(at.id, dir + name, p.repo, from, true, p.size));
       if (n !== old) n = await (phone ? D : S).rename(...(phone ? [from + n, old] : [p.repo, from + n, old]));
       follow(at.id, dir + name, p.repo, from + n);
       listChanged(at, dir, name, null);
       back();
     } };
   }
-  name = phone ? await S.upload(at.id, dir, (url) => D.send(p.path, url, dir)) : await S.withLink(p.repo, p.path, (url) => D.save(url, dir, p));
+  name = phone ? await S.fromPhone(at.id, dir, { name: old, path: D.pathOf(p.path), time: p.time }, (url) => D.send(p.path, url, dir)) : await S.withLink(p.repo, p.path, (url) => D.save(url, dir, p));
   arrived(name);
   let key = null;
   if (move) { // solo adesso che la copia è completa; l'originale va nel cestino
@@ -4431,7 +4468,7 @@ async function showDest(next) {
   $('dest-busy').textContent = next.at?.id === D.ID ? '' : 'Carico…';
   let list;
   try {
-    if (!next.at) list = (await S.libraries()).map((r) => ({ name: r.name, to: { at: r, dir: '/' } }));
+    if (!next.at) { const all = await S.libraries(); list = Object.assign(all.map((r) => ({ name: r.name, to: { at: r, dir: '/' } })), { failed: all.failed }); }
     else {
       if (next.at.id === D.ID) await D.look(next.dir).catch(console.warn);
       const all = next.at.id === D.ID ? D.folder(next.dir) : await S.folder(next.at.id, next.dir);
@@ -4442,14 +4479,14 @@ async function showDest(next) {
     console.warn(e);
     $('dest-busy').textContent = '';
     $('dest-go').disabled = !to_.at;
-    return destError(e.code === 'password' ? 'Questa libreria è cifrata: aprila prima da Seafile con la sua password, poi riprova.' : originalText(e));
+    return destError(e.code === 'password' ? 'Questa libreria è cifrata: aprila prima da "Aggiungi file" con la sua password, poi riprova.' : originalText(e));
   }
   if (run !== destRun) return;
   to_ = next;
   const phone = next.at?.id === D.ID;
   $('to-phone').setAttribute('aria-pressed', phone);
   $('to-sea').setAttribute('aria-pressed', !phone);
-  $('dest-path').textContent = next.at ? placeText(next.at, next.dir) : 'Scegli una libreria';
+  $('dest-path').textContent = next.at ? placeText(next.at, next.dir) : 'Scegli dove';
   $('dest-up').hidden = !next.at || (phone && next.dir === '/');
   $('dest-mk').hidden = !next.at;
   $('dest-busy').textContent = list.length ? '' : 'Qui non ci sono altre cartelle.';
@@ -4462,6 +4499,7 @@ async function showDest(next) {
     li.append(b);
     return li;
   }));
+  if (list.failed?.length) destError(`${S.NAMES[list.failed[0].service]}: ${seaText(list.failed[0].error)}`);
   dest.scrollTop = 0;
 }
 $('to-phone').onclick = () => showDest({ at: PHONE, dir: '/' });
@@ -4544,9 +4582,9 @@ function originalSource(at, full, x) {
     origin: {
       at, time: x.time, key: `${at.id}${full}`,
       pick: () => pickOf(at, full, x),
-      where: phone ? place : `Seafile (${place})`,
+      where: phone ? place : S.serviceOf(at.id) === 'nextcloud' ? place : `Seafile (${place})`,
       ready: () => !phone || D.state.edit,
-      trash: () => (!phone ? 'Sparisce anche dagli altri dispositivi e per chi condivide la libreria. Resta nel cestino della libreria su Seafile.'
+      trash: () => (!phone ? `Sparisce anche dagli altri dispositivi e per chi lo condivide. ${S.hasTrash(at.id) ? `Resta nel cestino ${S.serviceOf(at.id) === 'nextcloud' ? 'di Nextcloud' : 'della libreria su Seafile'}.` : 'Il server non ha un cestino: è un’eliminazione definitiva.'}`
         : D.state.trash ? 'Resta 30 giorni nel cestino, da cui puoi ripristinarlo.' : 'Questo telefono non ha un cestino: è un’eliminazione definitiva.'),
       rename: async (name) => {
         const was = picked.has(`${at.id}${full}`), got = await (phone ? D : S).rename(...(phone ? [full, name] : [at.id, full, name]));
@@ -4623,7 +4661,7 @@ $('q-hidden').onchange = () => {
 };
 function hiddenNote() {
   const on = hiddenOn() && D.state.granted, old_ = on && !D.state.hidden;
-  $('q-hidden-note').textContent = old_ ? 'Per vedere quelli del telefono serve l’APK 1.24.0. Su Seafile si vedono già.' : 'Cerco i file nascosti del telefono…';
+  $('q-hidden-note').textContent = old_ ? 'Per vedere quelli del telefono serve l’APK 1.24.0. Su Seafile e Nextcloud si vedono già.' : 'Cerco i file nascosti del telefono…';
   $('q-hidden-note').hidden = !(old_ || (on && D.state.looking));
 }
 function renderSea(list) {
@@ -4636,9 +4674,9 @@ function renderSea(list) {
   if ($('q-sort').value && path !== TRASH && (repo || place === 'recent')) list = inOrder(list);
   delete $('sea-list').dataset.found;
   const phone = place !== 'sea', gate = phone && !(D.available && D.state.granted), top = phone ? path === '/' : !repo;
-  $('sea-title').textContent = phone && top ? 'Aggiungi file' : !repo ? 'Librerie Seafile' : path === '/' ? repo.name : path === TRASH ? 'Eliminati da qui' : path.split('/').at(-2);
+  $('sea-title').textContent = phone && top ? 'Aggiungi file' : !repo ? 'Cloud' : path === '/' ? repo.name : path === TRASH ? 'Eliminati da qui' : path.split('/').at(-2);
   $('sea-up').hidden = top;
-  if (!top) $('sea-up-text').textContent = path === '/' ? 'Librerie' : up(path) === '/' ? repo.name : up(path).split('/').at(-2);
+  if (!top) $('sea-up-text').textContent = path === '/' ? 'Cloud' : up(path) === '/' ? repo.name : up(path).split('/').at(-2);
   $('sea-gate').hidden = !gate;
   $('sea-allow').hidden = $('sea-why').hidden = !D.available;
   $('sea-old').hidden = !isNative || D.available;
@@ -4651,8 +4689,12 @@ function renderSea(list) {
   $('sea-found').textContent = less ? (less === 1 ? '1 elemento nascosto' : `${less} elementi nascosti`) : '';
   $('sea-more').hidden = true;
   $('sea-list').replaceChildren(...list.map((x) => (path === TRASH ? binRow(x) : place === 'recent' && !repo ? seaFile(PHONE, x.path, x, el('span', '', x.name), inPlace(x))
-    : !repo ? seaDir(x.name, x.encrypted && 'Cifrata', { repo: x, path: '/' })
+    : !repo ? seaDir(x.name, [S.linked().length > 1 && x.name !== S.nameOf(x.id) && S.nameOf(x.id), x.encrypted && 'Cifrata'].filter(Boolean).join(' · '), { repo: x, path: '/' })
       : x.dir ? seaDir(x.name, null, { repo, path: `${path}${x.name}/` }) : seaFile(repo, path + x.name, x, el('span', '', x.name)))));
+  const join = !phone && !repo ? Object.keys(S.NAMES).filter((x) => !S.SERVICES[x].account()) : [];
+  $('sea-join').hidden = !join.length;
+  for (const x of Object.keys(S.NAMES)) $(`join-${x}`).hidden = !join.includes(x);
+  if (join.length === Object.keys(S.NAMES).length) $('sea-empty').textContent = 'Collega un servizio per sfogliare i suoi file e copiarli qui. Le copie restano disponibili anche senza rete.';
   const bin = place === 'phone' && path === '/' && !gate ? D.bin().length : 0;
   if (bin) $('sea-list').append(seaDir(`Eliminati da qui (${bin})`, null, { repo: PHONE, path: TRASH }));
   countSea();
@@ -4697,7 +4739,7 @@ function searchSea(keep) {
   const { total, items: found } = Q.search([...D.libs(), ...X.all()], q, f, limit), items = found.filter((x) => !gone.has(x.lib + x.path));
   $('sea-list').dataset.found = '1';
   $('sea-up').hidden = true;
-  $('sea-gate').hidden = $('sea-pick').hidden = true;
+  $('sea-gate').hidden = $('sea-pick').hidden = $('sea-join').hidden = true;
   $('sea-title').textContent = 'Cerca';
   $('sea-found').textContent = total ? `${total.toLocaleString('it-IT')} ${total === 1 ? 'risultato' : 'risultati'}` : '';
   $('sea-empty').textContent = X.state.busy ? 'Ancora niente. Sto leggendo le altre librerie.' : 'Nessun file trovato.';
@@ -4752,19 +4794,19 @@ $('sea-form').onsubmit = async (e) => {
   e.preventDefault();
   if ($('sea-ok').disabled) return;
   if (!$('sea-login').hidden) {
-    const server = S.serverUrl($('s-server').value), user = $('s-user').value.trim(), password = $('s-password').value, token = $('s-token').value.trim();
-    if (!server) { seaError('Scrivi l’indirizzo del server, per esempio https://seafile.example.com.'); return $('s-server').focus(); }
+    const svc = S.SERVICES[joining], server = svc.serverUrl($('s-server').value), user = $('s-user').value.trim(), password = $('s-password').value, token = joining === 'seafile' ? $('s-token').value.trim() : '';
+    if (!server) { seaError(`Scrivi l’indirizzo del server, per esempio https://${joining}.example.com.`); return $('s-server').focus(); }
     if (!token && !(user && password)) { seaError('Scrivi nome utente e password.'); return (user ? $('s-password') : $('s-user')).focus(); }
     return seaBusy('Mi collego…', async (live) => {
       try {
-        await S.connect({ server, user, password, token, otp: $('s-otp').value.trim() });
+        await svc.connect({ server, user, password, token, otp: $('s-otp').value.trim() });
         if (!live()) return;
         $('s-password').value = '';
         render();
         browse();
       } catch (err) {
         if (!live()) return;
-        seaError(seaText(err));
+        seaError(err.code === 'login' && joining === 'nextcloud' ? 'Accesso rifiutato. Controlla nome utente e password. Se usi la verifica in due passaggi, serve una password per app.' : seaText(err));
         if (err.code === 'otp') { $('s-more').open = true; $('s-otp').focus(); }
       }
     });
@@ -4810,17 +4852,23 @@ $('sea-close').onclick = () => sea.close();
 sea.onclick = (e) => { if (e.target === sea) sea.close(); };
 sea.onclose = () => { seaRun++; $('s-password').value = ''; $('s-lock').value = ''; $('sea-busy').textContent = ''; $('sea-list').replaceChildren(); delete $('sea-list').dataset.found; clearTimeout(typing); drawQueue(); };
 function renderSeaState() {
-  const a = S.account();
-  $('sea-state').textContent = a ? `Collegato a ${a.server.replace(/^https?:\/\//, '')}${a.user ? ` come ${a.user}` : ''}.` : 'Collega il tuo server per copiare i suoi file nelle relazioni e nei todo. Le copie restano disponibili anche senza rete.';
-  $('sea-set').textContent = a ? 'Scollega' : 'Collega';
+  for (const [x, svc] of Object.entries(S.SERVICES)) {
+    const a = svc.account(), user = a?.user ?? a?.uid;
+    $(`state-${x}`).textContent = a ? `Collegato a ${a.server.replace(/^https?:\/\//, '')}${user ? ` come ${user}` : ''}.` : 'Non collegato.';
+    $(`set-${x}`).textContent = a ? 'Scollega' : 'Collega';
+    $(`set-${x}`).setAttribute('aria-label', `${a ? 'Scollega' : 'Collega'} ${S.NAMES[x]}`);
+  }
 }
-$('sea-set').onclick = () => {
-  if (!S.account()) return openSea(null);
-  S.forget();
-  X.clear();
-  render();
-  toast('Seafile scollegato. I file già aggiunti restano.');
-};
+for (const [x, svc] of Object.entries(S.SERVICES)) {
+  $(`join-${x}`).onclick = () => seaLogin(x);
+  $(`set-${x}`).onclick = () => {
+    if (!svc.account()) return openSea(null, x);
+    svc.forget(true);
+    X.clear(x);
+    render();
+    toast(`${S.NAMES[x]} scollegato. I file già aggiunti restano.`);
+  };
+}
 $('add-shot').onclick = () => $('f-file').click();
 $('f-file').onchange = () => { addFiles($('f-file').files); $('f-file').value = ''; };
 sheet.addEventListener('paste', (e) => {

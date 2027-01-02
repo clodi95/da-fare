@@ -75,6 +75,9 @@ Una cartella di una relazione può essere sincronizzata con una di Seafile o del
 e da lì si capisce chi ha cambiato cosa: le modifiche fatte qui si propongono di là subito, quelle di là all'apertura della relazione o con "Controlla ora". Niente cambia senza conferma, e quello che si lascia "solo qui" o si ignora non viene più proposto.
 Se un file è cambiato dai due lati sceglie l'utente. Se la cartella di là sparisce, qui non si elimina niente. Restano fuori i file nascosti e quelli oltre 50 MB. Per creare file e spostare cartelle sul telefono serve l'APK 1.28.
 
+Accanto a Seafile c'è Nextcloud (`src/nextcloud.js`), con le stesse funzioni: `src/cloud.js` sceglie il servizio dall'id della libreria. Si parla WebDAV, che nell'app passa da `DavPlugin.java` (APK 1.30), con una password per app chiesta al server e tolta quando si scollega.
+Nel browser Nextcloud di solito non accetta richieste da altri siti, quindi lì serve un server configurato per farlo. Prova con un server vero: `SOLO=cloud NEXTCLOUD=http://… NC_USER=… NC_PASS=… node test/seafile.mjs`.
+
 Le operazioni lunghe sui file passano da una coda unica (`src/queue.js`): una alla volta, con un banner che dice a che punto è e un elenco per fermarle, toglierle, riprovarle o annullarle. Tra un file e l'altro passano le modifiche singole chieste nel frattempo.
 Dall'APK 1.29 un servizio in primo piano (`FileWorkService.java`) mostra l'avanzamento in una notifica fissa e tiene viva l'app anche in secondo piano. Se l'app viene chiusa, alla riapertura si vede cosa è rimasto a metà.
 

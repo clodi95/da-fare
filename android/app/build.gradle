@@ -17,8 +17,8 @@ android {
     defaultConfig {
         applicationId "app.dafare.todo"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 28
-        versionName "1.29.0"
+        versionCode 29
+        versionName "1.30.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -52,6 +52,7 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    implementation "com.squareup.okhttp3:okhttp:4.12.0" // WebDAV, vedi DavPlugin.java
     testImplementation "junit:junit:$junitVersion"
     testImplementation "org.robolectric:robolectric:4.18.1"
     testImplementation "org.mockito:mockito-core:5.20.0"

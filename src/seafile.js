@@ -57,12 +57,7 @@ export async function connect({ server, user, password, otp, token }) {
     }
     if ((await call(`${server}/api2/auth/ping/`, { token })) !== 'pong') throw new SeaError('server');
   };
-  try { await go(); } catch (e) {
-    // Da Android 17 un server nella rete di casa richiede un permesso, che c'è dall'APK 1.11.
-    if (e.code !== 'net' || !isNative || !Capacitor.isPluginAvailable('LocalNet')) throw e;
-    if (!(await registerPlugin('LocalNet').ask()).asked) throw e;
-    await go();
-  }
+  await onLan(go);
   localStorage.setItem(KEY, JSON.stringify({ server, token, user: user || null }));
 }
 
@@ -75,7 +70,7 @@ async function api(path, opts, tries = 4, base = 'api2') {
     return api(path, opts, tries - 1, base);
   }
 }
-const byName = (a, b) => a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' });
+export const byName = (a, b) => a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' });
 
 export async function libraries() {
   const all = await api('repos/');
@@ -115,26 +110,26 @@ const TYPES = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpe
 export const typeOf = (name) => TYPES[name.split('.').pop().toLowerCase()] ?? 'application/octet-stream';
 // raw: nell'app, il testo base64 così com'è.
 // Un pezzo del file, [da, a). Se il server manda tutto il file (librerie cifrate) lo dice whole.
-async function part(url, from, to, raw) {
+export async function part(url, from, to, raw, more = {}) {
   const Range = `bytes=${from}-${to - 1}`;
   if (!isNative) {
-    const r = await fetch(url, { credentials: 'omit', headers: { Range } }).catch(() => { throw new SeaError('net'); });
+    const r = await fetch(url, { credentials: 'omit', headers: { Range, ...more } }).catch(() => { throw new SeaError('net'); });
     if (!r.ok) throw new SeaError(r.status === 404 ? 'gone' : 'server', r.status);
     return { blob: await r.blob().catch(() => { throw new SeaError('net'); }), whole: r.status === 200 };
   }
-  const r = await CapacitorHttp.request({ url, method: 'GET', responseType: 'blob', headers: { 'Accept-Encoding': 'identity', Range }, connectTimeout: 12000, readTimeout: 60000 })
+  const r = await CapacitorHttp.request({ url, method: 'GET', responseType: 'blob', headers: { 'Accept-Encoding': 'identity', Range, ...more }, connectTimeout: 12000, readTimeout: 60000 })
     .catch((e) => { console.warn(e); throw new SeaError('net'); });
   if (![200, 206].includes(r.status) || typeof r.data !== 'string') throw new SeaError('server', r.status);
   if (raw) { const data = r.data.replace(/\s/g, ''); return { data, size: data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0), whole: r.status === 200 }; }
   return { blob: await bytes(r.data), whole: r.status === 200 };
 }
-const bytes = async (base64) => (await fetch(`data:application/octet-stream;base64,${base64.replace(/\s/g, '')}`)).blob();
+export const bytes = async (base64) => (await fetch(`data:application/octet-stream;base64,${base64.replace(/\s/g, '')}`)).blob();
 // Il telefono passa i dati come testo base64: a pezzi, per non riempire la memoria.
 const PART = 4 * 2 ** 20;
-async function getAll(url, size) {
+export async function getAll(url, size, more) {
   const parts = [];
   for (let from = 0; from < size;) {
-    const { blob, whole } = await part(url, from, Math.min(from + PART, size));
+    const { blob, whole } = await part(url, from, Math.min(from + PART, size), false, more);
     if (whole && blob.size === size) return blob;
     if (whole || !blob.size) throw new SeaError('server');
     parts.push(blob);
@@ -144,15 +139,17 @@ async function getAll(url, size) {
 }
 // Un file grande, a pezzi e senza tenerlo in memoria: ogni pezzo va a put (base64 nell'app, Blob nel browser).
 // Se la rete cade si riprende da dove si era. Una libreria cifrata manda tutto insieme: nell'app si usa withLink.
-export async function pull(repo, path, size, put, { onProgress, signal }) {
+export const pull = (repo, path, size, put, o) => pullFrom((get) => fromServer(repo, path, get), size, put, o);
+// open(get): chiama get con l'indirizzo del file. more: altre intestazioni della richiesta.
+export async function pullFrom(open, size, put, { onProgress, signal }, more) {
   let from = 0, tries = 0;
   const stop = () => { if (signal.aborted) throw Object.assign(new Error('interrotto'), { code: 'stop' }); };
   while (from < size) {
     try {
-      await fromServer(repo, path, async (url) => {
+      await open(async (url) => {
         while (from < size) {
           stop();
-          const r = await part(url, from, Math.min(from + PART, size), isNative), n = isNative ? r.size : r.blob.size;
+          const r = await part(url, from, Math.min(from + PART, size), isNative, more), n = isNative ? r.size : r.blob.size;
           stop();
           if (!n || (r.whole && (from || n !== size))) throw new SeaError('server');
           await put(isNative ? r.data : r.blob);
@@ -169,16 +166,26 @@ export async function pull(repo, path, size, put, { onProgress, signal }) {
 }
 // Gli indirizzi da cui il lettore video può leggere da solo. La pagina dell'app è in https e quelli in http sono bloccati:
 // dall'APK 1.23 il video passa dalla parte nativa, che usa la rete del telefono (VPN compresa) e riprende se cade.
+const Video = registerPlugin('Video');
 export const nativeVideo = () => isNative && Capacitor.isPluginAvailable('Video');
 export const needsApk = () => isNative && !nativeVideo() && account().server.startsWith('http:');
+// Da Android 17 un server nella rete di casa richiede un permesso, che c'è dall'APK 1.11.
+export async function onLan(go) {
+  try { return await go(); } catch (e) {
+    if (e.code !== 'net' || !isNative || !Capacitor.isPluginAvailable('LocalNet')) throw e;
+    if (!(await registerPlugin('LocalNet').ask()).asked) throw e;
+    return go();
+  }
+}
 export const streamError = async (url) => (nativeVideo() ? (await Video.error({ path: new URL(url).pathname })).error : null);
+export async function playNative(url, type) {
+  try { return location.origin + (await Video.open({ url, type })).path; } catch (e) {
+    throw Object.assign(new SeaError({ NET: 'net', RANGE: 'range' }[e?.code] ?? 'server'), { detail: e?.message });
+  }
+}
 export async function streams(repo, path) {
   if (nativeVideo()) {
-    const open = () => fromServer(repo, path, async (url) => {
-      try { return location.origin + (await Video.open({ url, type: typeOf(path) })).path; } catch (e) {
-        throw Object.assign(new SeaError({ NET: 'net', RANGE: 'range' }[e?.code] ?? 'server'), { detail: e?.message });
-      }
-    });
+    const open = () => fromServer(repo, path, (url) => playNative(url, typeOf(path)));
     return [await open().catch((e) => { if (e.code !== 'net') throw e; return open(); })];
   }
   const link = await linkOf(repo, path), u = new URL(link), other = new URL(account().server).origin + u.pathname + u.search;
@@ -265,7 +272,6 @@ async function linkOf(repo, path) {
   links.set(key, { link, at: Date.now() });
   return link;
 }
-const Video = registerPlugin('Video');
 let rebase = false; // il server dà un indirizzo che da qui non si raggiunge: si usa quello scritto dall'utente
 export const withLink = (repo, path, get) => fromServer(repo, path, get); // get fallisce con code 'net' se l'indirizzo non risponde
 async function fromServer(repo, path, get) {

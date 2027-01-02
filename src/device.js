@@ -123,6 +123,7 @@ export async function transfer(path, dir, move) {
   return nameOf(to);
 }
 const remote = (p) => p.catch((e) => { throw e.code === 'NET' ? Object.assign(new Error('net'), { code: 'net' }) : e; });
+export const pathOf = (path) => absolute(path, root); // quello vero, per la parte nativa
 export async function save(url, dir, { name, size, time }) {
   const to = local((await remote(plugin.save({ url, dir: absolute(dir, root), name, size }))).path);
   patch((l) => [{ id: -1, size, time: Math.floor(Date.now() / 1000), path: to }, ...l]);

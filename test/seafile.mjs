@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
+import { fakeCloud } from './nextcloud-finto.mjs';
 const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png' };
 const site = createServer(async (q, r) => {
   if (q.url.startsWith('/_capacitor_file_/')) { const b = disk[decodeURIComponent(q.url.slice(17))]; if (!b) { r.statusCode = 404; return r.end(); } return cutTo(q, r, b); }
@@ -138,7 +139,7 @@ const move = (from, to, bin) => { if (!disk[from]) return { ko: 'GONE' }; if (di
 let bins = 0;
 const made = new Set(), shared = []; // cartelle vuote create, e cosa si è condiviso
 const freeOn = (dir, n) => { let to = `${dir}/${n}`; for (let i = 2; disk[to]; i++) to = `${dir}/${n.replace(/(\.\w+)?$/, ` (${i})$1`)}`; return to; };
-const near = (u) => u.replace(/^https?:\/\/[^/]+/, server);
+const near = (u) => u.startsWith('http://localhost') ? u : u.replace(/^https?:\/\/[^/]+/, server);
 let gate = null; // ferma le copie sul telefono finché non si dice
 const more = {
   transfer: async ({ path, dir, move: m }) => { await gate?.(path); if (!disk[path]) return { ko: 'GONE' }; const to = freeOn(dir.replace(/\/$/, ''), path.split('/').pop()); disk[to] = disk[path]; if (m) delete disk[path]; return { path: to }; },
@@ -175,6 +176,11 @@ async function open(native, files = false) {
       if (o.url.includes('gita') && links.get(new URL(o.url).pathname).enc) return { ko: 'RANGE' };
       const path = `/_video_/${flows.size}`; flows.set(path, new URL(o.url).pathname); return { path };
     });
+    await p.exposeFunction('dav', async ({ url, method, headers, body, file, wait }) => {
+      if (!lan) return { ko: 'NET' };
+      assert.ok(wait > 0); assert.ok(!file || disk[file], file);
+      try { const r = await fetch(url, { method, headers, body: file ? disk[file] : body }); return { status: r.status, data: await r.text(), url: r.url }; } catch { return { ko: 'NET' }; }
+    });
     await p.exposeFunction('pdfEdit', (o) => pdfEdit(o)); await p.exposeFunction('imgEdit', (o) => imgEdit(o));
     await p.exposeFunction('askLan', () => { const asked = !lan; lan = true; return { asked }; });
     await p.exposeFunction('device', async (m, o) => (await more[m]?.(o)) ?? (m === 'state' ? { granted: grant, edit: true, trash: true, move: true, hidden: true, write: true, sync: true } : m === 'rename' ? move(o.from, o.to) : m === 'trash' ? move(o.path, o.path.replace(/([^/]+)$/, `.trashed-${++bins}-$1`), true) : m === 'ask' ? { granted: (grant = true) } : m === 'list' ? listing(o) : { data: thumb.toString('base64') }));
@@ -182,7 +188,7 @@ async function open(native, files = false) {
       const P = { LocalNotifications: ['createChannel', 'registerActionTypes', 'checkPermissions', 'requestPermissions', 'schedule', 'cancel', 'getDeliveredNotifications', 'removeDeliveredNotificationsById'], Preferences: ['set', 'get', 'keys', 'remove'], App: ['minimizeApp'], Filesystem: ['writeFile', 'appendFile', 'readdir', 'downloadFile', 'stat', 'rmdir'], FileOpen: ['open'], Share: ['share'], LocalNet: ['ask'], Arrivals: ['state', 'list'], Update: ['check', 'apply', 'ready'], CapacitorHttp: ['request'], SystemBars: ['setStyle'] };
       if (!localStorage.getItem('apk-vecchio')) P.Video = ['open', 'error'];
       if (files) P.DeviceFiles = ['state', 'ask', 'list', 'thumb', 'rename', 'trash', 'transfer', 'mkdir', 'dirs', 'hidden', 'save', 'send', 'write', 'create', 'moveDir', 'rmdir'];
-      if (!localStorage.getItem('apk-vecchio')) P.FileWork = ['show', 'end'];
+      if (!localStorage.getItem('apk-vecchio')) Object.assign(P, { FileWork: ['show', 'end'], Dav: ['request'] });
       if (files && !localStorage.getItem('senza-pdf')) P.PdfEdit = P.ImgEdit = ['state', 'edit'];
       window.androidBridge = {}; window.lists = 0;
       window.Capacitor = {
@@ -197,6 +203,7 @@ async function open(native, files = false) {
           if (pl === 'Filesystem' && /^(writeFile|appendFile|downloadFile|stat|rmdir)$/.test(m)) { const r = await window.cache(m, o); if (r?.ko) throw new Error(r.ko); return r; }
           if (pl === 'Share' && m === 'share') { (window.shared ??= []).push(o); return {}; }
           if (pl === 'Video') { const r = await window.flow(m, o); if (r.ko) throw Object.assign(new Error('SocketTimeoutException'), { code: r.ko }); return r; }
+          if (pl === 'Dav') { const r = await window.dav(o); if (r.ko) throw Object.assign(new Error('x'), { code: r.ko }); return r; }
           if (pl === 'FileWork') { (window.work ??= []).push([m, o]); return { shown: true }; }
           if (pl === 'FileOpen') { (window.openedFiles ??= []).push(o); return {}; }
           if (pl === 'LocalNet') return window.askLan();
@@ -213,7 +220,7 @@ async function open(native, files = false) {
   return p;
 }
 const sha = async (b) => new Uint8Array(await crypto.subtle.digest('SHA-256', Buffer.from(b))).join();
-const login = async (p, pass = PASS) => { await p.fill('#s-server', `${server}/library/abc/Casa/`); await p.fill('#s-user', USER); await p.fill('#s-password', pass); await p.click('#sea-ok'); };
+const login = async (p, pass = PASS) => { if (await p.isVisible('#join-seafile')) await p.click('#join-seafile'); await p.fill('#s-server', `${server}/library/abc/Casa/`); await p.fill('#s-user', USER); await p.fill('#s-password', pass); await p.click('#sea-ok'); };
 const err = (p, t) => p.waitForSelector(`#sea-error:has-text("${t}")`);
 
 const idle = (p) => p.waitForFunction(() => !localStorage.getItem('coda')); // la coda ha finito
@@ -301,6 +308,53 @@ async function queueTest() {
   await copy([4], 'Baule'); await until(2); await w.reload(); gate = null; pass(); await w.waitForSelector('#queue:has-text("non è riuscita")'); await w.click('#queue'); assert.match((await lines())[0], /Copio 1 file in Telefono \/ Baule.*Interrotta/); await w.click('#jobs-end'); await w.waitForSelector('#queue', { state: 'hidden' });
   await w.reload(); await w.waitForTimeout(300); assert.equal(await w.isVisible('#queue'), false); assert.deepEqual(w.errs, []); await w.close(); console.log('ok coda');
 }
+// Nextcloud accanto a Seafile. Con NEXTCLOUD=http://… usa un server vero (utente NC_USER, password NC_PASS), in una cartella di prova.
+async function cloudTest() {
+  const vero = process.env.NEXTCLOUD, N_USER = process.env.NC_USER ?? 'me', N_PASS = process.env.NC_PASS ?? 'prova-nc', nc = fakeCloud({ user: N_USER, pass: N_PASS, photo: () => photo }), base = vero ?? nc.url();
+  const h = { Authorization: `Basic ${Buffer.from(`${N_USER}:${N_PASS}`).toString('base64')}` }, dav = `${base}/remote.php/dav/files/${vero ? N_USER : 'me%20uno'}`, at = (q) => dav + q.split('/').map(encodeURIComponent).join('/');
+  const put = async (q, b) => assert.ok((await fetch(at(q), { method: 'PUT', headers: h, body: b })).ok), mk = async (q) => assert.equal((await fetch(at(q), { method: 'MKCOL', headers: h })).status, 201), get = async (q) => { const r = await fetch(at(q), { headers: h }); return r.ok ? Buffer.from(await r.arrayBuffer()) : null; }, there = async (q) => (await fetch(at(q), { method: 'PROPFIND', headers: { ...h, Depth: '0' } })).ok, kill = (q) => fetch(at(q), { method: 'DELETE', headers: h });
+  await kill('/Prova è #1'); await mk('/Prova è #1'); await mk('/Prova è #1/Sotto 100%'); await put('/Prova è #1/nota è.txt', 'ciao mondo'); await put('/Prova è #1/foto.jpg', photo); await put('/Prova è #1/Sotto 100%/dentro.txt', 'dentro'); await put('/Prova è #1/gita.webm', film);
+  const T = '/storage/emulated/0/Documents/'; for (const k of Object.keys(disk)) delete disk[k]; disk[`${T}dal telefono.txt`] = Buffer.from('telefono'); grant = true; lan = true; otp = null; cors = true; gate = null;
+  const w = await open(true, true); w.setDefaultTimeout(6000); w.on('console', (m) => process.env.PARLA && console.log(m.text())); const R = '/Prova è #1/', row = (t) => w.locator(`#sea-list li:has-text("${t}")`), dir = (t) => w.click(`.sea-dir:has-text("${t}")`), did = async (t) => { await idle(w); await w.waitForSelector(`#sea-did-text:has-text("${t}")`).catch(async (e) => { console.log(await w.textContent('#sea-form .actions'), await w.textContent('#sea-error')); throw e; }); };
+  const enter = async (pass) => { await w.fill('#s-server', `${base}/index.php/apps/files/files?dir=/`); await w.fill('#s-user', N_USER); await w.fill('#s-password', pass); await w.click('#sea-ok'); };
+  await sea(w); await w.waitForSelector('#sea-empty:text("Collega un servizio")'); await w.shot('cloud-vuoto'); await w.click('#join-nextcloud'); assert.equal(await w.isVisible('#s-more'), false); await w.shot('nextcloud-accesso'); await enter('sbagliata'); await err(w, 'password per app');
+  if (!vero) { nc.two = true; await enter(N_PASS); await err(w, 'password per app'); nc.two = false; }
+  await enter(N_PASS); await row('Nextcloud').waitFor(); const kept = await w.evaluate(() => localStorage.getItem('nextcloud')); assert.ok(!kept.includes(N_PASS) && JSON.parse(kept).own); assert.equal(await w.isVisible('#join-seafile'), true); assert.equal(await w.isVisible('#join-nextcloud'), false);
+  // accanto a Seafile, e se uno non risponde resta l'altro
+  await login(w); await row('Casa & lavoro').waitFor(); assert.equal(await row('Nextcloud').count(), 1); assert.equal(await w.isVisible('#sea-join'), false); await w.shot('cloud-due');
+  if (!vero) { nc.down = 503; await w.click('#at-phone'); await w.click('#at-sea'); await err(w, 'Nextcloud: Il server è in manutenzione'); assert.equal(await row('Casa & lavoro').count(), 1); assert.equal(await row('Nextcloud').count(), 0); nc.down = 0; await w.click('#at-phone'); await w.click('#at-sea'); await row('Nextcloud').waitFor(); }
+  // sfogliare, anteprima, aggiungere
+  await dir('Nextcloud'); await dir('Prova è #1'); await row('nota è.txt').waitFor(); assert.equal(await w.locator('#sea-list li').count(), 4); await row('foto.jpg').locator('img').waitFor(); await w.shot('nextcloud-cartella');
+  await w.evaluate(() => document.querySelector('#sea-list label').scrollIntoView()); { const b = await row('nota è.txt').locator('label').boundingBox(); await w.mouse.move(b.x + 150, b.y + b.height / 2); await w.mouse.down(); await w.waitForSelector('#peek pre:has-text("ciao mondo")'); await w.mouse.up(); await w.click('#peek-close'); await w.waitForSelector('#peek', { state: 'hidden' }); }
+  await row('nota è.txt').locator('input').check(); await row('foto.jpg').locator('input').check(); await w.click('#sea-ok'); await w.waitForSelector('#sea', { state: 'hidden' }); await idle(w); await w.waitForSelector('#d-list .file:nth-child(2)'); const f = (await w.stored()).find((x) => x.name === 'nota è.txt'); assert.match(f.src.repo, /^nc-[0-9a-f]{16}$/); assert.equal(f.src.path, `${R}nota è.txt`); assert.ok(f.src.id); assert.equal(f.hash, await sha('ciao mondo'));
+  await w.waitForSelector('#d-list :text("Nextcloud / Prova è #1")'); await w.shot('nextcloud-aggiunti');
+  // ricerca in tutti e due
+  await w.click('#d-file'); await w.click('#at-sea'); await row('Nextcloud').waitFor(); await w.fill('#sea-find', 'dentro'); await row('dentro.txt').waitFor(); await w.waitForSelector('#sea-list :text("Nextcloud / Prova è #1 / Sotto 100%")'); await w.fill('#sea-find', 'dati'); await row('dati.json').waitFor(); await w.fill('#sea-find', '');
+  // originali: rinomina, sposta, copia, elimina, annulla
+  await dir('Nextcloud'); await dir('Prova è #1'); await row('nota è.txt').locator('input').check(); await w.click('#sea-name'); await w.selectOption('#b-mode', 'add'); await w.fill('#b-before', 'x '); await w.click('#bulk-go'); await did('Rinominati 1 file'); assert.equal(String(await get(`${R}x nota è.txt`)), 'ciao mondo'); await w.click('#sea-did-undo'); await did('Nomi di prima'); assert.ok(await there(`${R}nota è.txt`)); await w.click('#sea-none');
+  await row('nota è.txt').locator('input').check(); await w.click('#sea-copy'); await w.click('#dest-go'); await did('Copiati 1 file'); assert.ok(await there(`${R}nota è (1).txt`)); await w.click('#sea-did-undo'); await did('Tutto come prima'); assert.ok(!await there(`${R}nota è (1).txt`));
+  await row('nota è.txt').locator('input').check(); await w.click('#sea-move'); await w.click('#dest-list .sea-dir:has-text("Sotto")'); await w.waitForSelector('#dest-path:text-is("Nextcloud / Prova è #1 / Sotto 100%")'); await w.click('#dest-go'); await did('Spostati 1 file'); assert.ok(await there(`${R}Sotto 100%/nota è.txt`)); assert.equal((await w.stored()).find((x) => x.id === f.id).src.path, `${R}Sotto 100%/nota è.txt`); await w.click('#sea-did-undo'); await did('Tutto come prima'); assert.ok(await there(`${R}nota è.txt`));
+  await row('nota è.txt').locator('input').check(); await w.click('#sea-del'); assert.match(await w.textContent('#bulk-text'), /su Nextcloud spariscono.*cestino del server/); await w.click('#bulk-go'); await did('Eliminati 1 file'); assert.ok(!await there(`${R}nota è.txt`)); await w.click('#sea-did-undo'); await did('Ripristinati 1 file'); assert.equal(String(await get(`${R}nota è.txt`)), 'ciao mondo');
+  await w.click('#sea-mk'); await w.fill('#mk-name', 'Nuova'); await w.click('#mk-go'); await w.waitForSelector('#mk', { state: 'hidden' }); assert.ok(await there(`${R}Nuova`));
+  // tra i due servizi, e con il telefono
+  await row('nota è.txt').locator('input').check(); await w.click('#sea-copy'); await w.click('#to-sea'); await w.click('#dest-list .sea-dir:has-text("Casa")'); await w.waitForSelector('#dest-path:text-is("Casa & lavoro")'); await w.click('#dest-go'); await did('Copiati 1 file'); assert.equal(String(tree.casa.dirs['/']['nota è.txt']), 'ciao mondo'); await w.click('#sea-did-undo'); await did('Tutto come prima');
+  await row('nota è.txt').locator('input').check(); await w.click('#sea-copy'); await w.click('#to-phone'); await w.click('#dest-list .sea-dir:has-text("Documents")'); await w.waitForSelector('#dest-path:text-is("Telefono / Documents")'); await w.click('#dest-go'); await did('Copiati 1 file'); assert.equal(String(disk[`${T}nota è.txt`]), 'ciao mondo');
+  await w.click('#at-phone'); await dir('Documents'); await row('dal telefono.txt').locator('input').check(); await w.click('#sea-move'); await w.click('#to-sea'); await w.click('#dest-list .sea-dir:has-text("Nextcloud")'); await w.click('#dest-list .sea-dir:has-text("Prova")'); await w.waitForSelector('#dest-path:text-is("Nextcloud / Prova è #1")'); await w.click('#dest-go'); await did('Spostati 1 file'); assert.equal(String(await get(`${R}dal telefono.txt`)), 'telefono'); assert.ok(!disk[`${T}dal telefono.txt`]); await w.click('#sea-close');
+  // l'originale cambia: si vede aprendo la relazione
+  await put(`${R}nota è.txt`, 'ciao mondo nuovo'); await w.click('#d-back'); await w.click('.open-folder:has-text("Lavoro")'); await w.click('#p-file'); await w.waitForSelector('#d-list .differs'); await w.locator('#d-list .differs .chip, #d-list li:has-text("nota è") .chip:has-text("Aggiorna")').first().click(); await idle(w); await w.waitForFunction(() => !document.querySelector('#d-list .differs')); assert.equal((await w.stored()).find((x) => x.id === f.id).hash, await sha('ciao mondo nuovo'));
+  // cartella sincronizzata
+  const title = (t) => w.waitForSelector(`#sync-title:text-is("${t}")`), go = async () => { await w.click('#sync-go'); await w.waitForSelector('#sync', { state: 'hidden' }); await idle(w); }, item = (t) => w.locator(`#d-list .file:has(.title:text-is("${t}"))`);
+  await w.click('#d-sync'); await w.click('#to-sea'); await w.click('#dest-list button:has-text("Nextcloud")'); await w.click('#dest-list button:has-text("Prova")'); await w.click('#dest-list button:has-text("Sotto")'); await w.waitForSelector('#dest-path:text("Sotto 100%")'); await w.click('#dest-go'); await title('Novità su Nextcloud'); await go(); await item('dentro.txt').waitFor(); assert.match(await w.textContent('#link-where'), /^Sincronizzata con Nextcloud \/ Prova è #1 \/ Sotto 100%$/); await w.shot('nextcloud-sincronizzata');
+  await w.click('#d-mkdir'); await w.fill('#mk-name', 'Atti'); await w.click('#mk-go'); await title('Replicare anche su Nextcloud?'); await go(); assert.ok(await there(`${R}Sotto 100%/Atti`));
+  await w.click('#d-note'); await w.fill('#note-name', 'Verbale è'); await w.fill('#note-text', 'uno'); await w.click('#note-end'); await title('Replicare anche su Nextcloud?'); await go(); assert.equal(String(await get(`${R}Sotto 100%/Verbale è.md`)), 'uno');
+  await put(`${R}Sotto 100%/Verbale è.md`, 'di là'); await put(`${R}Sotto 100%/Atti/altro.txt`, 'altro'); if (!vero) nc.noInfinity = true; await w.click('#link-check'); await w.click('#link-pull:text("(2)")'); await title('Novità su Nextcloud'); await go(); assert.equal((await w.stored()).find((x) => x.name === 'Verbale è.md').hash, await sha('di là')); assert.ok((await w.stored()).some((x) => x.name === 'altro.txt'));
+  await w.locator('#d-list .dir:has-text("Atti") button').first().click(); await w.click('#dir-del'); await w.click('#both-yes'); await title('Replicare anche su Nextcloud?'); await go(); assert.ok(!await there(`${R}Sotto 100%/Atti`)); await w.click('#link-check'); await w.waitForSelector('#link-state:text("Nessuna novità")');
+  // scollegare toglie anche la password creata dall'app, e solo quel servizio
+  await w.click('#tabs [data-view=impostazioni]'); await w.locator('#set-nextcloud').scrollIntoViewIfNeeded(); await w.shot('cloud-impostazioni'); const key = JSON.parse(kept); await w.click('#set-nextcloud'); await w.waitForSelector('#state-nextcloud:text("Non collegato")'); assert.match(await w.textContent('#state-seafile'), /^Collegato/); await w.waitForTimeout(500);
+  assert.equal((await fetch(`${base}/ocs/v2.php/cloud/user`, { headers: { 'OCS-APIRequest': 'true', Authorization: `Basic ${Buffer.from(`${key.login}:${key.pass}`).toString('base64')}` } })).status, 401);
+  await kill('/Prova è #1'); assert.deepEqual(w.errs, []); await w.close(); nc.site.close(); console.log('ok nextcloud');
+}
+if (process.env.SOLO === 'cloud') { await cloudTest(); await browser.close(); process.exit(0); }
 if (process.env.SOLO === 'coda') { await queueTest(); await browser.close(); process.exit(0); }
 if (process.env.SOLO === 'sync') { await syncTest(); await browser.close(); process.exit(0); }
 /* ---------- Android ---------- */
@@ -312,7 +366,7 @@ await pick.setFiles([{ name: 'uno.txt', mimeType: 'text/plain', buffer: Buffer.f
 await a.waitForSelector('#d-list .file:nth-child(2)'); await a.waitForSelector('#toast-text:text("2 file aggiunti")');
 await a.click('[aria-label="Elimina: uno.txt"]'); await a.click('#undo'); await a.waitForSelector('#d-list .file:nth-child(2)');
 // accesso
-await sea(a); await a.click('#sea-ok'); await err(a, 'indirizzo del server'); await a.shot('seafile-accesso');
+await sea(a); await a.click('#join-seafile'); await a.click('#sea-ok'); await err(a, 'indirizzo del server'); await a.shot('seafile-accesso');
 await login(a, 'sbagliata'); await err(a, 'Accesso rifiutato');
 if (!real) { otp = '123456'; await login(a); await err(a, 'due fattori'); await a.fill('#s-otp', '123456'); }
 lan = false; await a.fill('#s-password', PASS); await a.click('#sea-ok'); // permesso per la rete di casa, poi riprova
@@ -434,9 +488,9 @@ await hold('#atts .file-main', 'pre'); await a.click('#peek-edit'); await a.fill
 await a.click('#add-file'); await a.click('.sea-dir:has-text("Casa")'); await hold('#sea-list label:has-text("dati.json")', 'pre'); await a.click('#peek-next'); await a.waitForSelector('.no-peek'); await a.shot('anteprima-seafile'); await shut(); await a.click('#sea-list label:has-text("dati.json")'); await a.click('#sea-ok'); await a.waitForSelector('#atts li:has-text("dati.json")'); await a.shot('scheda-seafile'); await a.click('#save'); await a.click('#p-file'); await a.waitForSelector('#d-list .file:has-text("Dal todo: Con allegato")');
 await a.reload(); await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); await a.waitForSelector('#d-list .file:nth-child(9)');
 // accesso revocato, impostazioni
-await a.click('#tabs [data-view=impostazioni]'); await a.waitForSelector(`#sea-state:has-text("come ${USER}")`); await a.locator('#sea-set').scrollIntoViewIfNeeded(); await a.shot('seafile-impostazioni');
-if (!real) { token = 'tok2'; await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); await sea(a); await err(a, 'non è più valido'); await a.click('#sea-close'); otp = null; await a.click('#tabs [data-view=impostazioni]'); } else await a.click('#sea-set');
-await a.click('#sea-set:text("Collega")'); await a.click('#s-more summary'); await a.fill('#s-server', server); await a.fill('#s-token', process.env.SEAFILE_TOKEN ?? 'tok2'); await a.click('#sea-ok');
+await a.click('#tabs [data-view=impostazioni]'); await a.waitForSelector(`#state-seafile:has-text("come ${USER}")`); await a.locator('#set-seafile').scrollIntoViewIfNeeded(); await a.shot('seafile-impostazioni');
+if (!real) { token = 'tok2'; await a.click('#tabs [data-view=dossier]'); await a.click('.open-folder:has-text("Lavoro")'); await a.click('#p-file'); await sea(a); await err(a, 'non è più valido'); await a.click('#sea-close'); otp = null; await a.click('#tabs [data-view=impostazioni]'); } else await a.click('#set-seafile');
+await a.click('#set-seafile:text("Collega")'); await a.click('#s-more summary'); await a.fill('#s-server', server); await a.fill('#s-token', process.env.SEAFILE_TOKEN ?? 'tok2'); await a.click('#sea-ok');
 await a.click('.sea-dir:has-text("Casa")'); await a.waitForSelector('#sea-list li:has-text("dati.json")'); assert.equal(await a.isVisible('#sea-ok'), false); await a.click('#sea-close');
 assert.deepEqual(a.errs, []); console.log('ok Android');
 
@@ -618,7 +672,7 @@ await d.click('#d-file'); await d.waitForTimeout(300); assert.equal(await d.eval
   await d.click('#sea-did-undo'); await did('Tutto come prima'); assert.ok(!disk[`${T}note.txt`]);
   // dentro Seafile: rinomina, copia in un'altra libreria, elimina, annulla
   await d.click('#sea-all'); await d.click('#sea-name'); await d.selectOption('#b-mode', 'add'); await d.fill('#b-before', 'è #1 '); await d.click('#bulk-go'); await idle(d); await did('Rinominati 2 file'); await d.waitForSelector('#sea-list label:has-text("è #1 note.txt")'); await d.click('#sea-move'); await d.click('#dest-up'); await d.waitForSelector('#dest-path:text-is("Casa & lavoro")'); await d.click('#dest-go'); await idle(d); await did('Spostati 2 file. In Casa & lavoro.'); await dirs(0); await d.click('#sea-did-undo'); await did('Tutto come prima'); await dirs(2);
-  await d.click('#sea-all'); await d.click('#sea-del'); assert.match(await d.textContent('#bulk-text'), /2 da Seafile \(Casa & lavoro \/ Dal telefono\).*cestino della libreria/); await d.click('#bulk-go'); await idle(d); await did('Eliminati 2 file'); await dirs(0); await d.click('#sea-did-undo'); await did('Ripristinati 2 file'); await dirs(2);
+  await d.click('#sea-all'); await d.click('#sea-del'); assert.match(await d.textContent('#bulk-text'), /2 da Seafile \(Casa & lavoro \/ Dal telefono\).*cestino del server/); await d.click('#bulk-go'); await idle(d); await did('Eliminati 2 file'); await dirs(0); await d.click('#sea-did-undo'); await did('Ripristinati 2 file'); await dirs(2);
   // condividi un originale del telefono: passa l'indirizzo del file, senza copie
   await d.click('#at-phone'); await d.click('.sea-dir:has-text("Prova")'); await d.click('#sea-list label:has-text("IMG_10")'); await d.click('#sea-share'); await d.waitForFunction(() => window.shared?.length); assert.deepEqual(await d.evaluate(() => window.shared[0].files), [`file://${T}IMG_10.jpg`]); await d.click('#sea-close'); }
 // gli stessi comandi dall'anteprima, sul file mostrato
@@ -739,5 +793,5 @@ if (!real) {
   await long('#sea-list label:has-text("gita.webm")'); await tap(w, 'Scarica e guarda'); await plays(w); assert.match(await w.evaluate(() => document.querySelector('#peek video').src), /^blob:/); await w.click('#peek-close');
 }
 assert.deepEqual(w.errs, []); console.log('ok browser');
-if (!real) { await queueTest(); await syncTest(); }
+if (!real) { await cloudTest(); await queueTest(); await syncTest(); }
 await browser.close(); site.close(); fake.close(); fake.closeAllConnections();

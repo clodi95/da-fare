@@ -209,10 +209,11 @@
     <div class="card" id="reading-web"><p>Con l’app Android puoi trasformare in todo le notifiche delle altre app. Un browser non può leggerle.</p></div>
   </section>
   <section>
-    <h2>Seafile</h2>
+    <h2>Cloud</h2>
     <div class="card">
-      <p id="sea-state"></p>
-      <button id="sea-set" class="chip" type="button"></button>
+      <p class="small">I file dei tuoi server si sfogliano da "Aggiungi file". Le copie nell'app restano disponibili anche senza rete.</p>
+      <div class="bar"><div class="pick-text"><b>Seafile</b><p id="state-seafile" class="small"></p></div><button id="set-seafile" class="chip" type="button"></button></div>
+      <div class="bar"><div class="pick-text"><b>Nextcloud</b><p id="state-nextcloud" class="small"></p></div><button id="set-nextcloud" class="chip" type="button"></button></div>
     </div>
   </section>
   <section>
@@ -231,7 +232,7 @@
     <h2>Opzioni avanzate</h2>
     <div class="card">
       <label class="switch"><span>Scrivi i tag anche dentro i file</span><input id="tag-in" type="checkbox" role="switch" aria-describedby="tag-in-about"></label>
-      <p id="tag-in-about" class="small">Così li vedono anche altri programmi. Vale per foto JPEG e PNG, PDF e note .md. Cambiano sia le copie nell’app sia i file originali, sul telefono e su Seafile. Immagine, pagine e testo restano uguali.</p>
+      <p id="tag-in-about" class="small">Così li vedono anche altri programmi. Vale per foto JPEG e PNG, PDF e note .md. Cambiano sia le copie nell’app sia i file originali, sul telefono e sui servizi cloud. Immagine, pagine e testo restano uguali.</p>
       <div id="tag-in-more" hidden>
         <p id="tag-in-state" class="small" role="status"></p>
         <button id="tag-in-all" class="chip" type="button" hidden></button>
@@ -443,19 +444,20 @@
   <form id="sea-form" novalidate>
     <h2 id="sea-title" tabindex="-1"></h2>
     <div id="sea-places" class="segments" role="group" aria-label="Da dove">
-      <button id="at-recent" type="button">Recenti</button><button id="at-phone" type="button">Telefono</button><button id="at-sea" type="button">Seafile</button>
+      <button id="at-recent" type="button">Recenti</button><button id="at-phone" type="button">Telefono</button><button id="at-sea" type="button">Cloud</button>
     </div>
     <div id="sea-login" class="sea-page">
       <label class="field"><span>Indirizzo del server</span><input id="s-server" type="text" inputmode="url" autocapitalize="none" autocomplete="off" placeholder="https://"></label>
       <label class="field"><span>Email o nome utente</span><input id="s-user" type="text" inputmode="email" autocapitalize="none" autocomplete="username"></label>
       <label class="field"><span>Password</span><input id="s-password" type="password" autocomplete="current-password"></label>
-      <details id="s-more">
+      <details id="s-more" data-service="seafile">
         <summary>Codice a due fattori o token</summary>
         <label class="field"><span>Codice a due fattori</span><input id="s-otp" type="text" inputmode="numeric" autocomplete="one-time-code"></label>
         <label class="field"><span>Token, al posto della password</span><input id="s-token" type="text" autocapitalize="none" autocomplete="off"></label>
         <p class="small">Il token si crea nelle impostazioni del tuo profilo su Seafile. Serve se accedi con un altro servizio.</p>
       </details>
-      <p class="small">La password non viene salvata. Resta un accesso che puoi revocare da Seafile.</p>
+      <p class="small" data-service="seafile">La password non viene salvata. Resta un accesso che puoi revocare da Seafile.</p>
+      <p class="small" data-service="nextcloud">La password non viene salvata: l'app ne chiede a Nextcloud una sua, che puoi revocare. Se usi la verifica in due passaggi, scrivi qui una password per app: si crea in Nextcloud, da Impostazioni personali, Sicurezza, Dispositivi e sessioni.</p>
     </div>
     <div id="sea-lock" class="sea-page" hidden>
       <label class="field"><span>Password della libreria cifrata</span><input id="s-lock" type="password" autocomplete="off"></label>
@@ -493,6 +495,7 @@
       </div>
       <ul id="sea-list" class="plain-list"></ul>
       <p id="sea-empty" class="none" hidden></p>
+      <div id="sea-join" hidden><button id="join-seafile" class="chip" type="button">Collega Seafile</button><button id="join-nextcloud" class="chip" type="button">Collega Nextcloud</button></div>
       <button id="sea-more" class="chip" type="button" hidden>Mostra altri</button>
       <button id="sea-pick" class="chip" type="button"></button>
     </div>
@@ -570,7 +573,7 @@
 <dialog id="dest" aria-labelledby="dest-title">
   <form id="dest-form" novalidate>
     <h2 id="dest-title" tabindex="-1"></h2>
-    <div id="dest-places" class="segments" role="group" aria-label="Dove"><button id="to-phone" type="button">Telefono</button><button id="to-sea" type="button">Seafile</button></div>
+    <div id="dest-places" class="segments" role="group" aria-label="Dove"><button id="to-phone" type="button">Telefono</button><button id="to-sea" type="button">Cloud</button></div>
     <p id="dest-path"></p>
     <div class="bar"><button id="dest-up" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg>Indietro</button><button id="dest-mk" class="text" type="button">Nuova cartella</button></div>
     <ul id="dest-list" class="plain-list"></ul>
