@@ -36,20 +36,22 @@ public class EditActivity extends Activity {
         void run() throws Exception;
     }
 
-    private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    final Handler main = new Handler(Looper.getMainLooper());
+    final ExecutorService worker = Executors.newSingleThreadExecutor();
     private Ui ui;
     private boolean guest; // aperta da "Da fare"
     private Uri uri;
-    private Source source;
-    private String password;
+    Source source;
+    String password;
     private Render render;
     private Doc doc;
     private final Set<Integer> chosen = new HashSet<>();
-    private final Map<Integer, List<Word>> words = new HashMap<>(); // testo riconosciuto, per pagina nel file
+    final Map<Integer, List<Word>> words = new HashMap<>(); // testo riconosciuto, per pagina nel file
     private boolean newWords;
     private final ArrayList<Uri> extracted = new ArrayList<>(); // da riportare a "Da fare"
     private String restore;
+    private boolean lifted; // le pagine hanno già anche le annotazioni che erano nel file
+    private boolean dragging;
 
     private FrameLayout root;
     private TextView title, sub, scope, all, save, message, busyText;
@@ -63,7 +65,10 @@ public class EditActivity extends Activity {
 
     private PageView view;
     private TextView bigTitle, cutFor;
-    private View viewTools, cutTools, viewPick;
+    private View viewTools, cutTools, viewPick, before, after, bigUndo;
+    private Annotate annotate;
+    private LinearLayout bigFoot;
+    private boolean annotating, annotateFromGrid;
     private int at; // pagina aperta
     private boolean cutting, cutFromGrid;
     private Set<Integer> cutSet = new HashSet<>();
@@ -83,6 +88,7 @@ public class EditActivity extends Activity {
         build();
         if (b != null) {
             restore = b.getString("pagine");
+            lifted = b.getBoolean("sciolte");
             ArrayList<Uri> had = b.getParcelableArrayList("estratti");
             if (had != null) extracted.addAll(had);
             String p = b.getString("pronto");
@@ -145,7 +151,7 @@ public class EditActivity extends Activity {
         scopeRow = ui.row(Ui.grow(scope), pick, all);
         scopeRow.setPadding(ui.dp(16), 0, ui.dp(4), 0);
         tools = ui.row(
-            ui.tool(R.drawable.i_right, "Ruota", (v) -> turn(chosen, 90)), ui.tool(R.drawable.i_crop, "Ritaglia", (v) -> cutGrid()), ui.tool(R.drawable.i_move, "Sposta", (v) -> askMove()),
+            ui.tool(R.drawable.i_mark, "Annota", (v) -> annotateGrid()), ui.tool(R.drawable.i_right, "Ruota", (v) -> turn(chosen, 90)), ui.tool(R.drawable.i_crop, "Ritaglia", (v) -> cutGrid()), ui.tool(R.drawable.i_move, "Sposta", (v) -> askMove()),
             ui.tool(R.drawable.i_ocr, "OCR", (v) -> ocr(chosen)), ui.tool(R.drawable.i_extract, "Estrai", (v) -> extract()), ui.tool(R.drawable.i_trash, "Elimina", (v) -> delete(chosen)));
         tools.setPadding(ui.dp(4), 0, ui.dp(4), ui.dp(4));
         LinearLayout foot = ui.column(scopeRow, tools);
@@ -193,7 +199,8 @@ public class EditActivity extends Activity {
             refresh();
             showPage();
         });
-        LinearLayout top = ui.row(ui.icon(R.drawable.i_back, "Torna alle pagine", (v) -> back()), Ui.grow(bigTitle), viewPick);
+        LinearLayout top = ui.row(ui.icon(R.drawable.i_back, "Torna alle pagine", (v) -> back()), Ui.grow(bigTitle),
+            bigUndo = ui.icon(R.drawable.i_undo, "Annulla", (v) -> step(true)), before = ui.icon(R.drawable.i_prev, "Pagina prima", (v) -> view.go(-1)), after = ui.icon(R.drawable.i_next, "Pagina dopo", (v) -> view.go(1)), viewPick);
         top.setPadding(ui.dp(4), ui.dp(6), ui.dp(8), ui.dp(6));
         view = new PageView(this, ui, (by) -> {
             if (at + by < 0 || at + by >= doc.pages.size()) return false;
@@ -203,7 +210,7 @@ public class EditActivity extends Activity {
         });
         view.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
         viewTools = ui.row(
-            ui.tool(R.drawable.i_left, "Sinistra", (v) -> turn(here(), -90)), ui.tool(R.drawable.i_right, "Destra", (v) -> turn(here(), 90)), ui.tool(R.drawable.i_crop, "Ritaglia", (v) -> cut(here(), false)),
+            ui.tool(R.drawable.i_mark, "Annota", (v) -> annotate(false)), ui.tool(R.drawable.i_left, "Sinistra", (v) -> turn(here(), -90)), ui.tool(R.drawable.i_right, "Destra", (v) -> turn(here(), 90)), ui.tool(R.drawable.i_crop, "Ritaglia", (v) -> cut(here(), false)),
             ui.tool(R.drawable.i_ocr, "OCR", (v) -> ocr(here())), ui.tool(R.drawable.i_trash, "Elimina", (v) -> delete(here())));
         viewTools.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
         cutFor = ui.button("", false, this::cutScope);
@@ -214,7 +221,7 @@ public class EditActivity extends Activity {
             cutFor, ui.gap(ui.row(ui.gap(Ui.grow(auto), 0, 0, 8, 0), Ui.grow(whole)), 0, 8, 0, 8),
             ui.row(ui.gap(Ui.grow(ui.button("Annulla", false, (v) -> back())), 0, 0, 8, 0), Ui.grow(ui.button("Ritaglia", true, (v) -> cutDone()))));
         cutTools.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
-        LinearLayout foot = ui.column(viewTools, cutTools);
+        LinearLayout foot = bigFoot = ui.column(viewTools, cutTools);
         foot.setBackgroundColor(ui.panel);
         big = ui.column(top, view, foot);
         big.setBackgroundColor(ui.bg);
@@ -284,7 +291,7 @@ public class EditActivity extends Activity {
 
     private final Runnable hideMessage = () -> message.setVisibility(View.GONE);
 
-    private void say(String s) {
+    void say(String s) {
         message.setText(s);
         message.setVisibility(View.VISIBLE);
         message.bringToFront();
@@ -322,8 +329,16 @@ public class EditActivity extends Activity {
                     source.unlocked(f);
                     password = pass;
                 }
+                Map<Integer, List<Mark>> had = null;
                 Render r = new Render(source.drawable());
-                main.post(() -> opened(r));
+                if (lifted) try {
+                    had = Notes.all(this, source.original(), password);
+                } catch (IOException | RuntimeException e) {
+                    r.close();
+                    throw e;
+                }
+                Map<Integer, List<Mark>> old = had;
+                main.post(() -> opened(r, old));
             } catch (SecurityException e) {
                 // Android la usa sia per i PDF con password sia per i file senza permesso.
                 main.post(() -> {
@@ -350,7 +365,36 @@ public class EditActivity extends Activity {
         keyboard(d, in);
     }
 
-    private void opened(Render r) {
+    /** Le annotazioni che sono già nel file: a pagine già in vista, in un filo a parte, e da lì si possono anche cambiare. */
+    private void readMarks() {
+        Source s = source;
+        String pass = password;
+        Thread t = new Thread(() -> {
+            try {
+                Map<Integer, List<Mark>> had = Notes.all(this, s.original(), pass);
+                if (!had.isEmpty()) main.post(() -> gotMarks(s, had));
+            } catch (Exception | OutOfMemoryError e) {
+                android.util.Log.w("DaFarePdf", e); // non si vedono, ma restano nel file
+            }
+        });
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+    }
+
+    private void gotMarks(Source s, Map<Integer, List<Mark>> had) {
+        if (isDestroyed() || s != source) return;
+        if (working || dragging) { // mentre l'elenco delle pagine è in mano a qualcuno non si cambia
+            main.postDelayed(() -> gotMarks(s, had), 200);
+            return;
+        }
+        lifted = true;
+        doc.lift(had);
+        pages.now = new ArrayList<>(doc.pages);
+        pages.notifyItemRangeChanged(0, pages.getItemCount());
+        if (isBig()) view.update(render, page());
+    }
+
+    private void opened(Render r, Map<Integer, List<Mark>> had) {
         if (isDestroyed()) {
             r.close();
             return;
@@ -358,16 +402,19 @@ public class EditActivity extends Activity {
         if (render != null) render.close();
         render = r;
         doc = new Doc(r.count);
+        if (had != null) doc.lift(had);
         if (restore != null) doc.unpack(restore);
         restore = null;
         chosen.clear();
         words.clear();
         newWords = false;
+        if (annotate != null) annotate.forget();
         title.setText(Files.stem(source.name));
         ((View) tools.getTag()).setVisibility(View.VISIBLE);
         pages.set(doc.pages);
         refresh();
         reportFullyDrawn();
+        if (!lifted) readMarks();
     }
 
     /* ---------- griglia ---------- */
@@ -489,7 +536,7 @@ public class EditActivity extends Activity {
         public void onSelectedChanged(RecyclerView.ViewHolder h, int state) {
             super.onSelectedChanged(h, state);
             if (state != ItemTouchHelper.ACTION_STATE_DRAG || h == null) return;
-            held = true;
+            held = dragging = true;
             moved = false;
             h.itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             h.itemView.animate().scaleX(1.06f).scaleY(1.06f).setDuration(100).start();
@@ -503,7 +550,7 @@ public class EditActivity extends Activity {
             h.itemView.setScaleX(1);
             h.itemView.setScaleY(1);
             if (!held) return;
-            held = false;
+            held = dragging = false;
             if (moved) {
                 doc.set(pages.now);
                 main.post(() -> {
@@ -567,6 +614,10 @@ public class EditActivity extends Activity {
         if (working || doc == null || !(back ? doc.canUndo() : doc.canRedo())) return;
         if (back) doc.undo(); else doc.redo();
         changed();
+        if (isBig()) {
+            at = Math.min(at, doc.pages.size() - 1);
+            showPage();
+        }
     }
 
     /* ---------- modifiche ---------- */
@@ -604,7 +655,7 @@ public class EditActivity extends Activity {
         return e;
     }
 
-    private View wrap(View v) {
+    View wrap(View v) {
         FrameLayout f = new FrameLayout(this);
         f.setPadding(ui.dp(22), ui.dp(8), ui.dp(22), 0);
         f.addView(v);
@@ -689,22 +740,76 @@ public class EditActivity extends Activity {
 
     private void showPage() {
         Doc.Page p = doc.pages.get(at);
-        bigTitle.setText(cutting ? "Ritaglia" : "Pagina " + (at + 1) + " di " + doc.pages.size());
-        viewTools.setVisibility(cutting ? View.GONE : View.VISIBLE);
+        bigTitle.setText(cutting ? "Ritaglia" : (annotating ? "" : "Pagina ") + (at + 1) + " di " + doc.pages.size());
+        viewTools.setVisibility(cutting || annotating ? View.GONE : View.VISIBLE);
+        if (annotate != null) annotate.panel.setVisibility(annotating ? View.VISIBLE : View.GONE);
+        for (View v : new View[] { before, after, bigUndo }) v.setVisibility(annotating ? View.VISIBLE : View.GONE);
+        enable(before, at > 0);
+        enable(after, at < doc.pages.size() - 1);
+        enable(bigUndo, doc.canUndo());
         cutTools.setVisibility(cutting ? View.VISIBLE : View.GONE);
-        viewPick.setVisibility(cutting ? View.GONE : View.VISIBLE);
+        viewPick.setVisibility(cutting || annotating ? View.GONE : View.VISIBLE);
         boolean on = chosen.contains(p.src);
         viewPick.setBackground(ui.touch(on ? ui.accent : ui.line, 24));
         ((ImageView) viewPick).setImageTintList(android.content.res.ColorStateList.valueOf(on ? ui.onAccent : ui.soft));
         viewPick.setContentDescription(on ? "Pagina scelta: tocca per toglierla" : "Scegli questa pagina");
         view.setContentDescription("Pagina " + (at + 1));
-        view.show(render, p);
+        if (view.shows(render, p)) view.update(render, p); else view.show(render, p);
+        if (annotating) annotate.page();
         if (!cutting) for (int i : new int[] { at + 1, at - 1 }) if (i >= 0 && i < doc.pages.size()) view.ahead(doc.pages.get(i).src);
         backState();
     }
 
+    /* ---------- annotazioni ---------- */
+
+    private void annotateGrid() {
+        List<Integer> l = doc.places(chosen);
+        int seen = spans.findFirstCompletelyVisibleItemPosition(), first = l.get(0);
+        for (int i : l) if (i >= seen) {
+            first = i;
+            break;
+        }
+        openPage(first);
+        annotate(true);
+    }
+
+    private void annotate(boolean fromGrid) {
+        if (annotate == null) {
+            annotate = new Annotate(this, ui, view);
+            bigFoot.addView(annotate.panel);
+        }
+        annotating = true;
+        annotateFromGrid = fromGrid;
+        view.pen(annotate);
+        showPage();
+    }
+
+    void annotateEnd() {
+        annotating = false;
+        view.pen(null);
+        if (annotateFromGrid) closePage(); else showPage();
+    }
+
+    boolean annotating() {
+        return annotating && isBig();
+    }
+
+    Doc.Page page() {
+        return doc.pages.get(at);
+    }
+
+    /** Le annotazioni della pagina aperta diventano queste. */
+    void note(List<Mark> marks) {
+        if (!doc.note(at, marks)) return;
+        changed();
+        view.update(render, page());
+        enable(bigUndo, true);
+    }
+
     private void closePage() {
         big.setVisibility(View.GONE);
+        annotating = false;
+        view.pen(null);
         grid.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         view.stop();
         pages.notifyItemRangeChanged(0, pages.getItemCount());
@@ -903,11 +1008,12 @@ public class EditActivity extends Activity {
     private void make(List<Doc.Page> list, String name, boolean breakSignature, Ready then) {
         File f = Files.ready(this, name);
         boolean[] signed = { false };
+        boolean had = lifted; // com'è adesso, insieme a list
         work("Preparo il PDF…", false, () -> {
             try {
                 Map<Integer, List<Word>> w = new HashMap<>();
                 for (Doc.Page p : list) if (words.containsKey(p.src)) w.put(p.src, words.get(p.src));
-                Engine.write(this, source.original(), password, list, w, breakSignature, f);
+                Engine.write(this, source.original(), password, list, w, had, breakSignature, f);
                 check(f, list.size());
             } catch (Engine.Signed e) {
                 signed[0] = true;
@@ -964,6 +1070,7 @@ public class EditActivity extends Activity {
         render.close();
         source = null;
         newWords = false;
+        lifted = false;
         int from = spans.findFirstVisibleItemPosition();
         worker.execute(old::close);
         doc.markSaved();
@@ -1062,7 +1169,7 @@ public class EditActivity extends Activity {
     }
 
     /** Il gesto "indietro" si intercetta solo quando serve: altrimenti Android mostra l'anteprima di dove si torna. */
-    private void backState() {
+    void backState() {
         if (Build.VERSION.SDK_INT < 33) return;
         boolean need = needsBack();
         if (need == backOn) return;
@@ -1089,7 +1196,7 @@ public class EditActivity extends Activity {
             return;
         }
         if (isBig()) {
-            if (cutting) cutEnd(); else closePage();
+            if (cutting) cutEnd(); else if (!annotating) closePage(); else if (!annotate.back()) annotateEnd();
             return;
         }
         if (!chosen.isEmpty()) {
@@ -1113,7 +1220,10 @@ public class EditActivity extends Activity {
         super.onSaveInstanceState(b);
         if (doc != null && doc.changed()) {
             String s = doc.pack();
-            if (s.length() < 200_000) b.putString("pagine", s);
+            if (s.length() < 200_000) {
+                b.putString("pagine", s);
+                b.putBoolean("sciolte", lifted);
+            }
         }
         if (!extracted.isEmpty()) b.putParcelableArrayList("estratti", extracted);
         if (pending != null) b.putString("pronto", pending.getPath());
@@ -1130,6 +1240,7 @@ public class EditActivity extends Activity {
         super.onDestroy();
         stop = true;
         if (render != null) render.close();
+        if (annotate != null) annotate.forget();
         Source s = source;
         worker.execute(() -> {
             if (s != null) s.close();

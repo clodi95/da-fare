@@ -14,29 +14,39 @@ final class Doc {
         final int src; // indice nel file
         final int rot; // gradi in più, in senso orario: 0, 90, 180, 270
         final Crop crop; // null: intera
+        final List<Mark> marks; // annotazioni, dalla più vecchia
 
         Page(int src, int rot, Crop crop) {
+            this(src, rot, crop, Collections.emptyList());
+        }
+
+        Page(int src, int rot, Crop crop, List<Mark> marks) {
+            this.marks = marks;
             this.src = src;
             this.rot = rot;
             this.crop = crop;
         }
 
         Page turn(int by) {
-            return new Page(src, Math.floorMod(rot + by, 360), crop);
+            return new Page(src, Math.floorMod(rot + by, 360), crop, marks);
         }
 
         Page cut(Crop c) {
-            return new Page(src, rot, c == null || c.whole() ? null : c);
+            return new Page(src, rot, c == null || c.whole() ? null : c, marks);
+        }
+
+        Page note(List<Mark> m) {
+            return new Page(src, rot, crop, Collections.unmodifiableList(new ArrayList<>(m)));
         }
 
         @Override
         public boolean equals(Object o) {
-            return o instanceof Page && ((Page) o).src == src && ((Page) o).rot == rot && Objects.equals(((Page) o).crop, crop);
+            return o instanceof Page && ((Page) o).src == src && ((Page) o).rot == rot && Objects.equals(((Page) o).crop, crop) && ((Page) o).marks.equals(marks);
         }
 
         @Override
         public int hashCode() {
-            return Objects.hash(src, rot, crop);
+            return Objects.hash(src, rot, crop, marks);
         }
     }
 
@@ -134,6 +144,35 @@ final class Doc {
         return set(n);
     }
 
+    boolean note(int place, List<Mark> marks) {
+        List<Page> n = new ArrayList<>(pages);
+        n.set(place, n.get(place).note(marks));
+        return set(n);
+    }
+
+    /** Le annotazioni che erano già nel file diventano modificabili: ci sono da sempre, quindi anche in tutto ciò che si può annullare. */
+    void lift(Map<Integer, List<Mark>> had) {
+        pages = lifted(pages, had);
+        saved = lifted(saved, had);
+        for (Deque<List<Page>> q : Arrays.asList(back, ahead)) {
+            List<List<Page>> l = new ArrayList<>(q);
+            q.clear();
+            for (List<Page> one : l) q.addLast(lifted(one, had));
+        }
+    }
+
+    private static List<Page> lifted(List<Page> l, Map<Integer, List<Mark>> had) {
+        List<Page> n = new ArrayList<>(l);
+        for (int i = 0; i < n.size(); i++) {
+            List<Mark> old = had.get(n.get(i).src);
+            if (old == null) continue;
+            List<Mark> all = new ArrayList<>(old);
+            all.addAll(n.get(i).marks);
+            n.set(i, n.get(i).note(all));
+        }
+        return Collections.unmodifiableList(n);
+    }
+
     /** false se resterebbe un PDF senza pagine. */
     boolean delete(Set<Integer> chosen) {
         List<Page> n = new ArrayList<>(pages);
@@ -164,6 +203,7 @@ final class Doc {
         for (Page p : pages) {
             s.append(p.src).append(',').append(p.rot);
             if (p.crop != null) s.append(',').append(p.crop.l).append(',').append(p.crop.t).append(',').append(p.crop.r).append(',').append(p.crop.b);
+            for (Mark m : p.marks) s.append('|').append(m.pack());
             s.append(';');
         }
         return s.toString();
@@ -173,10 +213,12 @@ final class Doc {
     void unpack(String s) {
         List<Page> l = new ArrayList<>();
         for (String one : s.split(";")) {
-            String[] f = one.split(",");
+            String[] parts = one.split("\\|"), f = parts[0].split(",");
+            List<Mark> marks = new ArrayList<>();
+            for (int i = 1; i < parts.length; i++) marks.add(Mark.unpack(parts[i]));
             int src = Integer.parseInt(f[0]);
             if (src >= count) return; // non è più lo stesso file
-            l.add(new Page(src, Integer.parseInt(f[1]), f.length < 6 ? null : new Crop(Float.parseFloat(f[2]), Float.parseFloat(f[3]), Float.parseFloat(f[4]), Float.parseFloat(f[5]))));
+            l.add(new Page(src, Integer.parseInt(f[1]), f.length < 6 ? null : new Crop(Float.parseFloat(f[2]), Float.parseFloat(f[3]), Float.parseFloat(f[4]), Float.parseFloat(f[5])), marks));
         }
         if (!l.isEmpty()) set(l);
     }

@@ -48,7 +48,7 @@ public class EngineTest {
         List<Doc.Page> l = new ArrayList<>();
         for (int i : new int[] { 5, 4, 3, 2, 1, 0 }) l.add(new Doc.Page(i, 90, new Doc.Crop(.1f, .2f, .7f, .9f)));
         File f = out("girato.pdf");
-        Engine.write(c, file("misto.pdf"), null, l, NONE, false, f);
+        Engine.write(c, file("misto.pdf"), null, l, NONE, false, false, f);
         try (PDDocument d = PDDocument.load(f)) {
             assertEquals(6, d.getNumberOfPages());
             assertEquals(0, d.getPage(0).getRotation());
@@ -62,7 +62,7 @@ public class EngineTest {
     @Test
     public void delleEliminateNonRestaNiente() throws Exception {
         File f = out("tolte.pdf");
-        Engine.write(c, file("misto.pdf"), null, Arrays.asList(page(0), page(2), page(4)), NONE, false, f);
+        Engine.write(c, file("misto.pdf"), null, Arrays.asList(page(0), page(2), page(4)), NONE, false, false, f);
         try (PDDocument d = PDDocument.load(f)) {
             assertEquals(3, d.getNumberOfPages());
             assertEquals(1, d.getDocumentCatalog().getAcroForm().getFields().size());
@@ -79,7 +79,7 @@ public class EngineTest {
         List<Doc.Page> l = new ArrayList<>();
         for (int i = 0; i < 6; i++) l.add(page(i));
         File f = out("testo.pdf");
-        Engine.write(c, file("misto.pdf"), null, l, w, false, f);
+        Engine.write(c, file("misto.pdf"), null, l, w, false, false, f);
         for (int i = 0; i < 6; i++) assertTrue(text(f, null, i), text(f, null, i).contains("Però Łódź") && text(f, null, i).contains("numero " + (i + 1)));
     }
 
@@ -87,10 +87,10 @@ public class EngineTest {
     public void protetti() throws Exception {
         File f = out("chiuso.pdf");
         try {
-            Engine.write(c, file("chiuso.pdf"), null, Arrays.asList(page(1)), NONE, false, f);
+            Engine.write(c, file("chiuso.pdf"), null, Arrays.asList(page(1)), NONE, false, false, f);
             fail();
         } catch (InvalidPasswordException ok) {}
-        Engine.write(c, file("chiuso.pdf"), "capo", Arrays.asList(page(1), page(0)), NONE, false, f);
+        Engine.write(c, file("chiuso.pdf"), "capo", Arrays.asList(page(1), page(0)), NONE, false, false, f);
         try {
             PDDocument.load(f).close();
             fail("la protezione si è persa");
@@ -100,7 +100,7 @@ public class EngineTest {
         Engine.unlock(c, file("chiuso.pdf"), "ciao", open);
         assertTrue(text(open, null, 0).contains("numero 1"));
         try {
-            Engine.write(c, file("vietato.pdf"), null, Arrays.asList(page(1)), NONE, false, f);
+            Engine.write(c, file("vietato.pdf"), null, Arrays.asList(page(1)), NONE, false, false, f);
             fail();
         } catch (Engine.Forbidden ok) {}
     }

@@ -123,6 +123,7 @@ final class PageCell extends View {
             c.clipRect(box);
             box.set(0, 0, pw, ph);
             c.drawBitmap(image, null, box, smooth);
+            for (Mark n : page.marks) n.draw(c, pw, ph);
         }
         c.restore();
         if (broken) {

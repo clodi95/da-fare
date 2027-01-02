@@ -4,6 +4,7 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.*;
 import android.view.*;
+import java.util.Objects;
 
 /** Una pagina a tutto schermo: due dita per ingrandire, di lato per cambiare pagina. Con cut() si ritaglia. */
 final class PageView extends View {
@@ -11,6 +12,20 @@ final class PageView extends View {
     interface Steps {
         /** false se non c'è un'altra pagina da quella parte. */
         boolean step(int by);
+    }
+
+    /** Chi annota: riceve il dito, in punti dello schermo. Con due dita si ingrandisce e si sposta sempre. */
+    interface Pen {
+        /** false: il gesto serve a muoversi nella pagina. */
+        boolean down(float x, float y);
+
+        void move(float x, float y);
+
+        void up();
+
+        void cancel();
+
+        void tap(float x, float y);
     }
 
     private static final Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -29,6 +44,10 @@ final class PageView extends View {
     private float[] cut; // l, t, r, b mentre si ritaglia, altrimenti null
     private int grip = 0; // lati presi: 1 sinistra, 2 alto, 4 destra, 8 basso
     private final float[] last = new float[2];
+    private Pen pen;
+    private Mark chosen, live; // quella scelta, e come diventa mentre la si muove
+    private boolean drawing, two; // il dito annota; ci sono, o c'erano, due dita
+    private float midX, midY;
     private final ScaleGestureDetector pinch;
     private final GestureDetector touch;
     private final Runnable sharpen = this::sharpen;
@@ -72,7 +91,14 @@ final class PageView extends View {
             }
 
             @Override
+            public boolean onSingleTapUp(MotionEvent e) {
+                if (pen != null && !two) pen.tap(e.getX(), e.getY());
+                return true;
+            }
+
+            @Override
             public boolean onDoubleTap(MotionEvent e) {
+                if (pen != null) return true;
                 float to = zoom > 1.01f ? 1 : 2.5f, from = zoom, x = e.getX(), y = e.getY();
                 animate(0, 1, 180, (v) -> zoomTo(from + (to - from) * v, x, y));
                 return true;
@@ -90,6 +116,70 @@ final class PageView extends View {
         tx = ty = 0;
         load();
         invalidate();
+    }
+
+    /** Mostra già questa pagina, al più con altre annotazioni? */
+    boolean shows(Render r, Doc.Page p) {
+        return cut == null && page != null && render == r && image != null && page.src == p.src && page.rot == p.rot && Objects.equals(page.crop, p.crop);
+    }
+
+    /** La stessa pagina con altre annotazioni, senza perdere l'ingrandimento. r: se il file da disegnare è cambiato. */
+    void update(Render r, Doc.Page p) {
+        boolean other = render != r;
+        render = r;
+        page = p;
+        if (other) {
+            load();
+            later();
+        }
+        invalidate();
+    }
+
+    void pen(Pen p) {
+        pen = p;
+        chosen = live = null;
+        drawing = false;
+        invalidate();
+    }
+
+    /* ---------- per chi annota ---------- */
+
+    void edit(Mark chosen, Mark live) {
+        this.chosen = chosen;
+        this.live = live;
+        invalidate();
+    }
+
+    float wide() {
+        return render.wide(page.src);
+    }
+
+    float high() {
+        return render.high(page.src);
+    }
+
+    /** Da punti dello schermo a punti della pagina com'è nel file. */
+    float[] toPage(float x, float y) {
+        place();
+        float[] p = { x, y };
+        back.mapPoints(p);
+        return p;
+    }
+
+    float toScreen(float points) {
+        place();
+        return m.mapRadius(points);
+    }
+
+    RectF onScreen(Mark k) {
+        place();
+        RectF r = new RectF(k.at[0] * wide(), k.at[1] * high(), k.at[2] * wide(), k.at[3] * high());
+        if (k.kind != Mark.TEXT) {
+            r.set(k.at[0] * wide(), k.at[1] * high(), k.at[0] * wide(), k.at[1] * high());
+            for (int i = 2; i < k.at.length; i += 2) r.union(k.at[i] * wide(), k.at[i + 1] * high());
+        }
+        m.mapRect(r);
+        return r;
     }
 
     private int side() {
@@ -215,7 +305,17 @@ final class PageView extends View {
             seen.set(sharpAt.left * pw, sharpAt.top * ph, sharpAt.right * pw, sharpAt.bottom * ph);
             c.drawBitmap(sharp, null, seen, smooth);
         }
+        for (Mark k : page.marks) (k == chosen && live != null ? live : k).draw(c, pw, ph);
+        if (live != null && chosen == null) live.draw(c, pw, ph);
         c.restore();
+        if (chosen != null && pen != null) {
+            RectF r = onScreen(live != null ? live : chosen);
+            stroke.setColor(0xff2b4bd6);
+            stroke.setStrokeWidth(ui.dp(1.5f));
+            if (chosen.kind != Mark.TEXT) r.inset(-ui.dp(3), -ui.dp(3));
+            c.drawRoundRect(r, ui.dp(2), ui.dp(2), stroke);
+            if (chosen.kind == Mark.TEXT) for (int i = 0; i < 4; i++) knob(c, i % 2 == 0 ? r.left : r.right, i < 2 ? r.top : r.bottom, ui.dp(6), ui.dp(6));
+        }
         if (cut == null) return;
         box.set(cut[0] * pw, cut[1] * ph, cut[2] * pw, cut[3] * ph);
         m.mapRect(box);
@@ -331,11 +431,58 @@ final class PageView extends View {
         });
     }
 
+    /** true: il gesto è di chi annota, o di due dita che spostano la pagina. */
+    private boolean write(MotionEvent e) {
+        int n = e.getPointerCount(), what = e.getActionMasked();
+        if (what == MotionEvent.ACTION_DOWN) {
+            two = false;
+            if (moving != null) moving.cancel();
+            drawing = pen.down(e.getX(), e.getY());
+            return drawing;
+        }
+        if (n > 1) {
+            float x = 0, y = 0;
+            int left = 0;
+            for (int i = 0; i < n; i++) if (what != MotionEvent.ACTION_POINTER_UP || i != e.getActionIndex()) {
+                x += e.getX(i);
+                y += e.getY(i);
+                left++;
+            }
+            x /= left;
+            y /= left;
+            if (!two) {
+                two = true;
+                pen.cancel();
+                MotionEvent stop = MotionEvent.obtain(e);
+                stop.setAction(MotionEvent.ACTION_CANCEL);
+                touch.onTouchEvent(stop); // altrimenti il dito che resta sembrerebbe un tocco
+                stop.recycle();
+                if (slide != 0) settle();
+            } else if (what == MotionEvent.ACTION_MOVE && zoom > 1.01f) {
+                tx += x - midX;
+                ty += y - midY;
+                clamp();
+                later();
+                invalidate();
+            }
+            midX = x;
+            midY = y;
+            return true;
+        }
+        if (two) return true;
+        if (!drawing) return false;
+        if (what == MotionEvent.ACTION_MOVE) pen.move(e.getX(), e.getY());
+        else if (what == MotionEvent.ACTION_UP) pen.up();
+        else if (what == MotionEvent.ACTION_CANCEL) pen.cancel();
+        return true;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (page == null) return false;
         if (cut != null) return trim(e);
         pinch.onTouchEvent(e);
+        if (pen != null && write(e)) return true;
         ValueAnimator was = moving;
         touch.onTouchEvent(e);
         if ((e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) && moving == was && slide != 0) {

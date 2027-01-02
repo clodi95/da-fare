@@ -68,7 +68,7 @@ final class Engine {
         }
     }
 
-    private static void save(PDDocument d, File out) throws IOException {
+    static void save(PDDocument d, File out) throws IOException {
         // PDFBox scrive l'indice compresso con una piccola irregolarità: meglio quello classico, senza i resti dell'altro.
         d.getDocument().setIsXRefStream(false);
         for (String n : new String[] { "Type", "Length", "Filter", "DecodeParms", "W", "Index", "XRefStm" }) d.getDocument().getTrailer().removeItem(COSName.getPDFName(n));
@@ -79,13 +79,22 @@ final class Engine {
 
     /**
      * Scrive in out le pagine date, in quell'ordine. words: il testo riconosciuto, per indice di pagina nel file.
+     * lifted: le annotazioni delle pagine comprendono quelle che erano nel file (Notes.write).
      * Delle pagine che mancano non resta niente: né il contenuto, né i segnalibri, né i moduli.
      */
-    static void write(Context c, ParcelFileDescriptor file, String password, List<Doc.Page> pages, Map<Integer, List<Word>> words, boolean breakSignature, File out) throws IOException {
+    static void write(Context c, ParcelFileDescriptor file, String password, List<Doc.Page> pages, Map<Integer, List<Word>> words, boolean lifted, boolean breakSignature, File out) throws IOException {
         try (PDDocument d = load(c, file, password)) {
             AccessPermission may = d.getCurrentAccessPermission();
             boolean locked = d.isEncrypted(), strong = locked && d.getEncryption().getLength() >= 256;
-            if (locked && !may.isOwnerPermission() && !may.canModify() && (!may.canAssembleDocument() || !words.isEmpty())) throw new Forbidden();
+            boolean shaped = pages.size() != d.getNumberOfPages(), noted = false;
+            for (int i = 0; i < pages.size(); i++) {
+                Doc.Page p = pages.get(i);
+                shaped |= p.src != i || p.rot != 0 || p.crop != null;
+                int left = 0;
+                for (Mark m : p.marks) if (m.origin >= 0) left++;
+                noted |= left < p.marks.size() || locked && lifted && left < Notes.read(d.getPage(p.src)).size();
+            }
+            if (locked && !may.isOwnerPermission() && !may.canModify() && (shaped && !may.canAssembleDocument() || !words.isEmpty() || noted && !Notes.allowed(d))) throw new Forbidden();
             if (!breakSignature && !d.getSignatureDictionaries().isEmpty()) throw new Signed();
 
             List<PDPage> all = new ArrayList<>(d.getNumberOfPages());
@@ -101,6 +110,7 @@ final class Engine {
                     if (font == null) font = new Font(c, d);
                     layer(d, page, w, font, was);
                 }
+                if (lifted || !p.marks.isEmpty()) Notes.write(c, d, page, p.marks, lifted);
                 if (p.crop != null) page.setCropBox(cropped(page.getCropBox(), was, p.crop));
                 if (p.rot != 0) page.setRotation((was + p.rot) % 360);
             }
