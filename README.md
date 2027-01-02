@@ -26,7 +26,7 @@ In un todo ricorrente il promemoria singolo resta alla stessa distanza dalla nuo
 
 ## Relazioni e rubrica
 
-Un todo può stare in una relazione o in una sua sottorelazione. In Todo si filtra l'elenco. Eliminare una relazione non elimina i todo.
+Un todo può stare in una relazione o in una sua sottorelazione. Le sottorelazioni si vedono e si creano anche dalla pagina della relazione. In Todo si filtra l'elenco. Eliminare una relazione non elimina i todo.
 Nel codice le relazioni si chiamano ancora `folders` e `dossier`, il loro primo nome. Ognuna è associata a una persona della rubrica o a nessuno.
 Persone e relazioni possono avere un'immagine, salvata ridotta nel loro record. La copertina di una relazione può essere un rimando a quella della persona, e allora la segue.
 Chi viene dai contatti del telefono ne segue la foto, finché l'utente non ne sceglie un'altra.

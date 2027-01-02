@@ -317,6 +317,24 @@ function render() {
 }
 
 /* ---------- sezione Dossier ---------- */
+let cameFrom = null, allSubs = null; // relazione da cui si è aperta la sottorelazione mostrata; relazione di cui si vedono tutte le sottorelazioni
+// La riga di una relazione, nell'elenco o dentro quella principale.
+const folderItem = (f) => {
+  const li = el('li', f.parent && !inside ? 'sub' : ''), b = el('button', 'open-folder');
+  b.type = 'button';
+  const open = f.id === F.NONE ? 0 : F.inFolder(todos, folders, f.id).filter((t) => !t.done && !t.proposed).length;
+  const n = F.filesIn(files, todos, folders, f.id).length;
+  const who = personOf(f);
+  const title = tint(el('span', 'title', f.name), f.id), cover = coverOf(f);
+  if (cover) b.append(Object.assign(el('img', 'face cover'), { alt: '', src: coverUrl(cover, 'thumb') }));
+  b.append(title);
+  if (who) b.append(el('span', 'due', `Con ${who.name}`));
+  b.append(el('span', 'due', [open && `${open} da fare`, n && `${n} file`].filter(Boolean).join(' · ') || 'Niente da fare'));
+  b.append(icon('right'));
+  b.onclick = () => { part = f.id === F.NONE ? 'file' : inside ? part : 'todo'; cameFrom = inside; inside = f.id; render(); scrollTo(0, 0); };
+  li.append(b);
+  return li;
+};
 function renderDossiers() {
   $('dossier-all').hidden = !!inside;
   for (const a of ['rel', 'people']) {
@@ -330,32 +348,16 @@ function renderDossiers() {
   followPhotos();
   if (inside) return renderDossier();
   if (area === 'people') return renderPeople();
-  const item = (f) => {
-    const li = el('li', f.parent ? 'sub' : ''), b = el('button', 'open-folder');
-    b.type = 'button';
-    const open = f.id === F.NONE ? 0 : F.inFolder(todos, folders, f.id).filter((t) => !t.done && !t.proposed).length;
-    const n = F.filesIn(files, todos, folders, f.id).length;
-    const who = personOf(f);
-    const title = tint(el('span', 'title', f.name), f.id), cover = coverOf(f);
-    if (cover) b.append(Object.assign(el('img', 'face cover'), { alt: '', src: coverUrl(cover, 'thumb') }));
-    b.append(title);
-    if (who) b.append(el('span', 'due', `Con ${who.name}`));
-    b.append(el('span', 'due', [open && `${open} da fare`, n && `${n} file`].filter(Boolean).join(' · ') || 'Niente da fare'));
-    b.append(icon('right'));
-    b.onclick = () => { inside = f.id; part = f.id === F.NONE ? 'file' : 'todo'; render(); scrollTo(0, 0); };
-    li.append(b);
-    return li;
-  };
   const tree = F.tree(folders);
   $('dossier-tree').replaceChildren(...tree.filter((f) => !f.parent).map((f) => {
     const ul = el('ul');
-    ul.append(item(f), ...tree.filter((s) => s.parent === f.id).map(item));
+    ul.append(folderItem(f), ...tree.filter((s) => s.parent === f.id).map(folderItem));
     return ul;
   }));
   // I file dei todo senza dossier non devono perdersi.
   if (F.filesIn(files, todos, folders, F.NONE).length) {
     const ul = el('ul');
-    ul.append(item({ id: F.NONE, name: 'Senza relazione' }));
+    ul.append(folderItem({ id: F.NONE, name: 'Senza relazione' }));
     $('dossier-tree').append(ul);
   }
   $('no-dossier').hidden = folders.length > 0;
@@ -389,6 +391,7 @@ function renderDossier() {
   if (cwdIn !== inside) sift.clear();
   cwdIn = inside;
   renderSift(list, part === 'file' || none);
+  renderSubs(top);
   renderDir();
   if (checkedFor !== inside) checkOriginals();
   renderCheck(list);
@@ -409,6 +412,28 @@ function renderDossier() {
     $('d-list').append(e);
   }
 }
+// Le sottorelazioni, in cima alla pagina di quella principale. Se sono tante se ne vedono 4, per non spingere giù todo e file.
+function renderSubs(top) {
+  const subs = top && !marks && !(part === 'file' && cwd) ? F.tree(folders).filter((f) => f.parent === top.id) : [], all = allSubs === inside || subs.length <= 5;
+  $('d-newsub').hidden = !top;
+  $('d-subs').hidden = !subs.length;
+  $('d-subs-list').replaceChildren(...(all ? subs : subs.slice(0, 4)).map(folderItem));
+  $('d-subs-all').hidden = all;
+  $('d-subs-all').textContent = `Mostra tutte (${subs.length})`;
+  const up_ = upFrom();
+  $('d-back-text').textContent = up_ ? up_.name : 'Tutte le relazioni';
+}
+$('d-subs-all').onclick = () => { const n = $('d-subs-list').children.length; allSubs = inside; render(); $('d-subs-list').children[n].firstChild.focus(); };
+const upFrom = () => folders.find((f) => f.id === cameFrom && f.id === folders.find((x) => x.id === inside)?.parent);
+$('d-newsub').onclick = () => {
+  const up_ = folders.find((f) => f.id === inside);
+  askName({ title: 'Nuova sottorelazione', label: `Nome, in ${up_.name}`, value: '', go: 'Crea', run: (name) => {
+    if (F.same(folders, name, up_.id)) return `In ${up_.name} c’è già "${name}".`;
+    allSubs = up_.id; // così si vede subito, anche se sono tante
+    saveFolder({ id: crypto.randomUUID(), name, parent: up_.id, person: null });
+    toast(`Creata la sottorelazione "${name}"`);
+  } });
+};
 /* Cartelle dei file: esistono solo nell'app, senza legami con quelle degli originali (vedi folders.js). */
 let cwd = null, cwdIn = null; // cartella aperta, e in quale relazione
 const dirsOf = (rel) => folders.find((f) => f.id === rel)?.dirs ?? [];
@@ -552,7 +577,7 @@ function askWhere(o) {
 }
 
 for (const p of ['todo', 'file']) $(`p-${p}`).onclick = () => { part = p; render(); };
-$('d-back').onclick = () => { inside = null; render(); scrollTo(0, 0); };
+$('d-back').onclick = () => { inside = upFrom()?.id ?? null; cameFrom = null; render(); scrollTo(0, 0); };
 
 /* ---------- rubrica ---------- */
 const personOf = (f) => people.find((p) => p.id === f?.person) ?? null;
@@ -596,7 +621,7 @@ function openPerson(p = null) {
   $('p-rel-list').replaceChildren(...folders.filter((f) => p && f.person === p.id).map((f) => {
     const b = el('button', 'chip', F.pathOf(folders, f.id));
     b.type = 'button';
-    b.onclick = () => { person.close(); view = 'dossier'; area = 'rel'; inside = f.id; part = 'todo'; render(); scrollTo(0, 0); };
+    b.onclick = () => { person.close(); view = 'dossier'; area = 'rel'; cameFrom = null; inside = f.id; part = 'todo'; render(); scrollTo(0, 0); };
     return b;
   }));
   $('p-delete').hidden = !p;

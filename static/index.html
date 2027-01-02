@@ -119,9 +119,14 @@
 </div>
 </div>
 <div id="dossier-one" hidden>
-  <button id="d-back" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg>Tutte le relazioni</button>
+  <button id="d-back" class="text back" type="button"><svg aria-hidden="true"><use href="#i-left"/></svg><span id="d-back-text">Tutte le relazioni</span></button>
   <button id="d-banner" type="button" aria-label="Vedi la copertina" hidden><img id="d-banner-img" alt=""></button>
-  <div class="pair"><button id="d-person" class="chip" type="button"></button><button id="d-color" class="chip" type="button">Colore</button><button id="d-cover" class="chip" type="button">Copertina</button></div>
+  <div class="pair"><button id="d-person" class="chip" type="button"></button><button id="d-color" class="chip" type="button">Colore</button><button id="d-cover" class="chip" type="button">Copertina</button><button id="d-newsub" class="chip" type="button">Nuova sottorelazione</button></div>
+  <div id="d-subs" hidden>
+    <h2>Sottorelazioni</h2>
+    <ul id="d-subs-list"></ul>
+    <button id="d-subs-all" class="text" type="button"></button>
+  </div>
   <div id="d-parts" class="segments" role="group" aria-label="Parti della relazione">
     <button id="p-todo" type="button"></button>
     <button id="p-file" type="button"></button>

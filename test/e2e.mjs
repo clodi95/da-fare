@@ -104,6 +104,17 @@ assert.equal(await p.textContent('.open-folder >> nth=0'), 'Abitazione2 da fare'
 await p.click('[aria-label="Elimina Abitazione"]'); await p.click('.sure'); await p.waitForFunction(() => document.querySelectorAll('#folder-list li').length === 1);
 await p.click('#close-folders'); await tab('todo'); assert.equal(await p.locator('.path').count(), 0); await p.waitForSelector('.title:text-is("Pagare la bolletta")');
 await p.click('[aria-label^="Completa: Chiamare l’idraulico"]'); console.log('ok dossier');
+// sottorelazioni dalla pagina della relazione: si creano, si aprono, e Indietro torna a quella principale
+{ const subs = p.locator('#d-subs-list li'), make = async (n) => { await p.click('#d-newsub'); await p.fill('#mk-name', n); await p.click('#mk-go'); };
+  await tab('dossier'); await p.click('#manage-folders'); await p.fill('#folder-name', 'Orto'); await p.click('#folder-form .primary'); await p.waitForSelector('#folder-list input[aria-label$=Orto]'); await p.click('#close-folders');
+  await p.click('.open-folder:has-text("Orto")'); assert.equal(await p.isVisible('#d-subs'), false); await make('Semi'); await p.waitForSelector('#d-subs-list .open-folder:has-text("Semi")'); assert.equal(await p.textContent('#heading'), 'Orto');
+  await make('semi'); await p.waitForSelector('#mk-error:text("In Orto c’è già")'); await p.fill('#mk-name', 'Attrezzi'); await p.click('#mk-go'); await p.waitForFunction(() => document.querySelectorAll('#d-subs-list li').length === 2); await p.waitForTimeout(300); await shot('sottorelazioni');
+  await p.click('#p-file'); await subs.first().locator('button').click(); assert.equal(await p.textContent('#heading'), 'Orto › Attrezzi'); assert.equal(await p.getAttribute('#p-file', 'aria-pressed'), 'true'); assert.equal(await p.isVisible('#d-newsub'), false); assert.equal(await p.isVisible('#d-subs'), false); assert.equal(await p.textContent('#d-back'), 'Orto');
+  await p.click('#d-back'); assert.equal(await p.textContent('#heading'), 'Orto'); assert.equal(await p.textContent('#d-back'), 'Tutte le relazioni');
+  for (const n of ['A', 'B', 'C', 'D']) { await make(n); await p.waitForSelector(`#d-subs-list .title:text-is("${n}")`); } assert.equal(await subs.count(), 6);
+  await p.reload(); await tab('dossier'); await p.click('.open-folder:has-text("Orto")'); assert.equal(await subs.count(), 4); await p.click('#d-subs-all:text-is("Mostra tutte (6)")'); assert.equal(await subs.count(), 6);
+  await p.click('#d-back'); await p.click('.sub .open-folder:has-text("Semi")'); assert.equal(await p.textContent('#d-back'), 'Tutte le relazioni'); await p.click('#d-back'); assert.equal(await p.textContent('#heading'), 'Relazioni');
+  await p.click('#manage-folders'); await p.click('#folder-list li:has(input[aria-label$=Orto]) .danger'); await p.click('.sure'); await p.waitForSelector('#folder-list input[aria-label$=Orto]', { state: 'detached' }); await p.click('#close-folders'); await tab('todo'); console.log('ok sottorelazioni'); }
 // file: allegati a un todo, restano nel dossier quando il todo è eliminato
 const nPin = await p.locator('.row').count();
 await tab('dossier'); await p.click('#manage-folders'); await p.fill('#folder-name', 'Auto'); await p.click('#folder-form .primary'); await p.waitForSelector('#folder-list input[aria-label$=Auto]'); await p.click('#close-folders');

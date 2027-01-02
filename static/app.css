@@ -287,6 +287,9 @@ fieldset > .field { margin-top: .5rem; }
 a.chip { color: var(--ink); }
 #p-new-rel { padding-left: 0; }
 #d-add { margin-top: 1rem; }
+#d-subs { margin-bottom: 1rem; }
+#d-subs h2 { margin: 1rem .25rem .5rem; font-size: 1rem; color: var(--soft); }
+#d-subs li + li { border-top: 1px solid var(--line); }
 .sea-page { display: grid; gap: 1rem; }
 #s-more > .field { margin-top: .75rem; }
 .sea-dir { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 56px; padding: 0; text-align: left; }
