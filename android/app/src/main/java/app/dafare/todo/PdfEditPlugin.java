@@ -6,12 +6,14 @@ import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.FileProvider;
+import androidx.core.content.pm.PackageInfoCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -28,10 +30,21 @@ public class PdfEditPlugin extends Plugin {
 
     static final String APP = "app.dafare.pdf";
 
-    /** installed: c'è, ed è firmata con la stessa chiave di questa app. */
+    /** installed: c'è, ed è firmata con la stessa chiave di questa app. code e version: quella installata. */
     @PluginMethod
     public void state(PluginCall call) {
-        call.resolve(new JSObject().put("installed", installed(getContext())));
+        call.resolve(about(getContext()));
+    }
+
+    static JSObject about(Context c) {
+        JSObject out = new JSObject().put("installed", installed(c));
+        try {
+            PackageInfo p = c.getPackageManager().getPackageInfo(APP, 0);
+            if (out.optBoolean("installed")) out.put("code", PackageInfoCompat.getLongVersionCode(p)).put("version", p.versionName);
+        } catch (PackageManager.NameNotFoundException e) {
+            // Non c'è: lo dice già installed.
+        }
+        return out;
     }
 
     static boolean installed(Context c) {

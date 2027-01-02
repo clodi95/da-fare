@@ -5,6 +5,7 @@ const PdfEdit = registerPlugin('PdfEdit'); // PdfEditPlugin.java, dall'APK 1.26
 export const APK = 'https://raw.githubusercontent.com/clodi95/da-fare/gh-pages/app/da-fare-pdf.apk';
 export const isPdf = ({ name = '', type = '' }) => type === 'application/pdf' || /\.pdf$/i.test(name);
 export const available = () => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('PdfEdit');
+export const about = () => PdfEdit.state(); // { installed, code?, version? }: gli ultimi due dall'APK 1.27
 export const installed = async () => (await PdfEdit.state()).installed;
 
 const read = async (uri, name) => new File([await (await fetch(Capacitor.convertFileSrc(uri))).blob()], name, { type: 'application/pdf' });
