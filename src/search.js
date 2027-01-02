@@ -53,7 +53,7 @@ export const active = (q, f) => !!(q.all.length || q.not.length || q.like.length
 const extOf = (name) => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i + 1) : ''; };
 const wordStart = (s, i) => i === 0 || !/[\p{L}\p{N}]/u.test(s[i - 1]);
 
-// f: { kind, lib, from, to (secondi), min, max (byte), visible (niente file nascosti), sort: '' | 'time' | 'size' | 'name' | 'tag',
+// f: { kind, lib, from, to (secondi), min, max (byte), visible (niente file nascosti), sort: '' | 'time' | 'size' | 'name' | 'path' | 'tag',
 // tag: un tag, '*' (almeno uno) o '-' (nessuno), tagsOf: da libreria + percorso ai tag }. Conta tutto, restituisce i primi `limit`.
 export function search(libs, q, f = {}, limit = 100) {
   const found = [], keys = [], kind = KINDS[f.kind]?.[1], dirsOnly = f.kind === 'dir';
@@ -106,7 +106,11 @@ export function search(libs, q, f = {}, limit = 100) {
   const name = ([lib, i]) => { const l = lib.hay.slice(lib.hat[i], lib.hat[i + 1] - 1); return l.slice(l.lastIndexOf('/') + 1); };
   let top;
   if (f.sort === 'tag') top = found.map((x) => [tagsOf(...x).join(', '), name(x), x]).sort((a, b) => !a[0] - !b[0] || a[0].localeCompare(b[0], 'it', { numeric: true }) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)).slice(0, limit).map((x) => x[2]);
-  else if (f.sort === 'name') top = found.map((x) => [name(x), x]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, limit).map((x) => x[1]);
+  else if (f.sort === 'path') {
+    // Cartella per cartella, con i numeri in ordine (2 prima di 10): confrontare testi già pronti è molto più svelto.
+    const way = ([lib, i]) => (plain(lib.name) + lib.hay.slice(lib.hat[i], lib.hat[i + 1] - 1)).replaceAll('/', '\x01').replace(/\d+/g, (n) => n.padStart(12, '0'));
+    top = found.map((x) => [way(x), x]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, limit).map((x) => x[1]);
+  } else if (f.sort === 'name') top = found.map((x) => [name(x), x]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, limit).map((x) => x[1]);
   else {
     let min = -Infinity;
     if (found.length > limit) min = Float64Array.from(keys).sort()[found.length - limit];

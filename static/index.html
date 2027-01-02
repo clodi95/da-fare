@@ -42,6 +42,9 @@
   <p id="subtitle"><span id="summary"></span><span id="count" hidden></span></p>
 </header>
 
+<div id="queue-home">
+  <button id="queue" type="button" hidden><span id="queue-title"></span><span id="queue-text" class="due"></span><progress id="queue-bar" aria-label="Avanzamento"></progress></button>
+</div>
 <main>
 <div id="v-todo">
   <div id="notice" hidden>
@@ -470,7 +473,7 @@
             <label class="field"><span>Modificato dal</span><input id="q-from" type="date"></label>
             <label class="field"><span>Fino al</span><input id="q-to" type="date"></label>
             <label class="field"><span>Dimensione</span><select id="q-size"><option value="">Qualsiasi</option><option value="a">Fino a 1 MB</option><option value="b">Da 1 a 10 MB</option><option value="c">Da 10 a 50 MB</option><option value="d">Oltre 50 MB</option></select></label>
-            <label class="field"><span>Ordine</span><select id="q-sort"><option value="">Più pertinenti</option><option value="time">Più recenti</option><option value="size">Più grandi</option><option value="name">Nome</option><option value="tag">Tag</option></select></label>
+            <label class="field"><span>Ordine</span><select id="q-sort"><option value="">Più pertinenti</option><option value="time">Più recenti</option><option value="size">Più grandi</option><option value="name">Nome</option><option value="path">Nome (percorso completo)</option><option value="tag">Tag</option></select></label>
             <label class="field"><span>Tag</span><select id="q-tag"></select></label>
           </div>
           <p class="small">Puoi scrivere anche "frase esatta", -parola da escludere, *.pdf, est:pdf,docx oppure #tag.</p>
@@ -612,13 +615,18 @@
     <div class="both-acts"><button id="both-only" class="primary" type="submit">Solo la copia qui</button><button id="both-yes" class="chip" type="button">Anche l'originale</button><button id="both-no" class="text" type="button">Annulla</button></div>
   </form>
 </dialog>
+<dialog id="jobs" aria-labelledby="jobs-title">
+  <h2 id="jobs-title" tabindex="-1">Operazioni sui file</h2>
+  <p id="jobs-none">Nessuna operazione.</p>
+  <ul id="jobs-list" class="plain-list"></ul>
+  <p id="jobs-note" class="small"></p>
+  <div class="actions"><button id="jobs-stop" class="chip" type="button">Ferma tutto</button><button id="jobs-clear" class="chip" type="button">Pulisci l'elenco</button><button id="jobs-end" class="primary" type="button">Chiudi</button></div>
+</dialog>
 <dialog id="sync" aria-labelledby="sync-title">
   <form id="sync-form" novalidate>
     <h2 id="sync-title" tabindex="-1"></h2>
     <p id="sync-text"></p>
     <ul id="sync-list" class="plain-list"></ul>
-    <p id="sync-busy" class="small" role="status"></p>
-    <p id="sync-error" class="error" role="alert" hidden></p>
     <div class="both-acts"><button id="sync-go" class="primary" type="submit"></button><button id="sync-skip" class="chip" type="button"></button><button id="sync-later" class="text" type="button">Più tardi</button></div>
   </form>
 </dialog>

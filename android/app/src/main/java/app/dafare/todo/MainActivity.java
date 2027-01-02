@@ -24,6 +24,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(DeviceFilesPlugin.class);
         registerPlugin(VideoPlugin.class);
         registerPlugin(PdfEditPlugin.class);
+        registerPlugin(ImgEditPlugin.class);
+        registerPlugin(FileWorkPlugin.class);
         try {
             UpdatePlugin.updates = WebUpdate.of(getApplicationContext());
             File web = UpdatePlugin.updates.choose();

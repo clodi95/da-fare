@@ -28,6 +28,7 @@ import { zoomable } from './zoom.js';
 import * as E from './embed.js';
 import * as W from './note.js';
 import * as Y from './sync.js';
+import * as J from './queue.js';
 import * as PDF from './pdfedit.js';
 import { decode } from './text.js';
 import * as T from './tags.js';
@@ -969,13 +970,13 @@ $('m-name').onclick = () => {
   const list = marked();
   openRename(list.map((f) => ({ key: f.id, dir: '', name: f.name, time: f.addedAt })), {
     text: 'Cambia il nome delle copie nell’app.', also: alsoText(list, 'Rinomina'), max: 60, see: $('m-grid'), date: 'La data è quella in cui il file è stato aggiunto.',
-    run: async (pairs, tick) => {
-      const both = $('bulk-both').checked, origins = both ? pairs.filter((p) => p.name !== p.item.name).map((p) => ({ p, o: originalOf(list.find((f) => f.id === p.item.key)) })).filter((x) => x.o) : [];
+    job: () => $('bulk-both').checked && `Rinomino ${files_(list.length)} e gli originali`,
+    run: async (pairs, tick, both_) => {
+      const origins = both_ ? pairs.filter((p) => p.name !== p.item.name).map((p) => ({ p, o: originalOf(list.find((f) => f.id === p.item.key)) })).filter((x) => x.o) : [];
       let undo = null, bad = [];
       if (origins.length) {
-        const ok = await renameOriginals(origins.map(({ p, o }) => ({ item: { key: o.repo + o.path, dir: o.repo + o.dir, name: o.name, source: o.source }, name: A.cleanName(stem(p.name) + extension(o.name), 200) })).filter((x, i, all) => x.name !== x.item.name && all.findIndex((y) => y.item.key === x.item.key) === i), tick,
+        await renameOriginals(origins.map(({ p, o }) => ({ item: { key: o.repo + o.path, dir: o.repo + o.dir, name: o.name, source: o.source }, name: A.cleanName(stem(p.name) + extension(o.name), 200) })).filter((x, i, all) => x.name !== x.item.name && all.findIndex((y) => y.item.key === x.item.key) === i), tick,
           (backs, no) => { bad = no; if (backs.length) undo = () => renameOriginals(backs, () => true, (_, e) => { if (e.length) toast(`Originali: ${originalText(e[0])}`); }); });
-        if (ok === false) bad = [null];
       }
       const names = new Map(pairs.map((p) => [p.item.key, p.name])), n = pairs.filter((p) => p.name !== p.item.name).length;
       const back = changeFiles(list, (f) => ({ ...f, name: names.get(f.id) ?? f.name }));
@@ -1017,17 +1018,16 @@ $('m-del').onclick = () => {
   const list = marked();
   openBulk({
     title: `Eliminare ${files_(list.length)}?`, text: `Si eliminano le copie nell’app.${list.some((f) => f.todo && byId(f.todo)) ? ' Quelli attaccati a un todo spariscono anche da lì.' : ''}`,
-    names: list.map((f) => f.name), go: 'Elimina', late: true, see: $('m-grid'), also: alsoText(list, 'Elimina'),
-    run: async (tick) => {
+    names: list.map((f) => f.name), go: 'Elimina', late: true, see: $('m-grid'), also: alsoText(list, 'Elimina'), job: () => $('bulk-both').checked && `Elimino ${files_(list.length)} e gli originali`,
+    run: async (tick, both_) => {
       let out = list, undos = [], bad = [];
-      const origins = $('bulk-both').checked ? [...new Map(list.map(originalOf).filter(Boolean).map((o) => [o.repo + o.path, o])).values()] : [];
+      const origins = both_ ? [...new Map(list.map(originalOf).filter(Boolean).map((o) => [o.repo + o.path, o])).values()] : [];
       if (origins.length) { // prima gli originali: se uno non si elimina, la sua copia resta
-        const ok = await manyOriginals(async () => {
+        await manyOriginals(async () => {
           const r = await removeOriginals(origins, tick), gone_ = new Set(r.done.map((o) => o.repo + o.path)), all = new Set(origins.map((o) => o.repo + o.path));
           ({ backs: undos, bad } = r);
           out = list.filter((f) => !f.src || !all.has(f.src.repo + f.src.path) || gone_.has(f.src.repo + f.src.path));
-        });
-        if (ok === false) return toast('Sto già modificando altri originali. Riprova tra poco.');
+        }, tick);
       }
       const backs = out.map((f) => deleteFile(f, false));
       serial(async () => render());
@@ -1317,7 +1317,12 @@ let embedAt = 0, embedding = false, embedWhy = null, embedWait = 0;
 function embedSoon(ms = 2500) { clearTimeout(embedAt); if (inFiles()) embedAt = setTimeout(() => embedAll().catch(console.warn), ms); }
 async function embedAll() {
   if (embedding || !inFiles()) return;
-  if (note || changing || tagger.open) return embedSoon(3000);
+  if (note || changing || tagger.open || queueOf.busy) return embedSoon(3000);
+  if (!embedList().length) return embedRun(async () => true);
+  await addJob('Scrivo i tag nei file', embedRun).over;
+}
+async function embedRun(tick) {
+  if (embedding) return;
   embedding = true;
   embedWhy = null;
   const tried = new Set();
@@ -1325,6 +1330,7 @@ async function embedAll() {
   try {
     for (let x; (x = embedList().find((i) => !tried.has(i.key ?? i.id)));) {
       if (note || changing || !inFiles()) break;
+      if (!(await tick(tried.size, tried.size + embedList().filter((i) => !tried.has(i.key ?? i.id)).length, x.key ? Y.leafOf(x.key) : files.find((f) => f.id === x.id)?.name))) break;
       tried.add(x.key ?? x.id);
       drawEmbed(tried.size);
       try { await (x.key ? embedOriginal(x.key) : embedCopy(x.id)); done++; } catch (e) {
@@ -1382,7 +1388,7 @@ async function embedOriginal(key) {
     if (twin || how === 'same') known.add(f.id);
   }
   let error = null, after = null;
-  const free = await manyOriginals(async () => {
+  await manyOriginals(async () => {
     try {
       if (phone) after = await D.write(p, await A.toCache(made, A.cleanName(name)), x, true);
       else {
@@ -1397,7 +1403,6 @@ async function embedOriginal(key) {
       if (was) picked.set(key, pickOf(at, p, fresh));
     } catch (e) { error = e; }
   });
-  if (free === false) no('busy');
   if (error) throw error;
   await serial(async () => {
     for (const f of files.filter((c) => known.has(c.id))) {
@@ -1565,10 +1570,9 @@ $('both-yes').onclick = async () => {
   $('both-error').hidden = true;
   $('both-busy').textContent = 'Cambio l’originale…';
   let undo = null, error = null;
-  const ok = await manyOriginals(async () => { try { undo = await j.original(); } catch (e) { console.warn(e); error = e; } });
+  await manyOriginals(async () => { try { undo = await j.original(); } catch (e) { console.warn(e); error = e; } });
   $('both-busy').textContent = '';
   for (const b of ['only', 'yes', 'no']) $(`both-${b}`).disabled = false;
-  if (ok === false) return fail('Sto già modificando altri originali. Riprova tra poco.');
   if (error) return fail(`${originalText(error)} ${j.kept ?? 'La copia non è cambiata.'}`);
   both.close();
   j.copy(undo ?? (() => {}));
@@ -1722,12 +1726,14 @@ function differs(f) {
   }
   return box;
 }
-async function updateCopies(list) {
+const updateCopies = (list) => addJob(`Aggiorno ${list.length === 1 ? '1 copia' : `${list.length} copie`}`, (tick) => refreshCopies(list, tick));
+async function refreshCopies(list, tick) {
   const todo = list.filter((f) => !updating.has(f.id)), backs = [], bad = [];
   for (const f of todo) updating.add(f.id);
   render();
-  for (const f of todo) {
+  for (const [i, f] of todo.entries()) {
     const c = checks.get(f.id);
+    if (!(await tick(i, todo.length, f.name))) { for (const x of todo.slice(i)) updating.delete(x.id); break; }
     try {
       if (c?.kind !== 'changed') continue;
       if (c.x.size > S.maxSize({ encrypted: !!libOf(f.src.repo)?.encrypted }, A.MAX)) throw Object.assign(new Error('grande'), { big: true });
@@ -1753,7 +1759,9 @@ async function updateCopies(list) {
   }
   render();
   const why = bad.length && (bad[0].big || bad[0] instanceof RangeError ? 'L’originale ora è troppo grande.' : seaText(bad[0]));
-  toast([backs.length && (backs.length === 1 ? 'Copia aggiornata' : `${backs.length} copie aggiornate`), bad.length && `${files_(bad.length)} no. ${why}`].filter(Boolean).join('. ') || 'Niente da aggiornare', backs.length && (() => { for (const b of backs) b(); }));
+  const text = [backs.length && (backs.length === 1 ? 'Copia aggiornata' : `${backs.length} copie aggiornate`), bad.length && `${files_(bad.length)} no. ${why}`].filter(Boolean).join('. ') || 'Niente da aggiornare', undo = backs.length ? () => { for (const b of backs) b(); } : undefined;
+  toast(text, undo);
+  return { text, bad: bad.length };
 }
 
 /* ---------- cartelle sincronizzate (il confronto è in sync.js) ---------- */
@@ -1946,12 +1954,12 @@ async function sendLink(at, keys, tick) {
     const out = new Set(list().filter((x) => x.k === 'del' || x.k === 'rmdir').map((x) => x.rel));
     return [...there.dirs].every((r) => !r.startsWith(o.rel) || out.has(r)) && [...there.files].every(([r, x]) => !r.startsWith(o.rel) || (out.has(r) && same(base[r], x)));
   };
-  const ok = await manyOriginals(async () => {
+  await manyOriginals(async () => {
     if (!phone) stale = true;
     for (;;) {
       const ops = list().filter((o) => (keys.has(o.key) || keys.has(o.in)) && !failed.has(o.key)), { base } = rootNow(at).link;
       let o = ops[0];
-      if (!o || !tick(`${Math.min(n + 1, total)} di ${total}…`)) break;
+      if (!o || !(await tick(Math.min(n, total), total, opName(at, o)))) break;
       if (o.in && !failed.has(o.in)) { const top = ops.find((x) => x.key === o.in); if (top && whole(top, base)) o = top; }
       try { await run[o.k](o, base); n++; } catch (e) {
         console.warn(e);
@@ -1960,8 +1968,7 @@ async function sendLink(at, keys, tick) {
         if (hopeless(e) || e.code === 'SEA_FULL' || e.code === 'FULL') break;
       }
     }
-  });
-  if (ok === false) bad.push(Object.assign(new Error('busy'), { code: 'BUSY' }));
+  }, tick);
   return { n, bad, stay };
 }
 
@@ -2017,12 +2024,12 @@ async function takeLink(at, keys, tick) {
     rrmdir: (o) => edit((k, dirs) => { delete k.base[o.rel]; if (!dirs.some((d) => d.parent === o.id) && !relFiles(at.rel).some((f) => f.dir === o.id)) return dirs.filter((d) => d.id !== o.id); }),
   };
   const one = async (o) => { try { await run[o.k](o); n++; } catch (e) { console.warn(e); bad.push(e); } };
-  const stop = () => !rootNow(at) || bad.some((e) => hopeless(e) || e.name === 'QuotaExceededError') || !tick(`${Math.min(n + 1, ops.length)} di ${ops.length}…`);
+  const stop = async (o) => !rootNow(at) || bad.some((e) => hopeless(e) || e.name === 'QuotaExceededError') || !(await tick(Math.min(n, ops.length), ops.length, opName(at, o)));
   const slow = ops.filter((o) => o.k === 'radd' || o.k === 'rupd');
   for (const r of new Set(slow.map((o) => Y.upOf(o.rel)))) await dirFor(r);
-  for (const o of ops.filter((x) => x.k === 'rdir' || x.k === 'rmv')) { if (stop()) break; await one(o); }
-  await Promise.all(Array.from({ length: 3 }, async () => { for (let o; !stop() && (o = slow.shift());) await one(o); }));
-  for (const o of ops.filter((x) => x.k === 'rdel' || x.k === 'rrmdir')) { if (stop()) break; await one(o); }
+  for (const o of ops.filter((x) => x.k === 'rdir' || x.k === 'rmv')) { if (await stop(o)) break; await one(o); }
+  await Promise.all(Array.from({ length: 3 }, async () => { for (let o; (o = slow.shift()) && !(await stop(o));) await one(o); }));
+  for (const o of ops.filter((x) => x.k === 'rdel' || x.k === 'rrmdir')) { if (await stop(o)) break; await one(o); }
   return { n, bad, backs };
 }
 
@@ -2043,17 +2050,10 @@ function openSync(at, way) {
   if (!root || syncBox.open) return;
   syncJob = { at, way, off: new Set() };
   drawSync();
-  $('sync-error').hidden = true;
-  $('sync-busy').textContent = '';
-  syncLock(false);
+  countSync();
   syncBox.showModal();
   syncBox.scrollTop = 0;
   $('sync-title').focus();
-}
-function syncLock(on) {
-  for (const x of syncBox.querySelectorAll('input, #sync-go, #sync-skip')) x.disabled = on;
-  $('sync-later').textContent = on ? 'Ferma' : 'Più tardi';
-  if (!on) countSync();
 }
 const syncOps = () => { const root = rootNow(syncJob.at); return root ? linkState(syncJob.at.rel, root)[syncJob.way === 'push' ? 'mine' : 'news'] : []; };
 const syncPicked = () => syncOps().filter((o) => !syncJob.off.has(o.key));
@@ -2078,31 +2078,32 @@ function drawSync() {
     return li;
   }), ...(ops.length > 300 ? [el('li', 'due', `e altre ${ops.length - 300} voci, comprese nella scelta`)] : []));
 }
-async function runSync(keys) {
-  const { at, way } = syncJob, mine = syncJob, root = rootNow(at), fail = (t) => { $('sync-error').textContent = t; $('sync-error').hidden = false; };
-  if (linking) return fail('Sto già allineando un’altra cartella. Riprova tra poco.');
-  linking = true;
-  syncLock(true);
-  $('sync-error').hidden = true;
-  const tick = (t) => { if (syncJob === mine) $('sync-busy').textContent = t; return syncJob === mine; };
-  tick(way === 'push' ? 'Controllo com’è adesso…' : 'Comincio…');
-  let r;
-  try { r = await (way === 'push' ? sendLink : takeLink)(at, keys, tick); } catch (e) { console.warn(e); r = { n: 0, bad: [e] }; }
-  await queue;
-  linking = false;
-  asked.delete(at.id); // quello che resta è già stato visto
+const opName = (at, o) => (o.rel !== undefined ? Y.leafOf(o.rel) : (files.find((x) => x.id === o.id) ?? dirsOf(at.rel).find((x) => x.id === o.id))?.name);
+const lined = new Set(); // cartelle che aspettano in coda
+function runSync(at, way, keys) {
+  const root = rootNow(at);
+  syncBox.close();
+  lined.add(at.id);
+  addJob(way === 'push' ? `Replico "${root.name}" ${sideName(root.link)}` : `Aggiorno "${root.name}" da ${onPhone(root.link) ? 'telefono' : 'Seafile'}`, async (tick) => {
+    lined.delete(at.id);
+    if (!rootNow(at)) return { text: 'La cartella non è più sincronizzata.' };
+    linking = true;
+    render();
+    let r;
+    try { r = await (way === 'push' ? sendLink : takeLink)(at, keys, tick); } catch (e) { console.warn(e); r = { n: 0, bad: [e] }; }
+    await queue;
+    linking = false;
+    asked.delete(at.id); // quello che resta è già stato visto
+    render();
+    const undo = r.backs?.length ? () => { for (const b of r.backs) b(); serial(async () => render()); } : undefined;
+    const text = r.bad.length ? `${r.n ? `${r.n === 1 ? '1 voce fatta' : `${r.n} voci fatte`}, ${r.bad.length} no. ` : ''}${linkError(r.bad[0])}`
+      : r.n ? (way === 'push' ? `Replicato ${sideName(root.link)}${r.stay ? '. Una cartella resta di là, perché contiene altro' : ''}` : `"${root.name}" aggiornata`) : 'Niente da cambiare';
+    toast(text, undo);
+    return { text, bad: r.bad.length, retry: r.bad.length ? () => openSync(at, way) : undefined };
+  }).over.then(() => { if (lined.delete(at.id)) render(); });
   render();
-  const open_ = syncJob === mine;
-  if (open_) { $('sync-busy').textContent = ''; }
-  const said = r.n ? (way === 'push' ? `Replicato ${sideName(root.link)}${r.stay ? '. Una cartella resta di là, perché contiene altro' : ''}` : `"${root.name}" aggiornata`) : 'Niente da cambiare';
-  if (!r.bad.length) { if (open_) syncBox.close(); return toast(said, r.backs?.length ? () => { for (const b of r.backs) b(); serial(async () => render()); } : undefined); }
-  const why = `${r.n ? `${r.n === 1 ? '1 voce fatta' : `${r.n} voci fatte`}, ${r.bad.length} no. ` : ''}${r.bad[0]?.code === 'BUSY' ? 'Sto già modificando altri originali. Riprova tra poco.' : linkError(r.bad[0])}`;
-  if (!open_ || !rootNow(at)) return toast(why);
-  drawSync();
-  syncLock(false);
-  fail(why);
 }
-$('sync-form').onsubmit = (e) => { e.preventDefault(); if (!$('sync-go').disabled) runSync(new Set(syncPicked().map((o) => o.key))); };
+$('sync-form').onsubmit = (e) => { e.preventDefault(); if (!$('sync-go').disabled) runSync(syncJob.at, syncJob.way, new Set(syncPicked().map((o) => o.key))); };
 $('sync-skip').onclick = async () => {
   const { at, way } = syncJob, ops = syncPicked(), all = linkState(at.rel, rootNow(at)), keys = new Set(ops.map((o) => o.key));
   syncBox.close();
@@ -2111,7 +2112,7 @@ $('sync-skip').onclick = async () => {
   toast(way === 'push' ? 'Cambiato solo qui' : 'Ignorate: la cartella qui resta così');
 };
 $('sync-later').onclick = () => syncBox.close();
-syncBox.onclose = () => { syncJob = null; render(); }; // a metà lavoro: si ferma dopo la voce in corso
+syncBox.onclose = () => { syncJob = null; render(); };
 
 // Dopo ogni modifica fatta qui si chiede se replicarla, appena si chiudono le altre finestre.
 const asked = new Map();
@@ -2128,7 +2129,7 @@ function watchLinks() {
 function askLink(at) {
   clearTimeout(askAt);
   askAt = setTimeout(() => {
-    if (topDialog() || linking) return askLink(at);
+    if (topDialog() || linking || lined.has(at.id)) return askLink(at);
     const root = rootNow(at);
     if (root && linkState(at.rel, root).mine.length) openSync(at, 'push');
   }, 350);
@@ -2146,16 +2147,16 @@ function renderLink() {
   $('d-link').hidden = !root || !!marks;
   $('d-sync').hidden = !!root || !inside || inside === F.NONE;
   if (!root) return;
-  const at = { rel: inside, id: root.id }, s = sides.get(root.id), { news, mine } = linkState(inside, root), lost = s?.error?.code === 'gone', skipped = Object.values(root.link.base).filter((e) => !e.i).length + root.link.solo.length, top = root.id === cwd;
+  const at = { rel: inside, id: root.id }, s = sides.get(root.id), { news, mine } = linkState(inside, root), lost = s?.error?.code === 'gone', skipped = Object.values(root.link.base).filter((e) => !e.i).length + root.link.solo.length, top = root.id === cwd, waits = linking || lined.has(root.id);
   $('link-where').textContent = `Sincronizzata con ${linkWhere(root.link)}`;
-  $('link-state').textContent = s?.busy ? 'Controllo…' : s?.error ? linkError(s.error) : [linkNews(inside, root) || (s?.at ? 'Nessuna novità' : ''), s?.at && `controllata alle ${new Date(s.at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`].filter(Boolean).join(', ');
-  $('link-pull').hidden = !news.length;
+  $('link-state').textContent = waits ? 'La sto allineando…' : s?.busy ? 'Controllo…' : s?.error ? linkError(s.error) : [linkNews(inside, root) || (s?.at ? 'Nessuna novità' : ''), s?.at && `controllata alle ${new Date(s.at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`].filter(Boolean).join(', ');
+  $('link-pull').hidden = !news.length || waits;
   $('link-pull').textContent = `Vedi le novità (${news.length})`;
   $('link-pull').onclick = () => openSync(at, 'pull');
-  $('link-push').hidden = !mine.length;
+  $('link-push').hidden = !mine.length || waits;
   $('link-push').textContent = `Da replicare (${mine.length})`;
   $('link-push').onclick = () => openSync(at, 'push');
-  $('link-check').disabled = !!s?.busy;
+  $('link-check').disabled = !!s?.busy || waits;
   $('link-check').onclick = () => lookThere(at);
   $('link-find').hidden = !lost || !top;
   $('link-find').onclick = () => openDest(`Dove si trova "${root.name}"?`, 'Ricollega', async ({ at: to, dir }) => {
@@ -2290,7 +2291,7 @@ $('grid-name').onclick = () => fromGrid('rename');
 $('grid-del').onclick = () => fromGrid('remove');
 
 /* ---------- finestra delle azioni in massa ---------- */
-// job: { title, text, part: rules | where, names, go, late, run(tick) }. tick(testo) risponde false se ci si è fermati.
+// job: { title, text, part: rules | where, names, go, late, run(tick, anche gli originali), job() -> titolo, se è un lavoro da mettere in coda }
 const bulk = $('bulk');
 let job = null;
 function openBulk(j) {
@@ -2324,12 +2325,13 @@ function bulkList(rows) {
 $('bulk-form').onsubmit = async (e) => {
   e.preventDefault();
   if ($('bulk-go').disabled) return;
-  const mine = job;
+  const mine = job, title = mine.job?.(), both_ = $('bulk-both').checked;
+  if (title) { bulk.close(); return void addJob(title, (tick) => mine.run(tick, both_)); } // un lavoro lungo va in coda
   $('bulk-go').disabled = true;
   $('bulk-no').textContent = 'Ferma';
   for (const x of bulk.querySelectorAll('input, select')) x.disabled = true;
   try {
-    await mine.run((text) => { if (job === mine) $('bulk-busy').textContent = text; return job === mine; });
+    await mine.run(async () => job === mine, both_);
   } finally {
     for (const x of bulk.querySelectorAll('input, select')) x.disabled = false;
     if (job === mine) bulk.close();
@@ -2362,7 +2364,7 @@ function openRename(items, o) {
       $('bulk-rules').oninput = draw;
       draw();
     },
-    run: (tick) => o.run(pairs, tick),
+    job: o.job, run: (tick, both_) => o.run(pairs, tick, both_),
   });
 }
 
@@ -2642,14 +2644,14 @@ function peekTransfer(src, move) {
   if (p.repo === D.ID && !D.state.move) return peekDid('Per spostare e copiare i file del telefono serve l’APK 1.19.');
   const did = (text, undo) => { seaDid(text, undo); if (peek.open) peekDid(text, undo); };
   did('');
-  openDest(`${move ? 'Sposta' : 'Copia'} 1 file`, move ? 'Sposta qui' : 'Copia qui', (to, tick) => manyOriginals(async () => {
-    if (!tick(`${move ? 'Sposto' : 'Copio'} ${p.name} (${A.fmtSize(p.size)})`)) return;
+  openDest(`${move ? 'Sposta' : 'Copia'} 1 file`, move ? 'Sposta qui' : 'Copia qui', (to) => { addJob(`${move ? 'Sposto' : 'Copio'} ${p.name} in ${placeText(to.at, to.dir)}`, (tick) => manyOriginals(async () => {
+    if (!(await tick(0, 1, A.fmtSize(p.size)))) return;
     const was = picked.get(key), at = peekList.indexOf(src);
     let r;
-    try { r = await transferOne(p, to, move); } catch (e) { console.warn(e); return did(originalText(e)); }
-    if (!r) return did('Il file era già lì.');
+    try { r = await transferOne(p, to, move); } catch (e) { console.warn(e); did(originalText(e)); return { text: originalText(e), bad: 1 }; }
+    if (!r) { did('Il file era già lì.'); return { text: 'Il file era già lì.' }; }
     gridPicks?.delete(`${to.at.id}${to.dir}${r.name}`); // la griglia resta sui file scelti
-    const text = `${move ? 'Spostato' : 'Copiato'} in ${placeText(to.at, to.dir)}: ${r.name}`, undo = r.undo && (() => manyOriginals(async () => {
+    const text = `${move ? 'Spostato' : 'Copiato'} in ${placeText(to.at, to.dir)}: ${r.name}`, undo = r.undo && once(() => manyOriginals(async () => {
       did('');
       $('peek-note').textContent = $('sea-busy').textContent = 'Torno indietro…';
       let end = 'Tutto come prima.';
@@ -2658,9 +2660,11 @@ function peekTransfer(src, move) {
       if ($('peek-note').textContent === 'Torno indietro…') $('peek-note').textContent = '';
       did(end);
     }));
-    if (move) outOfPeek(src);
+    if (move && peek.open) outOfPeek(src);
     did(text, undo);
-  }));
+    if (!sea.open && !peek.open) toast(text, undo || undefined);
+    return { text, undo };
+  }, tick)); });
 }
 $('peek-share').onclick = async () => {
   const src = peekList[peekAt], p = src.origin?.pick(), note = $('peek-note'), before = note.textContent, wait = 'Preparo il file…';
@@ -2715,16 +2719,25 @@ $('peek-rename').onsubmit = (e) => {
 /* Originali sul telefono e su Seafile. origin: { where, trash, ready(), rename(nome), remove() -> annulla | null, moved(nome) } */
 const ORIGINAL_ERRORS = { NEWER: 'L’originale è cambiato dopo che l’hai copiato, quindi non lo sovrascrivo.', denied: 'Su Seafile non hai il permesso di modificare questo file.', EXISTS: 'Lì c’è già un file con questo nome.', GONE: 'Il file non c’è più: forse è stato spostato o eliminato.', DENIED: 'Android non permette di modificare questo file.', FAILED: 'Non riesco a modificare questo file.', FULL_DIR: 'La cartella non è vuota.', NO_DIR: 'La cartella di arrivo non c’è più.', FULL: 'Nella cartella di arrivo non c’è abbastanza spazio.', SEA_FULL: 'Su Seafile non c’è abbastanza spazio.', CUT: 'La copia si è interrotta. L’originale è rimasto al suo posto.', SEA_DENIED: 'Su Seafile non hai il permesso di scrivere in questa cartella.', SERVER: 'Il server non ha accettato il file.' };
 const originalText = (e) => ORIGINAL_ERRORS[e?.code] ?? (e?.code ? seaText(e) : ORIGINAL_ERRORS.FAILED);
-let changing = false; // una modifica alla volta
+let changing = false, holding = null, idle = Promise.resolve(), freed = () => {}; // una modifica alla volta. holding: la sta facendo un lavoro in coda, che tra un file e l'altro lascia passare le altre (urgent)
+const urgent = [];
+const take_ = () => { changing = true; idle = new Promise((r) => { freed = r; }); };
+const leave_ = () => { changing = false; freed(); };
+const squeeze = (fn) => new Promise((ok, no) => { urgent.push(async () => { try { ok(await fn()); } catch (e) { no(e); } }); });
+const letPass = async () => { while (urgent.length) await urgent.shift()(); };
 async function original(src, text, fn) {
-  if (changing) return;
+  if (changing && !holding) return;
   if (!src.origin.ready()) return void ($('peek-note').textContent = 'Per modificare i file del telefono serve l’APK 1.17.');
-  changing = true;
-  $('peek-note').textContent = text;
-  try { await fn(); } catch (e) {
-    console.warn(e);
-    if (peek.open) $('peek-note').textContent = originalText(e); else toast(originalText(e));
-  } finally { changing = false; }
+  const go = async () => {
+    $('peek-note').textContent = text;
+    try { await fn(); } catch (e) {
+      console.warn(e);
+      if (peek.open) $('peek-note').textContent = originalText(e); else toast(originalText(e));
+    }
+  };
+  if (holding) { $('peek-note').textContent = 'Lo faccio appena finisce il file in corso…'; await squeeze(go); return redrawSea(true); }
+  take_();
+  try { await go(); } finally { leave_(); }
 }
 function renameOriginal(src, base) {
   const ext = extension(src.name), name = A.cleanName(base + ext, 200);
@@ -3478,6 +3491,112 @@ function toast(text, undo) {
   toastTimer = setTimeout(() => { $('toast').hidden = true; }, undo ? 6000 : 3000);
 }
 
+/* ---------- coda delle operazioni sui file (vedi queue.js) ---------- */
+const jobsBox = $('jobs'), Work = registerPlugin('FileWork'), canShow = isNative && Capacitor.isPluginAvailable('FileWork');
+let flushed = 0;
+const queueOf = J.makeQueue({
+  changed: () => drawQueue(),
+  // Tra un file e l'altro passano le modifiche chieste nel frattempo, e ogni tanto si aggiornano gli elenchi.
+  between: async () => {
+    if (holding) await letPass();
+    if (holding && Date.now() - flushed > 4000) { flushed = Date.now(); D.flush(); redrawSea(true); }
+  },
+});
+function addJob(title, run) { return queueOf.add({ title, run }); }
+// Com'è andata un'operazione sugli originali: nella finestra "Aggiungi file" se è aperta, se no in basso.
+const once = (fn) => { const f = () => { if (f.used) return; f.used = true; fn(); }; return f; }; // Annulla è sia nel messaggio sia nell'elenco
+function told(text, bad, undo) {
+  if (!text) return {};
+  if (undo) undo = once(undo);
+  if (sea.open) seaDid(text, undo); else toast(text, undo || undefined);
+  return { text, bad: bad.length, undo: undo || undefined };
+}
+let showAt = 0, hideAt = 0, batchStart = 0, lastWork = '', seenBad = true;
+function drawQueue() {
+  const { now, busy, jobs } = queueOf, bar = $('queue'), rest = jobs.filter((j) => j.state === 'wait').length, bad = jobs.some((j) => j.state === 'bad' || j.state === 'lost');
+  // Per non perdere il conto se l'app viene chiusa a metà.
+  if (busy) localStorage.setItem('coda', JSON.stringify(jobs.filter((j) => j.state === 'run' || j.state === 'wait').map((j) => ({ title: j.title, done: j.done, total: j.total })))); else localStorage.removeItem('coda');
+  if (busy) {
+    clearTimeout(hideAt);
+    hideAt = 0;
+    seenBad = false;
+    if (!batchStart) { batchStart = Date.now(); showAt = setTimeout(() => { if (queueOf.busy) { bar.hidden = false; drawQueue(); } }, 500); }
+  } else if (batchStart) {
+    clearTimeout(showAt);
+    batchStart = 0;
+    if (!bad) { if (bar.hidden) seenBad = true; else hideAt = setTimeout(() => { bar.hidden = true; }, 3000); } else bar.hidden = false;
+  }
+  if (!busy && bar.hidden && bad && !seenBad) bar.hidden = false;
+  const host = sea.open ? $('sea-form') : $('queue-home');
+  if (bar.parentNode !== host) host.prepend(bar);
+  const part_ = now && J.share(now), n = rest + 1;
+  $('queue-title').textContent = now ? now.title : busy ? 'Comincio…' : bad ? 'Qualche operazione non è riuscita' : 'Operazioni finite';
+  $('queue-text').textContent = now ? [now.stop ? 'Mi fermo dopo questo file' : now.total > 1 ? `${Math.min(now.done + 1, now.total)} di ${now.total}` : '', now.text, n > 1 && `${n} operazioni in corso`].filter(Boolean).join(' · ') : bad ? 'Tocca per vedere quali' : '';
+  setBar($('queue-bar'), now, part_);
+  $('queue-bar').hidden = !busy;
+  if (jobsBox.open) drawJobs();
+  tellPhone(now, n, rest);
+}
+function setBar(node, job, part_) { if (part_ === null || !job) node.removeAttribute('value'); else node.value = part_; }
+// La notifica fissa. Si aggiorna al massimo due volte al secondo, come chiede Android.
+let workAt = 0, workSoon = 0, askedWork = false;
+function tellPhone(now, n) {
+  if (!canShow) return;
+  clearTimeout(workSoon);
+  if (!queueOf.busy) {
+    if (lastWork) { lastWork = ''; const done = queueOf.jobs.filter((j) => j.state !== 'wait'), last = done.at(-1); Work.end(document.hidden && last ? { title: last.state === 'bad' ? 'Operazioni finite, con qualche problema' : 'Operazioni finite', text: last.end || last.title } : {}).catch(console.warn); }
+    return;
+  }
+  if (!now) return;
+  const wait = Math.max(lastWork ? 500 - (Date.now() - workAt) : 700 - (Date.now() - batchStart), 0);
+  if (wait) { workSoon = setTimeout(() => tellPhone(queueOf.now, queueOf.jobs.filter((j) => j.state === 'wait').length + 1), wait); return; }
+  const o = { title: now.title, text: $('queue-text').textContent, done: now.total > 1 ? now.done : 0, total: now.total > 1 ? now.total : 0 }, key = JSON.stringify(o);
+  if (key === lastWork) return;
+  lastWork = key;
+  workAt = Date.now();
+  Work.show(o).catch(console.warn);
+  // Senza permesso il lavoro va avanti lo stesso, ma la notifica non si vede. Si chiede una volta sola.
+  if (!askedWork && !document.hidden) { askedWork = true; native.state().then((s) => s === 'prompt' && ensurePermission()).then((ok) => { if (ok) lastWork = ' '; }).catch(console.warn); }
+}
+if (canShow) Work.addListener('stop', () => stopAll());
+const stopAll = () => { for (const j of [...queueOf.jobs]) if (j.state === 'wait' || j.state === 'run') queueOf.stop(j); };
+function drawJobs() {
+  const { jobs, busy } = queueOf, live = jobs.filter((j) => j.state === 'run' || j.state === 'wait'), old = jobs.filter((j) => !live.includes(j)).reverse(), WHAT = { wait: 'In attesa', done: 'Finita', stopped: 'Fermata', bad: 'Non riuscita del tutto', lost: 'Interrotta' };
+  const keep = jobsBox.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  $('jobs-list').replaceChildren(...[...live, ...old].map((j) => {
+    const li = el('li'), t = el('div', 'pick-text'), chip = (key, text, act) => { const b = el('button', 'chip', text); b.type = 'button'; b.dataset.key = `${key}${j.id}`; b.onclick = act; li.append(b); };
+    const line = j.state === 'run' ? [j.stop ? 'Mi fermo dopo questo file' : j.total > 1 ? `${Math.min(j.done + 1, j.total)} di ${j.total}` : 'In corso', j.text] : [WHAT[j.state], j.end];
+    t.append(el('span', '', j.title), el('span', j.state === 'bad' || j.state === 'lost' ? 'due late' : 'due', line.filter(Boolean).join(' · ')));
+    li.append(t);
+    if (j.state === 'run') { const p = el('progress'); setBar(p, j, J.share(j)); p.setAttribute('aria-label', 'Avanzamento'); t.append(p); if (!j.stop) chip('f', 'Ferma', () => queueOf.stop(j)); }
+    if (j.state === 'wait') chip('t', 'Togli', () => queueOf.stop(j));
+    // Annulla e Riprova valgono una volta sola.
+    if (j.retry) chip('r', 'Riprova', () => { const again = j.retry; j.retry = j.undo = undefined; drawJobs(); jobsBox.close(); again(); });
+    else if (j.undo && !j.undo.used && j === old[0]) chip('u', 'Annulla', () => { const back = j.undo; j.undo = undefined; drawJobs(); back(); });
+    return li;
+  }));
+  if (keep) jobsBox.querySelector(`[data-key="${keep}"]`)?.focus();
+  $('jobs-none').hidden = jobs.length > 0;
+  $('jobs-stop').hidden = live.length < 2;
+  $('jobs-clear').hidden = !old.length;
+  $('jobs-note').textContent = !busy ? '' : canShow ? 'Puoi uscire dall’app: le operazioni vanno avanti e le vedi tra le notifiche. Se la chiudi dalle app recenti si fermano.' : 'Tieni l’app aperta finché non hanno finito.';
+}
+$('queue').onclick = () => { seenBad = true; drawJobs(); jobsBox.showModal(); $('jobs-title').focus(); };
+$('jobs-stop').onclick = stopAll;
+$('jobs-clear').onclick = () => queueOf.clear();
+$('jobs-end').onclick = () => jobsBox.close();
+jobsBox.onclick = (e) => { if (e.target === jobsBox) jobsBox.close(); };
+jobsBox.onclose = () => { if (!queueOf.busy) $('queue').hidden = true; };
+// All'avvio: quello che era in corso quando l'app si è chiusa.
+function lostJobs() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem('coda')) ?? []; } catch { /* rovinata */ }
+  if (!Array.isArray(list) || !list.length) return;
+  seenBad = false;
+  for (const j of list.slice(0, 30)) queueOf.note({ title: String(j.title), state: 'lost', end: j.total > 1 ? `L’app si è chiusa dopo ${j.done} di ${j.total}` : 'L’app si è chiusa prima della fine' });
+}
+addEventListener('beforeunload', (e) => { if (queueOf.busy && !isNative) e.preventDefault(); });
+
 /* ---------- scheda nuovo / modifica ---------- */
 const sheet = $('sheet');
 let steps = [], stepKind = null; // percorso della scheda aperta
@@ -3694,6 +3813,7 @@ function relationSink() {
   };
 }
 async function takeFiles(list, sink, src) { // src: da dove viene, se si sa (vedi origin.js)
+  let n_ = 0;
   for (const file of list) {
     let n;
     try { n = await A.fromFile(file); if (src) { n.meta.src = src; const t = T.of(src.repo + src.path); if (t.length) n.meta.tags = t; const i = T.insideOf(src.repo + src.path); if (i) n.meta.inside = i; } } catch (e) {
@@ -3701,11 +3821,13 @@ async function takeFiles(list, sink, src) { // src: da dove viene, se si sa (ved
       sink.fail(e instanceof RangeError ? `"${A.cleanName(file.name)}" è troppo grande: il massimo è 50 MB.` : 'Non riesco a leggere questo file. Prova con un altro.');
       continue;
     }
-    try { if (!(await sink.add(n))) return; } catch (e) {
+    try { if (!(await sink.add(n))) return { n: n_, stop: true }; n_++; } catch (e) {
       console.error(e);
-      return sink.fail('Non salvato: forse lo spazio è finito.');
+      sink.fail('Non salvato: forse lo spazio è finito.');
+      return { n: n_ };
     }
   }
+  return { n: n_ };
 }
 let sink = null;
 const chooseFiles = (to) => { sink = to; leaving(); $('f-any').click(); };
@@ -3713,7 +3835,13 @@ $('f-any').onchange = () => {
   const list = [...$('f-any').files], to = sink;
   $('f-any').value = '';
   if (list.length && sea.open) sea.close();
-  if (to) adding = adding.then(() => takeFiles(list, to));
+  if (!to) return;
+  const job = addJob(`Aggiungo ${files_(list.length)}${to.where ? ` ${to.where}` : ' al todo'}`, async (tick) => {
+    let n = 0;
+    for (const [i, f] of list.entries()) { if (!(await tick(i, list.length, f.name))) break; const r = await takeFiles([f], to); if (r.stop) break; n += r.n; }
+    return { text: n === 1 ? '1 file aggiunto' : `${n} file aggiunti`, bad: n < list.length ? list.length - n : 0 };
+  });
+  if (!to.where) adding = adding.then(() => job.over);
 };
 $('add-file').onclick = () => openSea(sheetSink());
 $('d-file').onclick = () => openSea(relationSink());
@@ -3747,6 +3875,7 @@ function openSea(to) {
   path = '/';
   shownList = [];
   sea.showModal();
+  drawQueue();
   K.warm();
   if (S.account()) X.load();
   if (D.available) D.refresh();
@@ -4018,16 +4147,22 @@ function redrawSea(folder) {
 }
 // Molte modifiche agli originali: elenchi e indice si aggiornano una volta sola, alla fine.
 let quiet = false, stale = false;
-async function manyOriginals(fn) {
-  if (changing) return false;
-  changing = quiet = true;
+// tick: se lo fa un lavoro in coda. Risponde con il risultato di fn.
+async function manyOriginals(fn, tick) {
+  if (holding && !tick) return squeeze(fn);
+  while (changing) await idle;
+  take_();
+  quiet = true;
   stale = false;
-  try { await D.batch(fn); } finally {
-    changing = quiet = false;
+  holding = tick ?? null;
+  let r;
+  try { await D.batch(async () => { try { r = await fn(); } finally { holding = null; await letPass(); } }); } finally {
+    quiet = false;
+    leave_();
     if (stale) resync();
     redrawSea(stale || !T.empty());
   }
-  return true;
+  return r;
 }
 const seaDid = (text, undo) => {
   $('sea-did').hidden = !text;
@@ -4045,13 +4180,13 @@ function oldApk(list) {
 }
 // pairs: { item: { key, dir, name, source }, name }. Risponde con quelli fatti, pronti per tornare indietro.
 async function renameOriginals(pairs, tick, done) {
-  return manyOriginals(async () => {
+  await manyOriginals(async () => {
     const todo = R.steps(pairs), now = new Map(pairs.map((p) => [p.item.key, { ...p.item, old: p.item.name }])), bad = new Map(), temps = new Set();
     let n = 0;
     for (const s of todo) {
       const x = now.get(s.key);
       if (bad.has(s.key)) continue;
-      if (!tick(`Rinomino ${++n} di ${todo.length}: ${x.name}`) && !temps.size) break;
+      if (!(await tick(n++, todo.length, x.name)) && !temps.size) break;
       try {
         x.name = await x.source.origin.rename(s.to);
         x.source = x.source.origin.moved(x.name);
@@ -4064,7 +4199,7 @@ async function renameOriginals(pairs, tick, done) {
       }
     }
     done([...now.values()].filter((x) => x.name !== x.old).map((x) => ({ item: { key: x.key, dir: x.dir, name: x.name, source: x.source }, name: x.old })), [...bad.values()]);
-  });
+  }, tick);
 }
 $('sea-name').onclick = () => {
   const list = pickedList();
@@ -4074,17 +4209,23 @@ $('sea-name').onclick = () => {
   openRename(list.map((p) => ({ key: `${p.repo}${p.path}`, dir: `${p.repo}${p.path.slice(0, p.path.lastIndexOf('/') + 1)}`, name: p.name, time: p.time && p.time * 1000, source: p.source })), {
     text: 'Cambia il nome degli originali.', max: 200, see: $('sea-grid'), date: 'La data è quella dell’ultima modifica del file.',
     taken: (dir) => (dir.startsWith(D.ID) ? D.folder(dir.slice(D.ID.length)).map((x) => x.name) : dir === at ? here : []),
-    run: (pairs, tick) => renameOriginals(pairs, tick, (back, bad) => seaDid(outcome('Rinominati', back.length, bad), back.length && (() => {
-      $('sea-busy').textContent = 'Rimetto i nomi di prima…';
-      renameOriginals(back, () => true, (again, no) => { $('sea-busy').textContent = ''; seaDid(no.length ? outcome('Ripristinati', again.length, no) : 'Nomi di prima ripristinati.'); });
-    }))),
+    job: () => `Rinomino ${files_(list.length)}`,
+    run: async (pairs, tick) => {
+      let end;
+      await renameOriginals(pairs, tick, (back, bad) => { end = told(outcome('Rinominati', back.length, bad), bad, back.length && (() => addJob('Rimetto i nomi di prima', async (t) => {
+        let r;
+        await renameOriginals(back, t, (again, no) => { r = told(no.length ? outcome('Ripristinati', again.length, no) : 'Nomi di prima ripristinati.', no); });
+        return r;
+      }))); });
+      return end;
+    },
   });
 };
 // list: { repo, name, source }. Risponde { done: quelli eliminati, backs: come ripristinarli, bad: errori }.
 async function removeOriginals(list, tick) {
   const heads = new Map(), done = [], backs = [], bad = [];
   for (const [i, p] of list.entries()) {
-    if (!tick(`Elimino ${i + 1} di ${list.length}: ${p.name}`)) break;
+    if (!(await tick(i, list.length, p.name))) break;
     try {
       if (p.repo !== D.ID && !heads.has(p.repo)) heads.set(p.repo, (await S.about(p.repo)).head);
       const back = await p.source.origin.remove(heads.get(p.repo));
@@ -4111,19 +4252,19 @@ $('sea-del').onclick = () => {
       server && 'Quelli su Seafile spariscono anche dagli altri dispositivi e per chi condivide la libreria. Restano nel cestino della libreria.',
       'Le copie già aggiunte all’app restano.'].filter(Boolean).join(' '),
     names: list.map((p) => p.name), go: 'Elimina gli originali', late: true, see: $('sea-grid'),
-    run: (tick) => manyOriginals(async () => {
-      const { done, backs, bad } = await removeOriginals(list, tick), n = done.length;
-      seaDid(outcome('Eliminati', n, bad), backs.length && (() => manyOriginals(async () => {
+    job: () => `Elimino ${list.length === 1 ? '1 originale' : `${list.length} originali`}`,
+    run: async (tick) => {
+      const { done, backs, bad } = await manyOriginals(() => removeOriginals(list, tick), tick), n = done.length;
+      return told(outcome('Eliminati', n, bad), bad, backs.length && (() => addJob(`Ripristino ${files_(backs.length)}`, (t) => manyOriginals(async () => {
         const no = [];
         let ok = 0;
         for (const b of backs) {
-          $('sea-busy').textContent = `Ripristino ${ok + no.length + 1} di ${backs.length}…`;
+          if (!(await t(ok + no.length, backs.length))) break;
           try { await b(); ok++; } catch (e) { console.warn(e); no.push(e); if (hopeless(e)) break; }
         }
-        $('sea-busy').textContent = '';
-        seaDid(outcome('Ripristinati', ok, no));
-      })));
-    }),
+        return told(outcome('Ripristinati', ok, no), no);
+      }, t))));
+    },
   });
 };
 let gridPicks = null;
@@ -4198,37 +4339,42 @@ function startTransfer(move) {
   if (list.some((p) => p.repo === D.ID) && !D.state.move) return seaError('Per spostare e copiare i file del telefono serve l’APK 1.19.');
   seaDid('');
   seaError('');
-  openDest(`${move ? 'Sposta' : 'Copia'} ${files_(list.length)}`, move ? 'Sposta qui' : 'Copia qui', (to, tick) => manyOriginals(async () => {
-    const undos = [], bad = [];
+  openDest(`${move ? 'Sposta' : 'Copia'} ${files_(list.length)}`, move ? 'Sposta qui' : 'Copia qui', (to) => { transferJob(list, to, move); });
+}
+const transferJob = (list, to, move) => {
+  for (const p of list) picked.delete(`${p.repo}${p.path}`);
+  browseKeep();
+  countSea();
+  return addJob(`${move ? 'Sposto' : 'Copio'} ${files_(list.length)} in ${placeText(to.at, to.dir)}`, (tick) => manyOriginals(async () => {
+    const undos = [], bad = [], left = [];
     let n = 0, same = 0;
     for (const [i, p] of list.entries()) {
-      if (!tick(`${move ? 'Sposto' : 'Copio'} ${i + 1} di ${list.length}: ${p.name} (${A.fmtSize(p.size)})`)) break;
+      if (!(await tick(i, list.length, `${p.name} (${A.fmtSize(p.size)})`))) break;
       try {
         const r = await transferOne(p, to, move);
-        picked.delete(`${p.repo}${p.path}`);
         if (!r) { same++; continue; }
         n++;
         undos.push(r.undo);
       } catch (e) {
         console.warn(e);
         bad.push(e);
-        if (hopeless(e) || e?.code === 'FULL') break;
+        left.push(p);
+        if (hopeless(e) || e?.code === 'FULL') { left.push(...list.slice(i + 1)); break; }
       }
     }
     browseKeep();
     const text = n || bad.length ? `${outcome(move ? 'Spostati' : 'Copiati', n, bad)} In ${placeText(to.at, to.dir)}.` : same ? 'I file erano già lì.' : '';
-    seaDid(text, n && undos.every(Boolean) && (() => manyOriginals(async () => {
+    return { ...told(text, bad, n && undos.every(Boolean) && (() => addJob(`Rimetto a posto ${files_(n)}`, (t) => manyOriginals(async () => {
       const no = [];
       let ok = 0;
       for (const u of undos.toReversed()) {
-        $('sea-busy').textContent = `Torno indietro: ${ok + no.length + 1} di ${undos.length}…`;
+        if (!(await t(ok + no.length, undos.length))) break;
         try { await u(); ok++; } catch (e) { console.warn(e); no.push(e); if (hopeless(e)) break; }
       }
-      $('sea-busy').textContent = '';
-      seaDid(no.length ? outcome('Annullati', ok, no) : 'Tutto come prima.');
-    })));
-  }));
-}
+      return told(no.length ? outcome('Annullati', ok, no) : 'Tutto come prima.', no);
+    }, t)))), retry: left.length ? () => transferJob(left, to, move) : undefined };
+  }, tick));
+};
 $('sea-move').onclick = () => startTransfer(true);
 $('sea-copy').onclick = () => startTransfer(false);
 
@@ -4501,7 +4647,7 @@ $('q-more').addEventListener('toggle', renderTagFilter);
 let sortShown = '';
 function inOrder(list) {
   const by = $('q-sort').value, key = (x) => (repo ? repo.id + path + x.name : D.ID + x.path), name = (a, b) => a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' });
-  const sorts = { name, time: (a, b) => (b.time ?? 0) - (a.time ?? 0), size: (a, b) => (b.size ?? 0) - (a.size ?? 0), tag: T.byTag((x) => T.of(key(x)), name) };
+  const sorts = { name, path: (a, b) => (repo ? name(a, b) : a.path.replaceAll('/', '\x01').localeCompare(b.path.replaceAll('/', '\x01'), 'it', { numeric: true, sensitivity: 'base' })), time: (a, b) => (b.time ?? 0) - (a.time ?? 0), size: (a, b) => (b.size ?? 0) - (a.size ?? 0), tag: T.byTag((x) => T.of(key(x)), name) };
   return [...list].sort((a, b) => !!b.dir - !!a.dir || (a.dir ? name : sorts[by])(a, b));
 }
 const SIZES = { a: { max: 2 ** 20 }, b: { min: 2 ** 20, max: 10 * 2 ** 20 }, c: { min: 10 * 2 ** 20, max: 50 * 2 ** 20 }, d: { min: 50 * 2 ** 20 } };
@@ -4602,29 +4748,40 @@ $('sea-form').onsubmit = async (e) => {
       try { await S.unlock(repo.id, $('s-lock').value); if (live()) browse(at); } catch (err) { if (live()) seaError(seaText(err)); }
     });
   }
-  const to = seaSink, list = addable();
-  seaBusy('', async (live) => {
-    for (const [n, f] of list.entries()) {
-      $('sea-busy').textContent = `${f.repo === D.ID ? 'Copio' : 'Scarico'} ${n + 1} di ${list.length}: ${f.name}`;
+  const list = addable(), to = seaSink;
+  for (const f of list) picked.delete(`${f.repo}${f.path}`);
+  sea.close();
+  addOriginals(list, to);
+};
+// Copia nell'app gli originali scelti. Se la scheda del todo intanto si chiude, si ferma.
+function addOriginals(list, to) {
+  const job = addJob(`Aggiungo ${files_(list.length)}${to.where ? ` ${to.where}` : ' al todo'}`, async (tick) => {
+    const left = [];
+    let n = 0, why = null;
+    for (const [i, f] of list.entries()) {
+      if (!(await tick(i, list.length, `${f.name} (${A.fmtSize(f.size)})`))) break;
       try {
-        const file = await readOriginal(f);
-        if (!live()) return;
-        await takeFiles([file], to, originOf(f));
-        picked.delete(`${f.repo}${f.path}`);
-      } catch (err) {
-        console.warn(err);
-        if (live()) { seaError(`"${f.name}": ${seaText(err)}`); countSea(); browseKeep(); }
-        return;
+        const r = await takeFiles([await readOriginal(f)], to, originOf(f));
+        if (r.stop) break;
+        if (r.n) n++; else left.push(f);
+      } catch (e) {
+        console.warn(e);
+        why ??= `"${f.name}": ${f.repo === D.ID && !e.code ? 'non riesco a leggerlo.' : seaText(e)}`;
+        left.push(f);
+        if (hopeless(e)) { left.push(...list.slice(i + 1)); break; }
       }
     }
-    if (live()) sea.close();
+    const text = [n && (n === 1 ? '1 file aggiunto' : `${n} file aggiunti`), left.length && `${files_(left.length)} no. ${why ?? ''}`].filter(Boolean).join('. ');
+    if (why) to.fail(text);
+    return { text, bad: left.length, retry: left.length ? () => addOriginals(left, to) : undefined };
   });
-};
+  if (!to.where) adding = adding.then(() => job.over);
+}
 // Dopo un errore le spunte rispecchiano i file ancora da scaricare.
 const browseKeep = () => { for (const i of $('sea-list').querySelectorAll('input')) i.checked = picked.has(i.dataset.key); };
 $('sea-close').onclick = () => sea.close();
 sea.onclick = (e) => { if (e.target === sea) sea.close(); };
-sea.onclose = () => { seaRun++; $('s-password').value = ''; $('s-lock').value = ''; $('sea-busy').textContent = ''; $('sea-list').replaceChildren(); delete $('sea-list').dataset.found; clearTimeout(typing); };
+sea.onclose = () => { seaRun++; $('s-password').value = ''; $('s-lock').value = ''; $('sea-busy').textContent = ''; $('sea-list').replaceChildren(); delete $('sea-list').dataset.found; clearTimeout(typing); drawQueue(); };
 function renderSeaState() {
   const a = S.account();
   $('sea-state').textContent = a ? `Collegato a ${a.server.replace(/^https?:\/\//, '')}${a.user ? ` come ${a.user}` : ''}.` : 'Collega il tuo server per copiare i suoi file nelle relazioni e nei todo. Le copie restano disponibili anche senza rete.';
@@ -4909,7 +5066,9 @@ async function saveSheet(finish) {
   if (busy) return;
   busy = true;
   try {
+    if (queueOf.busy) sheetError('Salvo appena finiscono di arrivare i file…');
     await adding;
+    sheetError('');
     const rep = readRepeat(), due = readDue() ?? (rep ? M.dueIn(rep.n, rep.unit) : null), pinned = $('f-pin').checked, folder = $('f-folder').value || null;
     const extra = fresh.filter((i) => shots.includes(i.id)), images = [...shots];
     // Rileggo lo stato attuale: nel frattempo una notifica può averlo cambiato.
@@ -4984,6 +5143,7 @@ async function start() {
   await takeArrivals();
   await sendRules().catch(console.warn);
   render();
+  lostJobs();
   sayUpdated();
   navigator.storage?.persist?.();
   if (isNative) {
@@ -5000,7 +5160,7 @@ async function start() {
       } catch (e) { console.warn(e); toast('Le modifiche al PDF non sono arrivate.'); }
     });
     App.addListener('resume', () => { if (sea.open && D.available) D.refresh(); outside = false; reload(); checkUpdate(); });
-    App.addListener('pause', () => { if (!outside && !topDialog()) applyUpdate().catch(console.warn); });
+    App.addListener('pause', () => { if (!outside && !topDialog() && !queueOf.busy) applyUpdate().catch(console.warn); });
     App.addListener('backButton', () =>
       (topDialog() ? topDialog().close() : marks ? $('m-end').click() : view === 'dossier' && inside && part === 'file' && cwd ? dirUp() : view === 'dossier' && inside ? $('d-back').click() : view !== 'todo' ? setView('todo') : App.minimizeApp()));
   } else {
@@ -5009,7 +5169,7 @@ async function start() {
       navigator.serviceWorker.addEventListener('message', reload);
       // Nuova versione scaricata: la mostro subito, se non si sta scrivendo.
       if (navigator.serviceWorker.controller) {
-        navigator.serviceWorker.addEventListener('controllerchange', () => { if (!topDialog()) location.reload(); });
+        navigator.serviceWorker.addEventListener('controllerchange', () => { if (!topDialog() && !queueOf.busy) location.reload(); });
       }
       await navigator.serviceWorker.register('sw.js');
       reg = await navigator.serviceWorker.ready;

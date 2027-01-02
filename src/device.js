@@ -74,6 +74,8 @@ export async function batch(fn) {
     if (dirty) { dirty = false; index(all); listener(); }
   }
 }
+// Durante un lavoro lungo: l'elenco si corregge con quello che è già successo.
+export function flush() { if (batching && dirty) { dirty = false; index(all); listener(); } }
 const inDir = (path, name) => path.slice(0, path.lastIndexOf('/') + 1) + name;
 export async function rename(path, name) {
   const to = inDir(path, name);

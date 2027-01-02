@@ -216,6 +216,8 @@ test('ricerca nei file', () => {
   assert.deepEqual(find('"nota fattura"'), ['nota fattura 2025.docx']); assert.deepEqual(find('"fattura nota"'), []);
   assert.deepEqual(find('fattura -nota -luce', { sort: 'name' }), ['Fattura.pdf', 'rifattura.PDF']);
   assert.deepEqual(find('*.pdf', { sort: 'time' }), ['rifattura.PDF', 'Fattura.pdf']); assert.deepEqual(find('f?ttura.*'), ['Fattura.pdf']); assert.deepEqual(find('*(1)*'), ['foto (1).jpg']);
+  const tree = Q.build('p', 'B', [{ p: '/', n: ['a 10.txt', 'a 2.txt', 'Zeta', 'Zeta 2', 'zeta.txt'], s: [1, 1, -1, -1, 1], m: [1, 2, 3, 4, 5], d: {} }, { p: '/Zeta/', n: ['b.txt'], s: [1], m: [6], d: {} }, { p: '/Zeta 2/', n: ['a.txt'], s: [1], m: [7], d: {} }]);
+  assert.deepEqual(Q.search([tree, other], Q.parse('*.txt'), { sort: 'path' }).items.map((x) => x.lib + x.path), ['m/Fattura luce.txt', 'p/a 2.txt', 'p/a 10.txt', 'p/Zeta/b.txt', 'p/Zeta 2/a.txt', 'p/zeta.txt']); // librerie, cartelle, numeri in ordine
   assert.deepEqual(find('est:docx,gz', { sort: 'size' }), ['archivio.tar.gz', 'nota fattura 2025.docx']);
   assert.deepEqual(find('', { kind: 'dir' }), ['Città']); assert.deepEqual(find('', { kind: 'img' }), ['foto (1).jpg']);
   assert.deepEqual(find('fattura', { lib: 'm' }), ['Fattura luce.txt']); assert.deepEqual(find('fattura', { from: 100, to: 200 }), ['Fattura.pdf']); assert.deepEqual(find('fattura', { min: 1000 }), ['rifattura.PDF']);

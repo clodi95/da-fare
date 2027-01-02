@@ -51,6 +51,9 @@
             </intent-filter>
         </service>
 
+        <!-- Solo mentre si lavora sui file: la notifica con l'avanzamento. -->
+        <service android:name=".FileWorkService" android:exported="false" android:foregroundServiceType="dataSync" />
+
         <receiver android:name=".BootReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -81,6 +84,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Chiesto solo quando si completa la rubrica coi contatti. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- Chiesto solo per un server Seafile nella rete di casa (Android 17). -->

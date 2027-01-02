@@ -35,7 +35,11 @@ public class PdfEditPlugin extends Plugin {
     }
 
     static boolean installed(Context c) {
-        return c.getPackageManager().checkSignatures(c.getPackageName(), APP) == PackageManager.SIGNATURE_MATCH;
+        return installed(c, APP);
+    }
+
+    static boolean installed(Context c, String app) {
+        return c.getPackageManager().checkSignatures(c.getPackageName(), app) == PackageManager.SIGNATURE_MATCH;
     }
 
     /** uri (già nella cache), name, theme, e id da ritrovare nella risposta. -> { id, uri?, extracted: [{ uri, name }] } */
@@ -78,24 +82,25 @@ public class PdfEditPlugin extends Plugin {
         JSObject out = new JSObject();
         JSArray extracted = new JSArray();
         if (code == Activity.RESULT_OK && data != null) {
-            if (data.getData() != null) out.put("uri", copy(c, data.getData(), "modificato.pdf"));
+            if (data.getData() != null) out.put("uri", copy(c, APP, data.getData(), "modificato.pdf"));
             ClipData clip = data.getClipData();
             for (int i = 0; clip != null && i < clip.getItemCount(); i++) {
                 Uri u = clip.getItemAt(i).getUri();
-                if (u != null && !u.equals(data.getData())) extracted.put(new JSObject().put("uri", copy(c, u, "estratto.pdf")).put("name", nameOf(c, u)));
+                if (u != null && !u.equals(data.getData())) extracted.put(new JSObject().put("uri", copy(c, APP, u, "estratto.pdf")).put("name", nameOf(c, u)));
             }
         }
         return out.put("extracted", extracted);
     }
 
-    private static String nameOf(Context c, Uri u) {
+    static String nameOf(Context c, Uri u) {
         try (Cursor q = c.getContentResolver().query(u, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
             return q != null && q.moveToFirst() && q.getString(0) != null ? q.getString(0) : "Pagine estratte.pdf";
         }
     }
 
-    private static String copy(Context c, Uri from, String name) throws IOException {
-        if (!"content".equals(from.getScheme()) || !(APP + ".file").equals(from.getAuthority())) throw new IOException("indirizzo");
+    /** app: l'unica da cui si accetta il file. */
+    static String copy(Context c, String app, Uri from, String name) throws IOException {
+        if (!"content".equals(from.getScheme()) || !(app + ".file").equals(from.getAuthority())) throw new IOException("indirizzo");
         File dir = new File(c.getCacheDir(), "aperti/" + UUID.randomUUID());
         dir.mkdirs();
         File to = new File(dir, name);
