@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Nessun permesso: l'app non può usare la rete e vede solo i file che le si aprono. Le librerie ne chiederebbero. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <!-- La rete serve solo a sapere se c'è un APK nuovo (Update.java). L'app vede solo i file che le si aprono, e non ne manda nessuno. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <application

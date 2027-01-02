@@ -17,17 +17,18 @@ public class HomeActivity extends Activity {
 
     private static final int PICK = 1, MAX = 8;
     private Ui ui;
-    private LinearLayout recent;
+    private LinearLayout recent, update;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         ui = new Ui(this, null);
         recent = ui.column();
+        update = ui.column();
         LinearLayout all = ui.column(
             ui.label("Da fare PDF", 34, ui.ink, true),
-            ui.gap(ui.label("Ruota, ritaglia, riordina, estrai ed elimina pagine, riconosci il testo. I file restano sul telefono.", 17, ui.soft, false), 0, 6, 0, 22),
-            ui.gap(ui.button("Apri un PDF", true, (v) -> pick()), 0, 0, 0, 28), recent);
+            ui.gap(ui.label("Ruota, ritaglia, riordina, annota, estrai ed elimina pagine, riconosci il testo. I file restano sul telefono.", 17, ui.soft, false), 0, 6, 0, 22),
+            ui.gap(ui.button("Apri un PDF", true, (v) -> pick()), 0, 0, 0, 28), recent, ui.gap(update, 0, 20, 0, 0));
         all.setPadding(ui.dp(20), ui.dp(28), ui.dp(20), ui.dp(28));
         ScrollView s = new ScrollView(this);
         s.addView(all);
@@ -39,6 +40,8 @@ public class HomeActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        showUpdate("");
+        Update.look(this, () -> showUpdate(""));
         recent.removeAllViews();
         List<String[]> l = list(this);
         if (l.isEmpty()) return;
@@ -52,6 +55,23 @@ public class HomeActivity extends Activity {
             t.setOnClickListener((v) -> open(Uri.parse(f[0])));
             recent.addView(ui.gap(t, 0, 0, 0, 8));
         }
+    }
+
+    /** La versione installata, e quella nuova se c'è. */
+    private void showUpdate(String said) {
+        String fresh = Update.fresh(this), mine = Update.mine(this).versionName;
+        update.removeAllViews();
+        update.addView(ui.gap(ui.label("Aggiornamenti", 16, ui.soft, true), 4, 0, 0, 8));
+        LinearLayout card = ui.column(ui.label(fresh == null ? "Versione " + mine : "C'è la versione " + fresh, 17, ui.ink, true));
+        String note = !said.isEmpty() ? said : fresh == null ? "" : "Hai la " + mine + ". Si scarica nel browser: poi aprila e installala sopra questa.";
+        if (!note.isEmpty()) card.addView(ui.gap(ui.label(note, 15, ui.soft, false), 0, 4, 0, 0));
+        card.addView(ui.gap(fresh != null ? ui.button("Scarica APK", true, (v) -> Update.download(this)) : ui.button("Cerca aggiornamenti", false, (v) -> {
+            showUpdate("Cerco…");
+            Update.ask(this, (ok) -> showUpdate(!ok ? "Non riesco a controllare. Sei in rete?" : Update.fresh(this) == null ? "È l'ultima." : ""));
+        }), 0, 12, 0, 0));
+        card.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14));
+        card.setBackground(ui.touch(ui.panel, 14));
+        update.addView(card);
     }
 
     private void pick() {

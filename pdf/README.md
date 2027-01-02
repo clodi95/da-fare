@@ -1,7 +1,7 @@
 # Da fare PDF
 
 App Android per modificare i PDF: ruotare, ritagliare, riordinare, estrarre ed eliminare pagine, annotarle (evidenziare, sottolineare, barrare, caselle di testo) e riconoscere il testo delle scansioni (OCR).
-Funziona da sola (anche da "Apri con" e "Condividi") o chiamata da Da fare. Non chiede nessun permesso, nemmeno la rete: l'OCR lavora sul telefono.
+Funziona da sola (anche da "Apri con" e "Condividi") o chiamata da Da fare. L'unico permesso è la rete, e serve solo a sapere se c'è un APK nuovo (`Update`, che legge `app/apk.json` su `gh-pages`): i PDF non escono dal telefono, e anche l'OCR lavora lì.
 
 ## Come è fatta
 

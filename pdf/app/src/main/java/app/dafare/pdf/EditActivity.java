@@ -415,6 +415,17 @@ public class EditActivity extends Activity {
         refresh();
         reportFullyDrawn();
         if (!lifted) readMarks();
+        main.postDelayed(this::news, 800);
+    }
+
+    private View news; // l'avviso di un APK nuovo
+
+    private void news() {
+        if (isDestroyed() || news != null) return;
+        news = Update.bar(this, ui);
+        if (news != null) grid.addView(news, 1); else Update.look(this, () -> {
+            if (Update.fresh(this) != null) news();
+        });
     }
 
     /* ---------- griglia ---------- */
@@ -1136,7 +1147,20 @@ public class EditActivity extends Activity {
         PopupMenu m = new PopupMenu(ui.menu(), v);
         m.getMenu().add(0, 1, 0, guest ? "Salva sul telefono…" : "Salva una copia…");
         m.getMenu().add(0, 2, 0, "Condividi");
+        String fresh = Update.fresh(this), mine = Update.mine(this).versionName;
+        m.getMenu().add(0, 3, 0, fresh == null ? "Cerca aggiornamenti (hai la " + mine + ")" : "Scarica la versione " + fresh);
         m.setOnMenuItemClickListener((i) -> {
+            if (i.getItemId() == 3) {
+                if (fresh != null) Update.download(this); else {
+                    say("Cerco…");
+                    Update.ask(this, (ok) -> {
+                        String now = Update.fresh(this);
+                        if (!ok) say("Non riesco a controllare. Sei in rete?"); else if (now == null) say("Hai già l'ultima versione, la " + mine + "."); else
+                            ui.dialog().setTitle("C'è la versione " + now).setMessage("Si scarica nel browser: poi aprila e installala sopra questa.").setPositiveButton("Scarica APK", (d, x) -> Update.download(this)).setNegativeButton("Non ora", null).show();
+                    });
+                }
+                return true;
+            }
             make(doc.pages, source.name, false, (f) -> {
                 if (i.getItemId() == 1) place(f, guest ? EXTRACT : COPY); else send(f, "application/pdf");
             });
