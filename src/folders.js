@@ -1,4 +1,5 @@
 // Relazioni e sottorelazioni (nate come "dossier"): { id, name, parent, person }, due livelli al massimo. Un todo ne ha uno o nessuno (todo.folder).
+import { clean as cleanLink } from './sync.js';
 const byName = (a, b) => a.name.localeCompare(b.name, 'it', { numeric: true, sensitivity: 'base' });
 
 // Ogni dossier seguito dai suoi subdossier, in ordine alfabetico.
@@ -49,7 +50,7 @@ export const dirTree = (dirs, parent = null, level = 0) => dirsIn(dirs, parent).
 // Da una copia dei dati: solo campi validi, e nessuna cartella dentro se stessa.
 export function cleanDirs(list) {
   const ok = new Map((Array.isArray(list) ? list : []).filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string' && d.name.trim())
-    .map((d) => [d.id.slice(0, 100), { id: d.id.slice(0, 100), name: d.name.trim().slice(0, 60), parent: typeof d.parent === 'string' ? d.parent : null }]));
+    .map((d) => [d.id.slice(0, 100), { id: d.id.slice(0, 100), name: d.name.trim().slice(0, 60), parent: typeof d.parent === 'string' ? d.parent : null, ...(cleanLink(d.link) && { link: cleanLink(d.link) }) }]));
   for (const d of ok.values()) {
     const seen = new Set([d.id]);
     for (let p = d.parent; p; p = ok.get(p).parent) if (seen.has(p) || !ok.has(p)) { d.parent = null; break; } else seen.add(p);

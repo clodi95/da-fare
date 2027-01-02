@@ -7,7 +7,7 @@ import { typeOf } from './seafile.js';
 export const ID = 'telefono', NAME = 'Telefono';
 export const available = Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('DeviceFiles');
 const plugin = available ? registerPlugin('DeviceFiles') : null;
-export const state = { granted: false, ready: false, error: false, edit: false, trash: false, move: false, write: false, hidden: false, looking: false }; // hidden: dall'APK 1.24; // edit: dall'APK 1.17, move: dall'1.19
+export const state = { granted: false, ready: false, error: false, edit: false, trash: false, move: false, write: false, sync: false, hidden: false, looking: false }; // hidden: dall'APK 1.24; // edit: dall'APK 1.17, move: dall'1.19
 let all = [];
 let secret = false; // si mostrano anche i file nascosti
 export const isHidden = (path) => path.includes('/.');
@@ -141,6 +141,42 @@ export async function mkdir(path, name) {
   listener();
   return name;
 }
+// Tutto quello che c'è sotto una cartella, tranne i nascosti, con i percorsi relativi. code: DENIED, FAILED, CARD (scheda SD non inserita), gone.
+export async function under(path) {
+  const no = (code) => { throw Object.assign(new Error(code), { code }); }, names = async (p) => (await plugin.dirs({ path: absolute(p, root), hidden: false })).names;
+  await refresh();
+  if (!state.granted) no('DENIED');
+  if (state.error || !state.ready || !state.move) no('FAILED');
+  if (!mounted(path)) no('CARD');
+  const up = path.slice(0, path.lastIndexOf('/', path.length - 2) + 1);
+  if (path !== '/' && !(up === '/' && path.startsWith('/Scheda SD ')) && !(await names(up)).includes(path.slice(up.length, -1))) no('gone');
+  const out = [], walk = async (p, rel) => {
+    for (const [i, name] of (folders.get(p)?.n ?? []).entries()) { const d = folders.get(p); if (d.s[i] >= 0 && !name.startsWith('.')) out.push({ rel: rel + name, name, dir: false, size: d.s[i], time: d.m[i], id: null }); }
+    for (const name of await names(p)) { if (p === '/' && name === 'Android') continue; out.push({ rel: rel + name, name, dir: true }); await walk(`${p}${name}/`, `${rel}${name}/`); }
+  };
+  await walk(path, '');
+  return out;
+}
+// Dall'APK 1.28: un file nuovo da una copia pronta nella cache, e le cartelle da spostare o togliere (solo se vuote).
+const needSync = () => { if (!state.sync) throw Object.assign(new Error('apk'), { code: 'APK' }); };
+export async function create(dir, name, uri) {
+  needSync();
+  const r = await plugin.create({ dir: absolute(dir, root), name, from: uri }), path = local(r.path);
+  patch((l) => [{ id: -1, size: r.size, time: r.time, path }, ...l]);
+  return { name: nameOf(path), size: r.size, time: r.time };
+}
+export async function moveDir(from, to) {
+  needSync();
+  await plugin.moveDir({ from: absolute(from, root), to: absolute(to, root) });
+  empty.clear();
+  patch((l) => l.map((f) => (f.path.startsWith(from) ? { ...f, path: to + f.path.slice(from.length) } : f)));
+}
+export async function rmdir(path) {
+  needSync();
+  await plugin.rmdir({ path: absolute(path, root) });
+  empty.clear();
+  listener();
+}
 export const exists = (path) => path === '/' || folders.has(path) || (empty.get(path.slice(0, path.lastIndexOf('/', path.length - 2) + 1)) ?? []).includes(path.split('/').at(-2));
 // Per condividere un originale senza copiarlo. Le schede SD restano fuori.
 export const uri = (path) => (path.startsWith('/Scheda SD ') ? null : `file://${absolute(path, root).split('/').map(encodeURIComponent).join('/')}`);
@@ -155,7 +191,7 @@ export const mounted = (path) => !path.startsWith('/Scheda SD ') || folders.has(
 export const refresh = () => (running ??= (async () => {
   try {
     const s = await plugin.state();
-    Object.assign(state, { granted: s.granted, edit: !!s.edit, trash: !!s.trash, move: !!s.move, hidden: !!s.hidden, write: !!s.write });
+    Object.assign(state, { granted: s.granted, edit: !!s.edit, trash: !!s.trash, move: !!s.move, hidden: !!s.hidden, write: !!s.write, sync: !!s.sync });
     if (!state.granted) { lib = token = null; recent = []; folders = new Map(); ids = new Map(); state.ready = false; return listener(); }
     listener();
     if (!lib) { // subito gli ultimi file, poi tutto il resto

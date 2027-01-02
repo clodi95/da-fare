@@ -27,6 +27,7 @@ import { exifIn, shotText, sizeIn } from './exif.js';
 import { zoomable } from './zoom.js';
 import * as E from './embed.js';
 import * as W from './note.js';
+import * as Y from './sync.js';
 import * as PDF from './pdfedit.js';
 import { decode } from './text.js';
 import * as T from './tags.js';
@@ -134,6 +135,7 @@ const colorFolders = () => putFolders(C.missing(folders));
 async function load() {
   [todos, folders, files, people] = await Promise.all([db.all(), db.folders(), db.files(), db.people()]);
   files = files.filter((f) => !f.gone);
+  asked.clear();
   await colorFolders();
   // Le immagini aggiunte prima della 1.13, o riprese da una copia, non sono ancora tra i file.
   const have = new Set(files.map((f) => f.id));
@@ -314,6 +316,7 @@ function render() {
   if (view === 'dossier') renderDossiers();
   if (view === 'calendario') renderCalendar($('calendar'), todos, { el, icon, row, colorOf, refresh: render });
   if (view === 'impostazioni') renderSettings();
+  watchLinks();
 }
 
 /* ---------- sezione Dossier ---------- */
@@ -393,6 +396,8 @@ function renderDossier() {
   renderSift(list, part === 'file' || none);
   renderSubs(top);
   renderDir();
+  renderLink();
+  $('d-person').parentNode.hidden = part === 'file' && !!cwd; // dentro una cartella si parla di quella
   if (checkedFor !== inside) checkOriginals();
   renderCheck(list);
   $('d-add').hidden = (part !== 'file' && !none) || !!marks;
@@ -475,14 +480,16 @@ const changeDirs = (rel, edit) => serial(async () => {
   render();
 });
 // Rimette le cartelle com'erano, senza toccare quelle nate nel frattempo.
-const restoreDirs = (rel, was) => changeDirs(rel, (now) => [...now.map((d) => was.find((w) => w.id === d.id) ?? d), ...was.filter((w) => !now.some((d) => d.id === w.id))]);
+const restoreDirs = (rel, was) => changeDirs(rel, (now) => [...now.map((d) => { const w = was.find((x) => x.id === d.id); return w ? { ...w, ...(d.link && { link: d.link }) } : d; }), ...was.filter((w) => !now.some((d) => d.id === w.id))]);
 function dirRow(d, list) {
   const li = el('li', 'dir'), b = el('button', 'open-dir'), t = el('span', 'file-text'), mark = el('span', 'ext'), ids = F.dirsUnder(dirsOf(inside), d.id), mine = list.filter((f) => ids.has(fileDir(f)));
   const news = mine.filter((f) => checks.get(f.id) && !checks.get(f.id).quiet).length, on = marks ? mine.filter((f) => marks.has(f.id)).length : 0;
   b.type = 'button';
-  mark.append(icon('dossier'));
-  t.append(el('span', 'title', d.name), el('span', 'due', [mine.length ? files_(mine.length) : ids.size > 1 ? 'Nessun file' : 'Vuota', ids.size > 1 && (ids.size === 2 ? '1 cartella' : `${ids.size - 1} cartelle`), on && (on === 1 ? '1 selezionato' : `${on} selezionati`)].filter(Boolean).join(' · ')));
+  const link = linkOf(inside, d.id), solo = !!link?.link.solo.includes(d.id);
+  mark.append(icon(link && !solo ? 'cloud' : 'dossier'));
+  t.append(el('span', 'title', d.name), ...(d.link ? [el('span', 'due', linkWhere(d.link))] : []), el('span', 'due', [solo && 'Solo qui', mine.length ? files_(mine.length) : ids.size > 1 ? 'Nessun file' : 'Vuota', ids.size > 1 && (ids.size === 2 ? '1 cartella' : `${ids.size - 1} cartelle`), on && (on === 1 ? '1 selezionato' : `${on} selezionati`)].filter(Boolean).join(' · ')));
   if (news) t.append(el('span', 'due late', news === 1 ? '1 originale da vedere' : `${news} originali da vedere`));
+  if (d.link && linkNews(inside, d)) t.append(el('span', 'due late', linkNews(inside, d)));
   b.append(mark, t, icon('right'));
   b.onclick = () => openDir(d.id);
   li.append(b);
@@ -515,7 +522,7 @@ $('dir-rename').onclick = () => {
   } });
 };
 $('dir-move').onclick = () => {
-  const rel = inside, dirs = dirsOf(rel), d = dirs.find((x) => x.id === cwd), not = F.dirsUnder(dirs, d.id);
+  const rel = inside, dirs = dirsOf(rel), d = dirs.find((x) => x.id === cwd), mine = F.dirsUnder(dirs, d.id), tied = dirs.some((x) => x.link && mine.has(x.id)), not = new Set([...mine, ...(tied ? dirs.filter((x) => Y.rootOf(dirs, x.id)).map((x) => x.id) : [])]); // una cartella sincronizzata non sta dentro un'altra
   askWhere({ title: `Sposta la cartella "${d.name}"`, text: 'Si sposta con tutto quello che ha dentro, in questa relazione.', rel, dir: d.parent, not, run: (_, dir) => {
     if (dir === d.parent) return;
     changeDirs(rel, (l) => l.map((x) => (x.id === d.id ? { ...x, parent: dir } : x)));
@@ -533,7 +540,7 @@ $('dir-del').onclick = () => {
   if (!list.length && !inner) return keep();
   askBoth({
     title: `Eliminare la cartella "${d.name}"?`, late: true,
-    text: `Dentro ${list.length === 1 && !inner ? 'c’è' : 'ci sono'} ${[list.length && files_(list.length), inner && (inner === 1 ? '1 cartella' : `${inner} cartelle`)].filter(Boolean).join(' e ')}. Se li tieni, passano in ${whereText(rel, d.parent)}. In ogni caso gli originali restano dove sono.${list.some((f) => f.todo && byId(f.todo)) ? ' Se li elimini, quelli attaccati a un todo spariscono anche da lì.' : ''}`,
+    text: `Dentro ${list.length === 1 && !inner ? 'c’è' : 'ci sono'} ${[list.length && files_(list.length), inner && (inner === 1 ? '1 cartella' : `${inner} cartelle`)].filter(Boolean).join(' e ')}. Se li tieni, passano in ${whereText(rel, d.parent)}. ${Y.rootOf(was, d.parent) ? 'Poi ti chiedo se farlo anche nella cartella sincronizzata.' : 'In ogni caso gli originali restano dove sono.'}${list.some((f) => f.todo && byId(f.todo)) ? ' Se li elimini, quelli attaccati a un todo spariscono anche da lì.' : ''}`,
     only: 'Tieni quello che c’è dentro', yes: list.length ? `Elimina anche ${list.length === 1 ? 'il file' : `i ${list.length} file`}` : 'Elimina anche le cartelle dentro', copy: keep,
     other: () => {
       const backs = list.map((f) => deleteFile(f, false));
@@ -907,11 +914,11 @@ function fileRow(f) {
     tick.onchange = () => { if (tick.checked) marks.add(f.id); else marks.delete(f.id); renderMarks(); };
   }
   const main = fileMain(f, [`${A.fmtSize(f.size)} · ${new Date(f.addedAt).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })}`,
-    from && `Dal todo: ${from}`, place && (place !== inside || (sift.size && fileDir(f))) && whereText(place, F.dirOf(f, folders, todos)), f.src && !f.shot && `Originale: ${originText(f)}`], tick);
+    from && `Dal todo: ${from}`, place && (place !== inside || (sift.size && fileDir(f))) && whereText(place, F.dirOf(f, folders, todos)), linkedFile(f) ? linkLine(f, linkedFile(f)) : f.src && !f.shot && `Originale: ${originText(f)}`], tick);
   li.append(main);
   if (!marks) li.append(iconButton('down', `${isNative ? 'Salva o invia' : 'Scarica'}: ${f.name}`, () => sendFile(f)),
   iconButton('trash', `Elimina: ${f.name}`, () => askDelete(f, (undo) => { const back = deleteFile(f); toast(undo ? 'Copia e originale eliminati' : 'File eliminato', () => { back(); undo?.(); }); })));
-  const d = differs(f);
+  const d = linkClash(f) ?? differs(f);
   if (d) li.append(d);
   return li;
 }
@@ -1517,7 +1524,7 @@ function originText(f) {
 // L'originale da modificare insieme alla copia. null se non si conosce, non c'è più o da qui non si può cambiare.
 function originalOf(f) {
   const s = f?.src, phone = s?.repo === D.ID;
-  if (!s || f.shot || sheet.open || checks.get(f.id)?.kind === 'missing' || !(phone ? D.available && D.state.granted && D.state.edit : S.account())) return null;
+  if (!s || f.shot || sheet.open || linkedFile(f) || checks.get(f.id)?.kind === 'missing' || !(phone ? D.available && D.state.granted && D.state.edit : S.account())) return null;
   const cut = s.path.lastIndexOf('/') + 1, name = s.path.slice(cut), now = checks.get(f.id)?.x ?? s, at = phone ? PHONE : { id: s.repo, name: libOf(s.repo)?.name ?? 'Libreria', encrypted: !!libOf(s.repo)?.encrypted };
   return { repo: s.repo, path: s.path, dir: s.path.slice(0, cut), name, source: originalSource(at, s.path, { name, dir: false, size: now.size, time: now.time, id: s.id }) };
 }
@@ -1595,12 +1602,13 @@ function endCheck() {
   checkRun++;
   checks = new Map();
 }
-const withSrc = () => markable().filter((f) => f.src && !f.shot);
+const withSrc = () => markable().filter((f) => f.src && !f.shot && !linkedFile(f)); // le cartelle sincronizzate si controllano intere
 const dirOf = (p) => p.slice(0, p.lastIndexOf('/') + 1);
 async function checkOriginals() {
   const run = ++checkRun, live = () => run === checkRun, list = withSrc(), left = new Map(), next = new Map(), facts = [];
   if (checkedFor !== inside) checks = new Map();
   checkedFor = inside;
+  checkLinks(inside);
   checkState = markable().some((f) => !f.shot) ? { busy: true, left } : null;
   if (!checkState) return;
   const skip = (why, l) => { if (l.length) left.set(why, (left.get(why) ?? 0) + l.length); };
@@ -1746,6 +1754,458 @@ async function updateCopies(list) {
   render();
   const why = bad.length && (bad[0].big || bad[0] instanceof RangeError ? 'L’originale ora è troppo grande.' : seaText(bad[0]));
   toast([backs.length && (backs.length === 1 ? 'Copia aggiornata' : `${backs.length} copie aggiornate`), bad.length && `${files_(bad.length)} no. ${why}`].filter(Boolean).join('. ') || 'Niente da aggiornare', backs.length && (() => { for (const b of backs) b(); }));
+}
+
+/* ---------- cartelle sincronizzate (il confronto è in sync.js) ---------- */
+// at: { rel, id }, la relazione e la cartella legata. Le modifiche nascono sempre da un solo lato; l'altro cambia solo se l'utente dice di sì.
+const relFiles = (rel) => files.filter((f) => F.placeOf(f, todos) === rel);
+const linkOf = (rel, dir) => (rel && dir ? Y.rootOf(dirsOf(rel), dir) : null);
+const linkedFile = (f) => (f ? linkOf(F.placeOf(f, todos), f.dir) : null);
+const rootNow = (at) => dirsOf(at.rel).find((d) => d.id === at.id && d.link);
+const onPhone = (l) => l.repo === D.ID;
+const sideName = (l) => (onPhone(l) ? 'sul telefono' : 'su Seafile');
+const linkWhere = (l) => [...(onPhone(l) ? [D.NAME] : ['Seafile', libOf(l.repo)?.name]), ...l.path.split('/')].filter(Boolean).join(' / ');
+const tooBig = (l) => (x) => x.size > S.maxSize({ encrypted: !!libOf(l.repo)?.encrypted }, A.MAX);
+const safeName = (n) => A.cleanName(n, 120);
+const LINK_ERRORS = { gone: 'La cartella non è più al suo posto. Forse è stata spostata, rinominata o eliminata.', DENIED: 'Manca l’accesso ai file del telefono: si dà da "Aggiungi file".', FAILED: 'Non riesco a leggere i file del telefono.', CARD: 'La scheda SD non c’è.', login: 'Seafile non è collegato. Entra da "Aggiungi file".', password: 'La libreria cifrata è chiusa: aprila da "Aggiungi file".', APK: 'Per creare file e spostare cartelle sul telefono serve l’APK 1.28.0: lo trovi in Impostazioni.', WAIT: 'Prima serve la cartella che lo contiene.', web: 'Le cartelle del telefono si sincronizzano solo nell’app Android.' };
+const linkError = (e) => LINK_ERRORS[e?.code] ?? (e?.name === 'QuotaExceededError' ? 'Lo spazio per l’app è finito.' : originalText(e));
+
+const sides = new Map(), derived = new Map(); // id della cartella legata -> com'è di là { there, busy, error, at, rev }, e il confronto già fatto
+let linking = false; // si sta allineando: una cartella alla volta
+function linkState(rel, root) {
+  const s = sides.get(root.id), had = derived.get(root.id);
+  if (had && had.files === files && had.folders === folders && had.todos === todos && had.there === s?.there && had.rev === s?.rev) return had.out;
+  const mine = relFiles(rel), dirs = dirsOf(rel), out = { clash: new Map(), ops: [], maybe: [], fix: [], big: 0, ...(s?.there && Y.pull(root, dirs, mine, s.there, tooBig(root.link))) };
+  out.push = Y.push(root, dirs, mine).filter((o) => !(o.k === 'upd' && out.clash.has(o.id)));
+  out.news = out.ops.filter((o) => !o.quiet);
+  out.mine = out.push.filter((o) => !o.in);
+  derived.set(root.id, { files, folders, todos, there: s?.there, rev: s?.rev, out });
+  return out;
+}
+// Cambia il legame, e se serve le cartelle (edit le restituisce nuove) e i file, tutto insieme.
+const linkEdit = (at, edit) => serial(async () => {
+  const f = folders.find((x) => x.id === at.rel), d = rootNow(at);
+  if (!d) return;
+  const link = { ...d.link, base: Object.fromEntries(Object.entries(d.link.base).map(([r, e]) => [r, { ...e }])), solo: [...d.link.solo] }, dirs = await edit(link, f.dirs) ?? f.dirs;
+  const next = { ...f, dirs: dirs.map((x) => (x.id === d.id ? { ...x, link } : x)) };
+  await db.putFolder(next);
+  folders = folders.map((x) => (x.id === next.id ? next : x));
+});
+async function readThere(l) {
+  if (onPhone(l) && !D.available) throw Object.assign(new Error('web'), { code: 'web' });
+  if (!onPhone(l) && !S.account()) throw new S.SeaError('login');
+  if (!onPhone(l) && !libOf(l.repo)) for (const x of await S.libraries()) libNames.set(x.id, x);
+  const there = { files: new Map(), dirs: new Set() };
+  for (const x of onPhone(l) ? await D.under(l.path) : await S.under(l.repo, l.path)) {
+    if (`/${x.rel}`.includes('/.')) continue; // i nascosti restano fuori
+    if (x.dir) there.dirs.add(`${x.rel}/`); else there.files.set(x.rel, { size: x.size, time: x.time, id: x.id });
+  }
+  return there;
+}
+async function lookThere(at) {
+  const root = rootNow(at), s = { rev: 0, ...sides.get(at.id) };
+  if (!root || s.busy) return;
+  Object.assign(s, { busy: true, error: null });
+  sides.set(at.id, s);
+  render();
+  const l = root.link, read = (rel, x) => readOriginal({ repo: l.repo, path: l.path + rel, size: x.size }), put = async (edit) => { await linkEdit(at, edit); s.rev++; };
+  try {
+    s.there = await readThere(l);
+    s.rev++;
+    // Stessa dimensione ma altra data: decide il contenuto.
+    for (const m of linkState(at.rel, rootNow(at)).maybe) {
+      const f = files.find((x) => x.id === m.id);
+      m.x.diff = !(f && Y.version(f) === root.link.base[m.rel]?.v && await sameBytes(await read(m.rel, m.x), await blobOf(f)));
+      if (!m.x.diff) await put((k) => { const e = k.base[m.rel]; if (e) Object.assign(e, { t: m.x.time, h: m.x.id }); });
+    }
+    s.rev++;
+    const { fix } = linkState(at.rel, rootNow(at));
+    if (fix.length) await put((k) => { for (const fn of fix) fn(k.base); });
+    // Quello che c'è già, uguale, dai due lati si abbina da solo.
+    const ours = () => Y.push(rootNow(at), dirsOf(at.rel), relFiles(at.rel));
+    if (ours().some((o) => o.k === 'mkdir')) await put((k, dirs) => {
+      for (const o of ours().filter((x) => x.k === 'mkdir')) {
+        const d = dirs.find((x) => x.id === o.id), up_ = d.parent === at.id ? '' : Y.whereIs(k.base).get(d.parent), r = `${up_}${d.name}/`;
+        if (up_ !== undefined && s.there.dirs.has(r) && !k.base[r]) k.base[r] = { i: d.id, u: d.parent, n: d.name };
+      }
+    });
+    for (const o of ours().filter((x) => x.k === 'up')) {
+      const { base } = rootNow(at).link, f = files.find((x) => x.id === o.id), up_ = f.dir === at.id ? '' : Y.whereIs(base).get(f.dir), r = `${up_}${f.src?.repo === l.repo && A.cleanName(Y.leafOf(f.src.path)) === f.name ? Y.leafOf(f.src.path) : f.name}`, x = s.there.files.get(r);
+      if (up_ === undefined || !x || base[r] || x.size !== f.size) continue;
+      const known = f.src?.repo === l.repo && f.src.path === l.path + r && !f.edited && O.compare(f.src, x) === 'same';
+      if (known || await sameBytes(await read(r, x), await blobOf(f))) await put((k) => { k.base[r] = { i: f.id, u: f.dir, n: f.name, v: Y.version(f), s: x.size, t: x.time, h: x.id }; });
+    }
+    s.at = Date.now();
+  } catch (e) { console.warn(e); s.error = e; if (e.code === 'gone') s.there = null; } finally {
+    s.busy = false;
+    s.rev++;
+    render();
+  }
+}
+
+/* Da qui a di là. Si controlla prima com'è adesso: quello che è cambiato di là nel frattempo non si tocca. */
+async function sendLink(at, keys, tick) {
+  const s = sides.get(at.id) ?? { rev: 0 }, bad = [], failed = new Set(), l = rootNow(at).link, phone = onPhone(l), abs = (r) => l.path + r, place = phone ? PHONE : { id: l.repo, name: libOf(l.repo)?.name ?? 'Libreria', encrypted: !!libOf(l.repo)?.encrypted };
+  const there = await readThere(l), no = (code) => { throw Object.assign(new Error(code), { code }); };
+  sides.set(at.id, Object.assign(s, { there, error: null, rev: s.rev + 1 }));
+  let n = 0, stay = 0;
+  const list = () => Y.push(rootNow(at), dirsOf(at.rel), relFiles(at.rel)), total = list().filter((o) => keys.has(o.key) || keys.has(o.in)).length;
+  const edit = async (fn) => { await linkEdit(at, fn); s.rev++; };
+  const where = (id, base) => (id === at.id ? '' : Y.whereIs(base).get(id)) ?? no('WAIT');
+  const same = (e, x) => { const how = O.compare({ size: e.s, time: e.t, id: e.h }, x); return how === 'same' || (how === 'maybe' && x.diff === false); };
+  // Stessa dimensione ma altra data: è ancora lui se è uguale alla copia appena tolta.
+  const asBefore = async (r, e, x) => { const b = O.compare({ size: e.s, time: e.t, id: e.h }, x) === 'maybe' && await db.blob(e.i); return !!b && sameBytes(await readOriginal({ repo: l.repo, path: abs(r), size: x.size }), b); };
+  const fresh = async (r) => { const x = (await S.folder(l.repo, abs(Y.upOf(r)))).find((y) => !y.dir && y.name === Y.leafOf(r)) ?? no('GONE'); return { size: x.size, time: x.time, id: typeof x.id === 'string' ? x.id : null }; };
+  const setSrc = async (id, r, x) => { const f = files.find((y) => y.id === id); if (!f) return; const next = { ...f, src: O.clean({ repo: l.repo, path: abs(r), size: x.size, time: x.time, id: x.id }) }; await db.putFile(next); putFiles([next]); };
+  // Un file o una cartella ha già cambiato posto di là.
+  const moved = async (from, to) => {
+    const dir = from.endsWith('/');
+    for (const r of [...there.files.keys()].filter((r) => (dir ? r.startsWith(from) : r === from))) { const x = there.files.get(r), t = to + r.slice(from.length); there.files.delete(r); there.files.set(t, x); follow(l.repo, abs(r), l.repo, abs(t)); if (!dir) { listChanged(place, abs(Y.upOf(r)), Y.leafOf(r), null); listChanged(place, abs(Y.upOf(t)), null, { ...x, name: Y.leafOf(t), dir: false }); } }
+    for (const r of [...there.dirs].filter((r) => dir && r.startsWith(from))) { there.dirs.delete(r); there.dirs.add(to + r.slice(from.length)); }
+    for (const k of [...keys]) if (dir && k.startsWith(`del ${from}`)) { keys.delete(k); keys.add(`del ${to}${k.slice(4 + from.length)}`); }
+    await edit((k) => { k.base = Y.reroute(k.base, from, to); });
+  };
+  const run = {
+    mkdir: async (o, base) => {
+      const d = dirsOf(at.rel).find((x) => x.id === o.id), up_ = where(d.parent, base), name = safeName(d.name), free = there.dirs.has(`${up_}${name}/`) && !base[`${up_}${name}/`]?.i;
+      const r = `${up_}${free ? name : await (phone ? D.mkdir(abs(up_), name) : S.mkdir(l.repo, abs(up_), name))}/`;
+      there.dirs.add(r);
+      await edit((k) => { k.base[r] = { i: d.id, u: d.parent, n: d.name }; });
+    },
+    mvdir: async (o, base) => {
+      const d = dirsOf(at.rel).find((x) => x.id === o.id), e = base[o.rel], up_ = where(d.parent, base), name = e.n === d.name ? Y.leafOf(o.rel) : safeName(d.name), to = `${up_}${name}/`;
+      if (to !== o.rel) {
+        if (there.dirs.has(to) && to.toLowerCase() !== o.rel.toLowerCase()) no('EXISTS');
+        if (phone) { await D.moveDir(abs(o.rel), abs(to)); await moved(o.rel, to); } else {
+          let now = o.rel;
+          if (up_ !== Y.upOf(now)) {
+            const mid = `${up_}${Y.leafOf(now)}/`;
+            if (there.dirs.has(mid)) no('EXISTS');
+            await S.moveDir(l.repo, abs(Y.upOf(now)), Y.leafOf(now), abs(up_));
+            await moved(now, mid);
+            now = mid;
+          }
+          if (now !== to) await moved(now, `${up_}${await S.renameDir(l.repo, abs(now), name)}/`);
+        }
+      }
+      await edit((k) => { const x = k.base[Y.whereIs(k.base).get(o.id)]; Object.assign(x, { u: d.parent, n: d.name }); });
+    },
+    mv: async (o, base) => {
+      const f = files.find((x) => x.id === o.id), e = base[o.rel], up_ = where(f.dir, base), name = e.n === f.name ? Y.leafOf(o.rel) : safeName(f.name);
+      if (!there.files.has(o.rel)) no('GONE');
+      let now = o.rel;
+      if (up_ !== Y.upOf(now)) { const to = up_ + await (phone ? D.transfer(abs(now), abs(up_), true) : S.transfer(l.repo, abs(now), l.repo, abs(up_), true)); await moved(now, to); now = to; }
+      if (e.n !== f.name && Y.leafOf(now) !== name) await moved(now, up_ + await (phone ? D.rename(abs(now), name) : S.rename(l.repo, abs(now), name)));
+      await edit((k) => { const x = k.base[Y.whereIs(k.base).get(o.id)]; Object.assign(x, { u: f.dir, n: f.name }); });
+    },
+    up: async (o, base) => {
+      const f = files.find((x) => x.id === o.id), v = Y.version(f), blob = await blobOf(f), up_ = where(f.dir, base), name = safeName(f.name);
+      let r = up_ + name, x = there.files.get(r);
+      if (x && !base[r]?.i && x.size === blob.size && await sameBytes(await readOriginal({ repo: l.repo, path: abs(r), size: x.size }), blob)) { /* c'è già, uguale */ }
+      else if (phone) { const got = await D.create(abs(up_), name, D.state.sync ? await A.toCache(blob, 'file') : ''); r = up_ + got.name; x = { size: got.size, time: got.time, id: null }; } else { r = up_ + await S.create(l.repo, abs(up_), name, blob); x = await fresh(r); }
+      there.files.set(r, x);
+      await edit(async (k) => { k.base[r] = { i: f.id, u: f.dir, n: f.name, v, s: x.size, t: x.time, h: x.id }; await setSrc(f.id, r, x); });
+      listChanged(place, abs(up_), null, { ...x, name: Y.leafOf(r), dir: false });
+    },
+    upd: async (o, base) => {
+      const f = files.find((x) => x.id === o.id), v = Y.version(f), x = there.files.get(o.rel) ?? no('GONE');
+      if (!same(base[o.rel], x)) no('NEWER');
+      if (phone && !D.state.write) no('APK');
+      const blob = await blobOf(f);
+      let now;
+      if (phone) now = { ...await D.write(abs(o.rel), await A.toCache(blob, 'file'), x), id: null }; else { await S.update(l.repo, abs(o.rel), blob); now = await fresh(o.rel); }
+      there.files.set(o.rel, now);
+      await edit(async (k) => { const { d: _, ...e } = k.base[o.rel]; k.base[o.rel] = { ...e, v, s: now.size, t: now.time, h: now.id }; await setSrc(f.id, o.rel, now); });
+      listChanged(place, abs(Y.upOf(o.rel)), Y.leafOf(o.rel), { ...now, name: Y.leafOf(o.rel), dir: false });
+    },
+    del: async (o, base) => {
+      const x = there.files.get(o.rel);
+      if (x) {
+        if (!same(base[o.rel], x) && !(await asBefore(o.rel, base[o.rel], x))) no('NEWER');
+        await (phone ? D.remove(abs(o.rel)) : S.remove(l.repo, abs(o.rel), '-'));
+        there.files.delete(o.rel);
+        listChanged(place, abs(Y.upOf(o.rel)), Y.leafOf(o.rel), null);
+      }
+      await edit((k) => { delete k.base[o.rel]; });
+    },
+    rmdir: async (o, base) => {
+      const inner = [...there.files.keys(), ...there.dirs].filter((r) => r !== o.rel && r.startsWith(o.rel)), empty = !inner.length;
+      try { if (!there.dirs.has(o.rel)) { /* già tolta */ } else if (empty || whole(o, base)) await (phone ? D : S).rmdir(...(phone ? [abs(o.rel)] : [l.repo, abs(o.rel)])); else no('FULL_DIR'); } catch (e) {
+        if (e.code !== 'FULL_DIR') throw e;
+        stay++; // dentro c'è altro: resta di là, e non se ne parla più
+        return edit((k) => { for (const r of Object.keys(k.base)) if (r.startsWith(o.rel)) delete k.base[r]; k.base[o.rel] = {}; });
+      }
+      for (const r of inner) { there.files.delete(r); there.dirs.delete(r); }
+      there.dirs.delete(o.rel);
+      await edit((k) => { for (const r of Object.keys(k.base)) if (r.startsWith(o.rel)) delete k.base[r]; });
+    },
+  };
+  // Su Seafile una cartella va via intera, se dentro c'è solo quello che si è tolto qui.
+  const whole = (o, base) => {
+    if (phone) return false;
+    const out = new Set(list().filter((x) => x.k === 'del' || x.k === 'rmdir').map((x) => x.rel));
+    return [...there.dirs].every((r) => !r.startsWith(o.rel) || out.has(r)) && [...there.files].every(([r, x]) => !r.startsWith(o.rel) || (out.has(r) && same(base[r], x)));
+  };
+  const ok = await manyOriginals(async () => {
+    if (!phone) stale = true;
+    for (;;) {
+      const ops = list().filter((o) => (keys.has(o.key) || keys.has(o.in)) && !failed.has(o.key)), { base } = rootNow(at).link;
+      let o = ops[0];
+      if (!o || !tick(`${Math.min(n + 1, total)} di ${total}…`)) break;
+      if (o.in && !failed.has(o.in)) { const top = ops.find((x) => x.key === o.in); if (top && whole(top, base)) o = top; }
+      try { await run[o.k](o, base); n++; } catch (e) {
+        console.warn(e);
+        failed.add(o.key);
+        if (!(e.code === 'WAIT' && bad.length)) bad.push(e);
+        if (hopeless(e) || e.code === 'SEA_FULL' || e.code === 'FULL') break;
+      }
+    }
+  });
+  if (ok === false) bad.push(Object.assign(new Error('busy'), { code: 'BUSY' }));
+  return { n, bad, stay };
+}
+
+/* Da di là a qui. Gli originali non cambiano. */
+async function takeLink(at, keys, tick) {
+  const s = sides.get(at.id), l = rootNow(at).link, bad = [], backs = [], ops = linkState(at.rel, rootNow(at)).ops.filter((o) => keys.has(o.key) || (o.quiet && o.k === 'rrmdir' && [...keys].some((k) => k.startsWith('rrmdir ') && o.rel.startsWith(k.slice(7)))));
+  let n = 0;
+  const edit = async (fn) => { await linkEdit(at, fn); s.rev++; }, xOf = (r) => s.there.files.get(r);
+  const dirFor = async (r) => {
+    if (!r) return at.id;
+    const had = rootNow(at)?.link.base[r]?.i;
+    if (had && dirsOf(at.rel).some((d) => d.id === had)) return had;
+    const parent = await dirFor(Y.upOf(r)), id = crypto.randomUUID(), name = Y.leafOf(r).slice(0, 60);
+    await edit((k, dirs) => { k.base[r] = { i: id, u: parent, n: name }; return [...dirs, { id, name, parent }]; });
+    return id;
+  };
+  const entry = (f, x) => ({ i: f.id, u: f.dir, n: f.name, v: Y.version(f), s: x.size, t: x.time, h: x.id }), srcOf_ = (r, x) => O.clean({ repo: l.repo, path: l.path + r, size: x.size, time: x.time, id: x.id });
+  const read = async (r, x) => A.fromFile(await readOriginal({ repo: l.repo, path: l.path + r, size: x.size }));
+  const run = {
+    rdir: (o) => dirFor(o.rel),
+    radd: async (o) => {
+      const x = xOf(o.rel), { meta, blob } = await read(o.rel, x), dir = await dirFor(Y.upOf(o.rel)), key = l.repo + l.path + o.rel, tags = T.of(key), i = T.insideOf(key);
+      const f = { ...meta, src: srcOf_(o.rel, x), ...(tags.length && { tags }), ...(i && { inside: i }), todo: null, title: null, folder: at.rel, dir };
+      await edit(async (k) => { if (!rootNow(at)) return; await db.addFile(f, blob); putFiles([f]); k.base[o.rel] = entry(f, x); });
+    },
+    rupd: async (o) => {
+      const x = xOf(o.rel), { meta, blob } = await read(o.rel, x), i = T.insideOf(l.repo + l.path + o.rel), old = await db.blob(o.id), was = files.find((f) => f.id === o.id);
+      await edit(async (k) => {
+        const now = files.find((f) => f.id === o.id);
+        if (!now || now.size !== was.size || now.edited !== was.edited) return; // cambiato qui proprio adesso
+        const { inside: _, edited: __, ...kept } = now, f = { ...kept, ...(i && { inside: i }), size: meta.size, type: meta.type, src: srcOf_(o.rel, x) };
+        await db.addFile(f, blob);
+        putFiles([f]);
+        const { d: ___, ...e } = k.base[o.rel];
+        k.base[o.rel] = { ...e, v: Y.version(f), s: x.size, t: x.time, h: x.id };
+      });
+      if (old) backs.push(() => serial(async () => { const f = files.find((y) => y.id === o.id); if (!f) return; const next = { ...f, size: old.size, type: was.type, edited: Date.now() }; await db.addFile(next, old); putFiles([next]); render(); }));
+    },
+    rmv: async (o) => {
+      const x = xOf(o.rel), dir = await dirFor(Y.upOf(o.rel));
+      await edit(async (k) => {
+        const f = files.find((y) => y.id === o.id), e = k.base[o.from];
+        if (!f || !e) return;
+        const next = { ...f, ...(!o.mine && { dir, ...(Y.leafOf(o.rel) !== Y.leafOf(o.from) && { name: A.cleanName(Y.leafOf(o.rel)) }) }), src: srcOf_(o.rel, x) };
+        await db.putFile(next);
+        putFiles([next]);
+        delete k.base[o.from];
+        k.base[o.rel] = { ...e, ...(!o.mine && { u: dir, n: next.name }), s: x.size, t: x.time, h: x.id };
+      });
+    },
+    rdel: async (o) => { const f = files.find((x) => x.id === o.id); await edit((k) => { delete k.base[o.rel]; }); if (f) backs.push(deleteFile(f, false)); await queue; },
+    // Una cartella in cui qui c'è ancora qualcosa resta, e torna a essere nuova.
+    rrmdir: (o) => edit((k, dirs) => { delete k.base[o.rel]; if (!dirs.some((d) => d.parent === o.id) && !relFiles(at.rel).some((f) => f.dir === o.id)) return dirs.filter((d) => d.id !== o.id); }),
+  };
+  const one = async (o) => { try { await run[o.k](o); n++; } catch (e) { console.warn(e); bad.push(e); } };
+  const stop = () => !rootNow(at) || bad.some((e) => hopeless(e) || e.name === 'QuotaExceededError') || !tick(`${Math.min(n + 1, ops.length)} di ${ops.length}…`);
+  const slow = ops.filter((o) => o.k === 'radd' || o.k === 'rupd');
+  for (const r of new Set(slow.map((o) => Y.upOf(o.rel)))) await dirFor(r);
+  for (const o of ops.filter((x) => x.k === 'rdir' || x.k === 'rmv')) { if (stop()) break; await one(o); }
+  await Promise.all(Array.from({ length: 3 }, async () => { for (let o; !stop() && (o = slow.shift());) await one(o); }));
+  for (const o of ops.filter((x) => x.k === 'rdel' || x.k === 'rrmdir')) { if (stop()) break; await one(o); }
+  return { n, bad, backs };
+}
+
+/* La proposta: cosa cambierebbe, con una spunta per ogni voce. way: 'push' (di là) o 'pull' (qui). */
+const syncBox = $('sync');
+let syncJob = null;
+const localPath = (at, dir, name) => [...F.dirPath(dirsOf(at.rel), dir).slice(F.dirPath(dirsOf(at.rel), at.id).length), name].join(' / ');
+function opText(at, root, o) {
+  const f = files.find((x) => x.id === o.id), d = dirsOf(at.rel).find((x) => x.id === o.id), nice = (r) => r.split('/').filter(Boolean).join(' / '), side = sideName(root.link), sized = o.size !== undefined ? ` · ${A.fmtSize(o.size)}` : '', bin = onPhone(root.link) ? (D.state.trash ? 'Va nel cestino del telefono per 30 giorni' : 'Si elimina per sempre') : 'Va nel cestino di Seafile';
+  return {
+    mkdir: () => [localPath(at, d.parent, d.name), 'Cartella nuova'], mvdir: () => [localPath(at, d.parent, d.name), `Cartella spostata o rinominata. Era ${nice(o.rel)}`], mv: () => [localPath(at, f.dir, f.name), `Spostato o rinominato. Era ${nice(o.rel)}`],
+    up: () => [localPath(at, f.dir, f.name), `File nuovo${sized}`], upd: () => [localPath(at, f.dir, f.name), `Modificato qui${sized}`], del: () => [nice(o.rel), `Tolto da qui. ${bin}`, true], rmdir: () => [nice(o.rel), `Cartella tolta da qui${o.n ? `, con ${files_(o.n)}. ${bin}` : ''}`, true],
+    radd: () => [nice(o.rel), `File nuovo${sized}`], rupd: () => [nice(o.rel), `Modificato ${side}${sized}`], rmv: () => [nice(o.rel), `Spostato o rinominato ${side}. Era ${nice(o.from)}`], rdel: () => [nice(o.rel), `Non c’è più ${side}. Si elimina anche qui`, true], rdir: () => [nice(o.rel), 'Cartella nuova'], rrmdir: () => [nice(o.rel), `Cartella che non c’è più ${side}. Si elimina anche qui, se resta vuota`, true],
+  }[o.k]();
+}
+function openSync(at, way) {
+  const root = rootNow(at);
+  if (!root || syncBox.open) return;
+  syncJob = { at, way, off: new Set() };
+  drawSync();
+  $('sync-error').hidden = true;
+  $('sync-busy').textContent = '';
+  syncLock(false);
+  syncBox.showModal();
+  syncBox.scrollTop = 0;
+  $('sync-title').focus();
+}
+function syncLock(on) {
+  for (const x of syncBox.querySelectorAll('input, #sync-go, #sync-skip')) x.disabled = on;
+  $('sync-later').textContent = on ? 'Ferma' : 'Più tardi';
+  if (!on) countSync();
+}
+const syncOps = () => { const root = rootNow(syncJob.at); return root ? linkState(syncJob.at.rel, root)[syncJob.way === 'push' ? 'mine' : 'news'] : []; };
+const syncPicked = () => syncOps().filter((o) => !syncJob.off.has(o.key));
+function countSync() {
+  const n = syncPicked(), load = n.reduce((a, o) => a + (o.k === 'radd' || o.k === 'rupd' ? o.size : 0), 0), { link } = rootNow(syncJob.at) ?? {};
+  $('sync-go').disabled = $('sync-skip').disabled = !n.length;
+  $('sync-go').textContent = syncJob.way === 'push' ? (link && onPhone(link) ? 'Fallo anche sul telefono' : 'Fallo anche su Seafile') : load ? `Aggiorna qui (${A.fmtSize(load)})` : 'Aggiorna qui';
+}
+function drawSync() {
+  const { at, way, off } = syncJob, root = rootNow(at), ops = syncOps(), { big } = linkState(at.rel, root), side = sideName(root.link);
+  $('sync-title').textContent = way === 'push' ? `Replicare anche ${side}?` : `Novità ${side}`;
+  $('sync-text').textContent = way === 'push' ? `Hai cambiato la cartella sincronizzata "${root.name}". Scegli cosa fare anche in ${linkWhere(root.link)}.` : `Scegli cosa portare in "${root.name}". ${onPhone(root.link) ? 'Sul telefono' : 'Su Seafile'} non cambia niente.${big ? ` ${big === 1 ? '1 file è troppo grande e resta' : `${big} file sono troppo grandi e restano`} solo di là.` : ''}`;
+  $('sync-skip').textContent = way === 'push' ? 'Solo qui' : 'Ignora';
+  $('sync-list').replaceChildren(...ops.slice(0, 300).map((o) => {
+    const li = el('li'), b = el('label', 'switch'), i = el('input', 'tick'), t = el('span', 'pick-text'), [name, what, bad] = opText(at, root, o);
+    i.type = 'checkbox';
+    i.checked = !off.has(o.key);
+    i.onchange = () => { if (i.checked) off.delete(o.key); else off.add(o.key); countSync(); };
+    t.append(el('span', '', name), el('span', bad ? 'due late' : 'due', what));
+    b.append(i, t);
+    li.append(b);
+    return li;
+  }), ...(ops.length > 300 ? [el('li', 'due', `e altre ${ops.length - 300} voci, comprese nella scelta`)] : []));
+}
+async function runSync(keys) {
+  const { at, way } = syncJob, mine = syncJob, root = rootNow(at), fail = (t) => { $('sync-error').textContent = t; $('sync-error').hidden = false; };
+  if (linking) return fail('Sto già allineando un’altra cartella. Riprova tra poco.');
+  linking = true;
+  syncLock(true);
+  $('sync-error').hidden = true;
+  const tick = (t) => { if (syncJob === mine) $('sync-busy').textContent = t; return syncJob === mine; };
+  tick(way === 'push' ? 'Controllo com’è adesso…' : 'Comincio…');
+  let r;
+  try { r = await (way === 'push' ? sendLink : takeLink)(at, keys, tick); } catch (e) { console.warn(e); r = { n: 0, bad: [e] }; }
+  await queue;
+  linking = false;
+  asked.delete(at.id); // quello che resta è già stato visto
+  render();
+  const open_ = syncJob === mine;
+  if (open_) { $('sync-busy').textContent = ''; }
+  const said = r.n ? (way === 'push' ? `Replicato ${sideName(root.link)}${r.stay ? '. Una cartella resta di là, perché contiene altro' : ''}` : `"${root.name}" aggiornata`) : 'Niente da cambiare';
+  if (!r.bad.length) { if (open_) syncBox.close(); return toast(said, r.backs?.length ? () => { for (const b of r.backs) b(); serial(async () => render()); } : undefined); }
+  const why = `${r.n ? `${r.n === 1 ? '1 voce fatta' : `${r.n} voci fatte`}, ${r.bad.length} no. ` : ''}${r.bad[0]?.code === 'BUSY' ? 'Sto già modificando altri originali. Riprova tra poco.' : linkError(r.bad[0])}`;
+  if (!open_ || !rootNow(at)) return toast(why);
+  drawSync();
+  syncLock(false);
+  fail(why);
+}
+$('sync-form').onsubmit = (e) => { e.preventDefault(); if (!$('sync-go').disabled) runSync(new Set(syncPicked().map((o) => o.key))); };
+$('sync-skip').onclick = async () => {
+  const { at, way } = syncJob, ops = syncPicked(), all = linkState(at.rel, rootNow(at)), keys = new Set(ops.map((o) => o.key));
+  syncBox.close();
+  await linkEdit(at, (link, dirs) => { for (const o of way === 'push' ? all.push : all.ops) if (keys.has(o.key)) Y.accept(link, o, { dirs, files, there: sides.get(at.id)?.there }); });
+  render();
+  toast(way === 'push' ? 'Cambiato solo qui' : 'Ignorate: la cartella qui resta così');
+};
+$('sync-later').onclick = () => syncBox.close();
+syncBox.onclose = () => { syncJob = null; render(); }; // a metà lavoro: si ferma dopo la voce in corso
+
+// Dopo ogni modifica fatta qui si chiede se replicarla, appena si chiudono le altre finestre.
+const asked = new Map();
+let askAt = 0;
+function watchLinks() {
+  if (linking) return;
+  for (const f of folders) for (const d of f.dirs ?? []) {
+    if (!d.link) continue;
+    const keys = new Set(linkState(f.id, d).push.map((o) => o.key)), had = asked.get(d.id);
+    asked.set(d.id, keys);
+    if (had && [...keys].some((k) => !had.has(k))) askLink({ rel: f.id, id: d.id });
+  }
+}
+function askLink(at) {
+  clearTimeout(askAt);
+  askAt = setTimeout(() => {
+    if (topDialog() || linking) return askLink(at);
+    const root = rootNow(at);
+    if (root && linkState(at.rel, root).mine.length) openSync(at, 'push');
+  }, 350);
+}
+// Le cartelle legate si guardano a ogni apertura della relazione.
+const checkLinks = (rel) => Promise.all(dirsOf(rel).filter((d) => d.link).map((d) => lookThere({ rel, id: d.id })));
+const count_ = (n, one, many) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+// Una riga sullo stato: novità di là, cose da replicare, conflitti.
+function linkNews(rel, root) {
+  const { news, mine, clash } = linkState(rel, root), side = sideName(root.link);
+  return [news.length && `${count_(news.length, 'novità', 'novità')} ${side}`, mine.length && `${count_(mine.length, 'modifica', 'modifiche')} da replicare`, clash.size && count_(clash.size, 'file cambiato dai due lati', 'file cambiati dai due lati')].filter(Boolean).join(', ');
+}
+function renderLink() {
+  const root = linkOf(inside, cwd);
+  $('d-link').hidden = !root || !!marks;
+  $('d-sync').hidden = !!root || !inside || inside === F.NONE;
+  if (!root) return;
+  const at = { rel: inside, id: root.id }, s = sides.get(root.id), { news, mine } = linkState(inside, root), lost = s?.error?.code === 'gone', skipped = Object.values(root.link.base).filter((e) => !e.i).length + root.link.solo.length, top = root.id === cwd;
+  $('link-where').textContent = `Sincronizzata con ${linkWhere(root.link)}`;
+  $('link-state').textContent = s?.busy ? 'Controllo…' : s?.error ? linkError(s.error) : [linkNews(inside, root) || (s?.at ? 'Nessuna novità' : ''), s?.at && `controllata alle ${new Date(s.at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`].filter(Boolean).join(', ');
+  $('link-pull').hidden = !news.length;
+  $('link-pull').textContent = `Vedi le novità (${news.length})`;
+  $('link-pull').onclick = () => openSync(at, 'pull');
+  $('link-push').hidden = !mine.length;
+  $('link-push').textContent = `Da replicare (${mine.length})`;
+  $('link-push').onclick = () => openSync(at, 'push');
+  $('link-check').disabled = !!s?.busy;
+  $('link-check').onclick = () => lookThere(at);
+  $('link-find').hidden = !lost || !top;
+  $('link-find').onclick = () => openDest(`Dove si trova "${root.name}"?`, 'Ricollega', async ({ at: to, dir }) => {
+    libNames.set(to.id, to);
+    await linkEdit(at, async (k) => {
+      const other = to.id !== k.repo, list = [];
+      for (const [r, e] of Object.entries(k.base)) { if (other) { delete e.t; delete e.h; } const f = e.i && !r.endsWith('/') && files.find((x) => x.id === e.i); if (f) list.push({ ...f, src: O.clean({ repo: to.id, path: dir + r, size: e.s, time: e.t, id: e.h }) }); }
+      for (const f of list) await db.putFile(f);
+      putFiles(list);
+      Object.assign(k, { repo: to.id, path: dir });
+    });
+    lookThere(at);
+  });
+  $('link-skipped').hidden = !skipped || !top;
+  $('link-skipped').textContent = `Rivedi gli esclusi (${skipped})`;
+  $('link-skipped').onclick = async () => { await linkEdit(at, (k) => { for (const [r, e] of Object.entries(k.base)) if (!e.i) delete k.base[r]; k.solo = []; }); asked.delete(at.id); await lookThere(at); };
+  $('link-off').hidden = !top;
+  $('link-off').onclick = () => askBoth({
+    title: `Scollegare "${root.name}"?`, text: `Diventa una cartella normale, con tutti i suoi file. ${onPhone(root.link) ? 'Sul telefono' : 'Su Seafile'} non cambia niente.`, yes: 'Scollega', copy: null,
+    other: () => { const was = rootNow(at)?.link; changeDirs(at.rel, (l) => l.map((d) => { if (d.id !== at.id) return d; const { link, ...rest } = d; return rest; })); toast('Cartella scollegata', () => changeDirs(at.rel, (l) => l.map((d) => (d.id === at.id ? { ...d, link: was } : d)))); },
+  });
+}
+$('d-sync').onclick = () => {
+  const rel = inside, parent = cwd;
+  if (!phoneReady() && !S.account()) return toast(isNative ? 'Prima collega Seafile, o dai l’accesso ai file del telefono, da "Aggiungi file".' : 'Prima collega Seafile da "Aggiungi file".');
+  openDest('Quale cartella vuoi sincronizzare?', 'Sincronizza', async ({ at: to, dir }) => {
+    if (dirsOf(rel).some((d) => d.link?.repo === to.id && (d.link.path.startsWith(dir) || dir.startsWith(d.link.path)))) return toast('In questa relazione c’è già una cartella sincronizzata che la contiene, o che sta al suo interno.');
+    const first = (dir === '/' ? (to.id === D.ID ? D.NAME : to.name) : Y.leafOf(dir)).slice(0, 56), id = crypto.randomUUID();
+    let name = first;
+    for (let n = 2; dirTaken(rel, name, parent); n++) name = `${first} (${n})`;
+    libNames.set(to.id, to);
+    await changeDirs(rel, (l) => [...l, { id, name, parent, link: { repo: to.id, path: dir, base: {}, solo: [] } }]);
+    if (inside === rel) openDir(id);
+    lookThere({ rel, id }).then(() => { const root = rootNow({ rel, id }); if (root && !topDialog() && linkState(rel, root).news.length) openSync({ rel, id }, 'pull'); });
+  });
+};
+// Lo stato di un file dentro una cartella sincronizzata.
+function linkLine(f, root) {
+  const rel = F.placeOf(f, todos), side = sideName(root.link), o = linkState(rel, root).push.find((x) => x.id === f.id);
+  return o ? { up: `Non ancora ${side}`, upd: `Modificato qui, non ancora ${side}`, mv: `Spostato o rinominato qui, non ancora ${side}` }[o.k] : root.link.solo.includes(f.id) ? 'Solo qui' : null;
+}
+function linkClash(f) {
+  const rel = F.placeOf(f, todos), root = linkedFile(f), c = root && linkState(rel, root).clash.get(f.id);
+  if (!c) return null;
+  const at = { rel, id: root.id }, side = sideName(root.link), box = el('div', 'differs'), chip = (text, way, before) => { const b = el('button', 'chip', text); b.type = 'button'; b.onclick = async () => { await before(); openSync(at, way); if (syncJob) { syncJob.off = new Set(syncOps().filter((o) => o.id !== f.id).map((o) => o.key)); drawSync(); countSync(); } }; if (!marks) box.append(b); };
+  box.append(el('p', '', `È cambiato sia qui sia ${side}. Quale tieni?`));
+  // Chi vince riparte dalla versione dell'altro lato: così non resta più un conflitto.
+  chip('Quello di qui', 'push', () => linkEdit(at, (k) => { const { d: _, ...e } = k.base[c.rel]; k.base[c.rel] = { ...e, v: 'x', s: c.x.size, t: c.x.time, h: c.x.id }; }));
+  chip(`Quello ${side}`, 'pull', () => linkEdit(at, (k) => { const { d: _, ...e } = k.base[c.rel]; k.base[c.rel] = { ...e, v: Y.version(f) }; }));
+  return box;
 }
 
 /* ---------- griglia dei file selezionati ---------- */
@@ -2253,7 +2713,7 @@ $('peek-rename').onsubmit = (e) => {
 };
 
 /* Originali sul telefono e su Seafile. origin: { where, trash, ready(), rename(nome), remove() -> annulla | null, moved(nome) } */
-const ORIGINAL_ERRORS = { NEWER: 'L’originale è cambiato dopo che l’hai copiato, quindi non lo sovrascrivo.', denied: 'Su Seafile non hai il permesso di modificare questo file.', EXISTS: 'Lì c’è già un file con questo nome.', GONE: 'Il file non c’è più: forse è stato spostato o eliminato.', DENIED: 'Android non permette di modificare questo file.', FAILED: 'Non riesco a modificare questo file.', NO_DIR: 'La cartella di arrivo non c’è più.', FULL: 'Nella cartella di arrivo non c’è abbastanza spazio.', SEA_FULL: 'Su Seafile non c’è abbastanza spazio.', CUT: 'La copia si è interrotta. L’originale è rimasto al suo posto.', SEA_DENIED: 'Su Seafile non hai il permesso di scrivere in questa cartella.', SERVER: 'Il server non ha accettato il file.' };
+const ORIGINAL_ERRORS = { NEWER: 'L’originale è cambiato dopo che l’hai copiato, quindi non lo sovrascrivo.', denied: 'Su Seafile non hai il permesso di modificare questo file.', EXISTS: 'Lì c’è già un file con questo nome.', GONE: 'Il file non c’è più: forse è stato spostato o eliminato.', DENIED: 'Android non permette di modificare questo file.', FAILED: 'Non riesco a modificare questo file.', FULL_DIR: 'La cartella non è vuota.', NO_DIR: 'La cartella di arrivo non c’è più.', FULL: 'Nella cartella di arrivo non c’è abbastanza spazio.', SEA_FULL: 'Su Seafile non c’è abbastanza spazio.', CUT: 'La copia si è interrotta. L’originale è rimasto al suo posto.', SEA_DENIED: 'Su Seafile non hai il permesso di scrivere in questa cartella.', SERVER: 'Il server non ha accettato il file.' };
 const originalText = (e) => ORIGINAL_ERRORS[e?.code] ?? (e?.code ? seaText(e) : ORIGINAL_ERRORS.FAILED);
 let changing = false; // una modifica alla volta
 async function original(src, text, fn) {
@@ -3676,7 +4136,7 @@ $('sea-grid').onclick = () => {
   });
 };
 const direct = (p) => isNative && p.repo === D.ID && D.uri(p.path); // dal telefono si passa l'indirizzo, senza copiare
-const readOriginal = (p) => (p.repo === D.ID ? D.read(p.path) : S.download(p.repo, p.path, p.size));
+const readOriginal = (p) => { if (p.repo === D.ID) return D.read(p.path); S.anew(p.repo, p.path); return S.download(p.repo, p.path, p.size); };
 const shareItem = async (p) => (direct(p) ? { uri: direct(p) } : { blob: await readOriginal(p), name: A.cleanName(p.name, 120) });
 $('sea-tag').onclick = () => openTags(pickedList().map((pick) => ({ pick })), (text, back) => seaDid(text, () => { seaDid(''); back(); }));
 $('sea-share').onclick = () => {

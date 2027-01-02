@@ -35,6 +35,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.List;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -55,7 +56,7 @@ public class DeviceFilesPlugin extends Plugin {
 
     @PluginMethod
     public void state(PluginCall call) {
-        call.resolve(new JSObject().put("granted", granted()).put("edit", true).put("move", true).put("hidden", true).put("write", true).put("trash", Build.VERSION.SDK_INT >= 30));
+        call.resolve(new JSObject().put("granted", granted()).put("edit", true).put("move", true).put("hidden", true).put("write", true).put("sync", true).put("trash", Build.VERSION.SDK_INT >= 30));
     }
 
     @PluginMethod
@@ -242,12 +243,47 @@ public class DeviceFilesPlugin extends Plugin {
     @PluginMethod
     public void write(PluginCall call) {
         change(transfers, call, () -> {
-            File to = file(call.getString("path")), from = new File(String.valueOf(Uri.parse(call.getString("from", "")).getPath())).getCanonicalFile();
-            if (!from.getPath().startsWith(getContext().getCacheDir().getCanonicalPath() + "/") || !from.isFile()) throw new Refused("DENIED");
+            File to = file(call.getString("path")), from = cached(call.getString("from", ""));
             Transfer.replace(from, to, call.getData().optLong("size", -1), call.getData().optLong("time", -1), call.getBoolean("keep", false));
             scan(to);
             return new JSObject().put("size", to.length()).put("time", to.lastModified() / 1000);
         });
+    }
+
+    /** Un file nuovo. from è una copia pronta nella cache dell'app. Se il nome è già preso ne sceglie un altro. */
+    @PluginMethod
+    public void create(PluginCall call) {
+        change(transfers, call, () -> {
+            File from = cached(call.getString("from", "")), dir = file(call.getString("dir")), to = Transfer.create(from, dir, file(new File(dir, call.getString("name", "file")).getPath()).getName());
+            scan(to);
+            return new JSObject().put("path", to.getPath()).put("size", to.length()).put("time", to.lastModified() / 1000);
+        });
+    }
+
+    /** Sposta o rinomina una cartella, con tutto quello che contiene. */
+    @PluginMethod
+    public void moveDir(PluginCall call) {
+        change(transfers, call, () -> {
+            File from = file(call.getString("from")), to = file(call.getString("to"));
+            List<File> files = Transfer.moveDir(from, to);
+            scan(files.toArray(new File[0]));
+            return new JSObject();
+        });
+    }
+
+    /** Toglie una cartella, solo se è vuota. */
+    @PluginMethod
+    public void rmdir(PluginCall call) {
+        change(transfers, call, () -> {
+            Transfer.rmdir(file(call.getString("path")));
+            return new JSObject();
+        });
+    }
+
+    private File cached(String uri) throws Exception {
+        File from = new File(String.valueOf(Uri.parse(uri).getPath())).getCanonicalFile();
+        if (!from.getPath().startsWith(getContext().getCacheDir().getCanonicalPath() + "/") || !from.isFile()) throw new Refused("DENIED");
+        return from;
     }
 
     /** Da Seafile a una cartella del telefono. */

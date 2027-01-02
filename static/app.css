@@ -511,6 +511,14 @@ button:disabled { opacity: .45; cursor: default; }
 
 /* cartelle nella scheda File */
 #d-dir { margin-top: 1rem; }
+#d-link { margin: 1rem .25rem 0; }
+#d-link .pair { margin-top: .75rem; }
+#link-where { overflow-wrap: anywhere; }
+#d-link .news { border-color: var(--accent); }
+#sync-list li { overflow-wrap: anywhere; }
+#sync-list .pick-text, #sync-list .due { display: block; }
+#sync-list .pick-text { flex: 1; min-width: 0; padding: .6rem 0; }
+#sync-busy:empty { display: none; }
 #d-dir h2 { font-size: 1.25rem; margin: .25rem 0 .75rem; overflow-wrap: anywhere; outline: none; }
 .open-dir { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 60px; padding: .75rem .75rem .75rem 1rem; text-align: left; }
 .open-dir .file-text { flex: 1; }

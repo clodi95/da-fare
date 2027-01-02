@@ -22,10 +22,10 @@ export function serverUrl(text) {
   return u.origin + path;
 }
 
-async function call(url, { form, token, otp, wait = 30000, method = form ? 'POST' : 'GET' } = {}) {
+async function call(url, { form, json, token, otp, wait = 30000, method = form || json ? 'POST' : 'GET' } = {}) {
   const headers = { Accept: 'application/json', ...(token && { Authorization: `Token ${token}` }), ...(otp && { 'X-SEAFILE-OTP': otp }),
-    ...(form && { 'Content-Type': 'application/x-www-form-urlencoded' }) };
-  const data = form && new URLSearchParams(form).toString();
+    ...(form && { 'Content-Type': 'application/x-www-form-urlencoded' }), ...(json && { 'Content-Type': 'application/json' }) };
+  const data = json ? JSON.stringify(json) : form && new URLSearchParams(form).toString();
   let status, body, need;
   try {
     if (isNative) {
@@ -99,6 +99,12 @@ export async function folder(repo, path) {
   if (!Array.isArray(all)) throw new SeaError('server');
   const items = all.map(entry);
   return items.sort((a, b) => b.dir - a.dir || byName(a, b));
+}
+// Tutto quello che c'è sotto una cartella. Risponde con i percorsi relativi.
+export async function under(repo, path) {
+  const all = await api(`repos/${repo}/dir/?p=${encodeURIComponent(path)}&recursive=1`, { wait: 180000 });
+  if (!Array.isArray(all)) throw new SeaError('server');
+  return all.map((x) => { const up = x.parent_dir.endsWith('/') ? x.parent_dir : `${x.parent_dir}/`; return { ...entry(x), id: typeof x.id === 'string' ? x.id : null, rel: (up.startsWith(path) ? up.slice(path.length) : '') + x.name }; });
 }
 export async function unlock(repo, password) {
   try { await api(`repos/${repo}/`, { form: { password } }); } catch (e) { throw e.code === 'server' && /400/.test(e.message) ? new SeaError('password') : e; }
@@ -194,6 +200,20 @@ export async function mkdir(repo, path, name) {
   const r = await api(`repos/${repo}/dir/?p=${encodeURIComponent(path + name)}`, { form: { operation: 'mkdir' } }, 4, 'api/v2.1');
   return String(r?.obj_name ?? name);
 }
+export async function renameDir(repo, path, name) {
+  const r = await api(`repos/${repo}/dir/?p=${encodeURIComponent(path.replace(/\/$/, ''))}`, { form: { operation: 'rename', newname: name } }, 4, 'api/v2.1');
+  return String(r?.obj_name ?? name);
+}
+// Una cartella con tutto il contenuto, in un'altra cartella della stessa libreria.
+export const moveDir = (repo, parent, name, to) => api('repos/sync-batch-move-item/', { json: { src_repo_id: repo, src_parent_dir: parent, src_dirents: [name], dst_repo_id: repo, dst_parent_dir: to }, wait: 180000 }, 4, 'api/v2.1');
+// Anche questa va nel cestino della libreria.
+export const rmdir = (repo, path) => api(`repos/${repo}/dir/?p=${encodeURIComponent(path.replace(/\/$/, ''))}`, { method: 'DELETE' });
+// Un file nuovo: prima vuoto e poi con il contenuto, perché così il nome resta giusto anche con gli accenti. Risponde con il nome: se era già preso il server ne sceglie un altro.
+export async function create(repo, dir, name, blob) {
+  const r = await api(`repos/${repo}/file/?p=${encodeURIComponent(dir + name)}`, { form: { operation: 'create' } }, 4, 'api/v2.1'), got = String(r?.obj_name ?? name);
+  try { if (blob.size) await update(repo, dir + got, blob); } catch (e) { await remove(repo, dir + got, '-').catch(console.warn); throw e; }
+  return got;
+}
 // send(url): manda il file a quell'indirizzo e fallisce con code 'net' se non risponde.
 export async function upload(repo, dir, send) {
   const link = await api(`repos/${repo}/upload-link/?p=${encodeURIComponent(dir)}`);
@@ -262,6 +282,8 @@ async function eitherWay(link, get) {
     return r;
   }
 }
+// Un indirizzo porta al contenuto di quando è stato chiesto: prima di leggere un file che può essere cambiato si dimentica.
+export const anew = (repo, path) => links.delete(repo + path);
 export async function download(repo, path, size) {
   const name = path.slice(path.lastIndexOf('/') + 1), type = typeOf(name);
   const blob = size ? await fromServer(repo, path, (url) => getAll(url, size)) : new Blob([]);

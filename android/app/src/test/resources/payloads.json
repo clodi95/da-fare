@@ -41,9 +41,9 @@
     }
   ],
   "pin": {
-    "id": 1183411454,
+    "id": 1562688572,
     "title": "Comprare il latte",
-    "body": "Scade oggi alle 12:11",
+    "body": "Scade oggi alle 12:36",
     "channelId": "fissati",
     "actionTypeId": "pin",
     "ongoing": true,
@@ -51,27 +51,27 @@
     "isExactNotification": false,
     "group": "fissati",
     "extra": {
-      "id": "7c6fae2a-e33c-40d4-ab10-4f30e3ade18d"
+      "id": "5ec6acaa-cef0-45d6-855f-5bb6c2674097"
     }
   },
   "reminder": {
-    "id": 1183411455,
+    "id": 1562688573,
     "title": "Comprare il latte",
-    "body": "Scadenza: oggi alle 12:11",
+    "body": "Scadenza: oggi alle 12:36",
     "largeBody": "Comprare il latte",
     "channelId": "scadenze",
     "actionTypeId": "rem",
     "autoCancel": true,
     "schedule": {
-      "at": "2027-01-02T12:11:00.000Z",
+      "at": "2027-01-02T12:36:00.000Z",
       "allowWhileIdle": true
     },
     "extra": {
-      "id": "7c6fae2a-e33c-40d4-ab10-4f30e3ade18d"
+      "id": "5ec6acaa-cef0-45d6-855f-5bb6c2674097"
     }
   },
   "nudge": {
-    "id": -901999202,
+    "id": -1188799722,
     "title": "Chiamare Anna",
     "body": "Promemoria",
     "largeBody": "Chiamare Anna",
@@ -79,11 +79,11 @@
     "actionTypeId": "nudge",
     "autoCancel": true,
     "schedule": {
-      "at": "2027-01-02T13:10:00.000Z",
+      "at": "2027-01-02T13:36:00.000Z",
       "allowWhileIdle": true
     },
     "extra": {
-      "id": "1bf6e1df-b4a4-495d-841c-63f52fd97377"
+      "id": "8bed127a-312c-424f-bb4e-1686a83cca08"
     }
   }
 }

@@ -8,12 +8,17 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -52,6 +57,43 @@ final class Transfer {
             throw new Refused("FAILED");
         }
         return to;
+    }
+
+    static File create(File from, File dir, String name) throws Refused {
+        if (!dir.isDirectory()) throw new Refused("NO_DIR");
+        File to = free(dir, name);
+        try (InputStream in = new FileInputStream(from)) {
+            write(in, dir, to, from.length());
+        } catch (IOException e) {
+            throw new Refused("FAILED");
+        }
+        return to;
+    }
+
+    /** Risponde con i percorsi di prima e di adesso di tutti i file, da far rileggere ad Android. Non unisce mai due cartelle. */
+    static List<File> moveDir(File from, File to) throws Refused {
+        if (!from.isDirectory()) throw new Refused("GONE");
+        if (to.exists() && !from.getPath().equalsIgnoreCase(to.getPath())) throw new Refused("EXISTS");
+        if (!to.getParentFile().isDirectory()) throw new Refused("NO_DIR");
+        List<File> out = new ArrayList<>();
+        int cut = from.getPath().length();
+        try (Stream<Path> all = Files.walk(from.toPath())) {
+            all.filter(Files::isRegularFile).forEach((p) -> {
+                out.add(p.toFile());
+                out.add(new File(to, p.toString().substring(cut)));
+            });
+        } catch (IOException | UncheckedIOException e) {
+            throw new Refused("FAILED");
+        }
+        if (!from.renameTo(to)) throw new Refused("FAILED");
+        return out;
+    }
+
+    static void rmdir(File dir) throws Refused {
+        if (!dir.exists()) return;
+        String[] in = dir.list();
+        if (!dir.isDirectory() || in == null || in.length > 0) throw new Refused("FULL_DIR");
+        if (!dir.delete()) throw new Refused("FAILED");
     }
 
     /** Scrive su un file nascosto e gli dà il nome vero solo quando è completo. */

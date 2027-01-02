@@ -10,6 +10,7 @@ import android.database.MatrixCursor;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import java.io.File;
+import java.nio.file.Files;
 import java.io.FileOutputStream;
 import org.junit.*;
 import org.junit.rules.TemporaryFolder;
@@ -132,6 +133,28 @@ public class DeviceFilesTest {
         assertNull(refused(c, bin));
         assertNull(refused(bin, c));
         assertTrue(c.exists());
+    }
+
+    @Test
+    public void cartelleSincronizzate() throws Exception {
+        File d = tmp.newFolder("Lavoro"), in = new File(d, "Bozze"), copy = tmp.newFile("copia"), to = new File(tmp.getRoot(), "Archivio");
+        assertTrue(in.mkdir());
+        Files.write(copy.toPath(), "ciao".getBytes());
+        // un file nuovo non ne sovrascrive un altro
+        assertEquals("a è.txt", Transfer.create(copy, in, "a è.txt").getName());
+        assertEquals("a è (2).txt", Transfer.create(copy, in, "a è.txt").getName());
+        assertEquals("ciao", text(new File(in, "a è.txt")));
+        assertEquals(2, in.list().length);
+        assertEquals("NO_DIR", assertThrows(DeviceFilesPlugin.Refused.class, () -> Transfer.create(copy, new File(d, "x"), "a")).getMessage());
+        // una cartella si sposta intera, e mai sopra un'altra
+        assertEquals("EXISTS", assertThrows(DeviceFilesPlugin.Refused.class, () -> Transfer.moveDir(in, d)).getMessage());
+        assertEquals(4, Transfer.moveDir(in, to).size());
+        assertTrue(new File(to, "a è.txt").exists() && !in.exists());
+        // si toglie solo se è vuota
+        assertEquals("FULL_DIR", assertThrows(DeviceFilesPlugin.Refused.class, () -> Transfer.rmdir(to)).getMessage());
+        assertTrue(new File(to, "a è.txt").exists());
+        Transfer.rmdir(d);
+        assertFalse(d.exists());
     }
 
     @Test

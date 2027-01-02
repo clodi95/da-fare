@@ -429,3 +429,38 @@ test('note in Markdown', async () => {
   const t = '- [ ] a\n```\n- [ ] b\n```\n1. [x] c\n> - [ ] d\n- [ ]\n'; assert.equal(W.toggleTask(t, 1), t.replace('[x] c', '[ ] c')); assert.equal(W.toggleTask(t, 2), t.replace('[ ] d', '[x] d')); assert.equal(W.toggleTask(t, 3), t);
   assert.equal(W.titleOf('\n## Spesa: *casa* [x](y)'), 'Spesa casa x'); assert.match(W.titleOf(' \n', 0), /^Nota del 1 gen 1970$/);
 });
+
+test('cartelle sincronizzate', async () => {
+  const Y = await import('../src/sync.js'), { cleanDirs } = await import('../src/folders.js');
+  const file = (id, dir, name, size, more = {}) => ({ id, dir, name, size, ...more }), e = (i, u, n, s, h) => ({ i, u, n, v: `${s} 0`, s, t: 1, h });
+  const root = { id: 'R', name: 'Casa', parent: null, link: { repo: 'x', path: '/Casa/', solo: [], base: { 'A/': { i: 'A', u: 'R', n: 'A' }, 'a.txt': e('fa', 'R', 'a.txt', 3, 'ha'), 'A/b.txt': e('fb', 'A', 'b.txt', 4, 'hb') } } };
+  const A = { id: 'A', name: 'A', parent: 'R' }, fa = file('fa', 'R', 'a.txt', 3), fb = file('fb', 'A', 'b.txt', 4), there = () => ({ dirs: new Set(['A/']), files: new Map([['a.txt', { size: 3, time: 1, id: 'ha' }], ['A/b.txt', { size: 4, time: 1, id: 'hb' }]]) });
+  const P = (dirs, files) => Y.push(root, dirs, files).map((o) => `${o.k} ${o.rel ?? o.id}${o.in ? ' +' : ''}`), L = (edit, dirs = [root, A], files = [fa, fb]) => { const t = there(); edit(t); return Y.pull(root, dirs, files, t, (x) => x.size > 100); }, K = (r) => r.ops.map((o) => `${o.k} ${o.rel}${o.quiet ? ' ?' : ''}`);
+  assert.equal(Y.rootOf([root, A], 'A'), root);
+  // niente di cambiato
+  assert.deepEqual([P([root, A], [fa, fb]), K(L(() => {}))], [[], []]);
+  // cambiato qui
+  assert.deepEqual(P([root, A, { id: 'N', name: 'N', parent: 'A' }], [{ ...fa, edited: 9 }, { ...fb, dir: 'R' }, file('fn', 'N', 'n', 1)]), ['mkdir N', 'mv A/b.txt', 'up fn', 'upd a.txt']);
+  assert.deepEqual(P([root, { ...A, name: 'B' }], [fa, fb]), ['mvdir A/']); // i file dentro non contano come spostati
+  assert.deepEqual(P([root], [fa]), ['del A/b.txt +', 'rmdir A/']);
+  // cambiato di là
+  assert.deepEqual(K(L((t) => { t.files.set('a.txt', { size: 5, time: 2, id: 'hz' }); t.files.set('c.txt', { size: 1, time: 2, id: 'hc' }); t.files.set('grande', { size: 101, time: 2, id: 'hg' }); t.dirs.add('V/'); })), ['rdir V/', 'radd c.txt', 'rupd a.txt']);
+  const moved = (t) => { t.dirs = new Set(['C/']); t.files.delete('A/b.txt'); t.files.set('C/z.txt', { size: 4, time: 1, id: 'hb' }); };
+  assert.deepEqual(K(L(moved)), ['rdir C/ ?', 'rmv C/z.txt', 'rrmdir A/']);
+  // dai due lati: nessuno vince da solo, e quello che qui è nuovo non si perde
+  const both = L((t) => t.files.set('a.txt', { size: 5, time: 2, id: 'hz' }), [root, A], [{ ...fa, edited: 9 }, fb]);
+  assert.deepEqual([K(both), [...both.clash.keys()]], [[], ['fa']]);
+  const lost = L((t) => t.files.delete('a.txt'), [root, A], [{ ...fa, edited: 9 }, fb]);
+  assert.deepEqual([K(lost), lost.fix.length], [[], 1]);
+  // stessa dimensione e altra data, senza id: lo dice il contenuto
+  assert.equal(L((t) => t.files.set('a.txt', { size: 3, time: 2, id: null })).maybe.length, 1);
+  // "solo qui" e "ignora": la stessa cosa non si chiede più
+  const quiet = (dirs, files, t) => { const r = structuredClone(root), all = [r, ...dirs]; for (const o of Y.push(r, all, files)) Y.accept(r.link, o, { dirs: all, files, there: t }); for (const o of Y.pull(r, all, files, t).ops) Y.accept(r.link, o, { dirs: all, files, there: t }); return [Y.push(r, all, files).length, Y.pull(r, all, files, t).ops.length]; };
+  const t2 = there(); moved(t2); t2.files.set('c.txt', { size: 1, time: 2, id: 'hc' });
+  assert.deepEqual(quiet([A], [fa, fb], t2), [0, 0]);
+  assert.deepEqual(quiet([{ id: 'N', name: 'N', parent: 'R' }], [{ ...fa, edited: 9 }, file('fn', 'N', 'n', 1)], there()), [0, 0]);
+  assert.deepEqual(Object.keys(Y.reroute(root.link.base, 'A/', 'B/C/')), ['B/C/', 'a.txt', 'B/C/b.txt']);
+  // nelle copie dei dati
+  assert.deepEqual(cleanDirs([root, A]), [{ id: 'R', name: 'Casa', parent: null, link: root.link }, A]);
+  assert.equal(cleanDirs([{ ...root, link: { repo: 'x', path: 'Casa' } }])[0].link, undefined);
+});

@@ -12,6 +12,7 @@ export const APKS = [
   { code: 24, version: '1.25.0', adds: ['modificare i file originali sul telefono: note e tag dentro i file'] },
   { code: 25, version: '1.26.0', adds: ['modificare i PDF con "Da fare PDF"'] },
   { code: 26, version: '1.27.0', adds: [] },
+  { code: 27, version: '1.28.0', adds: ['creare file, e spostare o togliere cartelle, nelle cartelle sincronizzate del telefono'] },
 ];
 // installed: { build, version } da Android. null se non manca niente, o se non si sa quale sia. Un APK che non porta niente (adds vuoto) non si chiede.
 export function outdated(installed, list = APKS) {
